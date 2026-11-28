@@ -325,15 +325,23 @@ pwsh -NoProfile -File tests/integration/tmsrv_smoke.ps1 `
 ### POSIX smoke test
 
 On Linux, `tests/integration/posix_smoke.sh` builds a temporary runtime tree,
+runs `dbimport --empty` to mark the database as an intentionally empty store,
 starts the real `dbsrv` and `tmsrv`, verifies the `8281` listener accepts the
 init handshake, sends `quit` through a console FIFO, and starts a second TMSrv
 that is shut down with `SIGINT`. Both runs must exit with status `0`; every
-wait is timeout-bounded and the temporary tree is removed on exit. It is
-registered as the `posix-smoke` test:
+wait is timeout-bounded and the temporary tree is removed on exit. DBSrv needs
+a database, so the script reads the `W2PP_PG_*` variables and exits with
+CTest's skip code `77` when they are not set. Run it through the Compose
+runner, or point it at a database yourself:
 
 ```bash
-ctest --preset linux-x86-debug -R posix-smoke --output-on-failure
+tests/db/run_db_tests.sh -- \
+  bash tests/integration/posix_smoke.sh \
+    --exe-dir build/linux-x86-debug --source-dir .
 ```
+
+`ctest --preset linux-x86-debug -R posix-smoke` reports the test as skipped
+unless `W2PP_PG_*` is exported in the environment.
 
 The static source check (`platform-dependency-check`) also runs on Linux and
 rejects Win32 or MSVC-only headers/functions outside `Code/platform/`.

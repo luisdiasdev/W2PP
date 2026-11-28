@@ -43,6 +43,7 @@
       "binaryDir": "${sourceDir}/build/linux-x86-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_FLAGS": "-m32",
         "CMAKE_CXX_FLAGS": "-m32",
         "CMAKE_EXE_LINKER_FLAGS": "-m32",
         "VCPKG_TARGET_TRIPLET": "x86-linux",
@@ -58,6 +59,7 @@
       "binaryDir": "${sourceDir}/build/linux-x86-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_FLAGS": "-m32",
         "CMAKE_CXX_FLAGS": "-m32",
         "CMAKE_EXE_LINKER_FLAGS": "-m32",
         "VCPKG_TARGET_TRIPLET": "x86-linux",

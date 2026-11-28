@@ -428,12 +428,24 @@ if(BUILD_TESTING)
   # Database integration binary. It is run as a whole by CTest through the
   # container runners, so its cases are not registered individually.
   add_executable(w2pp_db_tests
+    tests/db/DbMain.cpp
     tests/db/DbTests.cpp
     tests/db/SchemaTests.cpp
     tests/db/RepositoryTests.cpp
     tests/db/ConnectionTests.cpp
     tests/db/ImportTests.cpp
   )
+
+  # Catch2 is prebuilt by vcpkg with the platform default alignment, while
+  # project targets use -malign-double to reproduce the Win32 x86 layout. The
+  # Catch2 Session/ConfigData carry doubles, so the translation unit that
+  # constructs the session must use the library's layout or the two disagree
+  # and Catch2 reports spurious startup exceptions. Keep it isolated in
+  # DbMain.cpp, which includes no legacy-ABI headers.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_source_files_properties(tests/db/DbMain.cpp PROPERTIES
+      COMPILE_OPTIONS "-mno-align-double")
+  endif()
 
   target_link_libraries(w2pp_db_tests PRIVATE
     Catch2::Catch2WithMain w2pp_storage w2pp_core)
@@ -521,6 +533,7 @@ if(BUILD_TESTING)
     set_tests_properties(posix-smoke PROPERTIES
       LABELS integration
       TIMEOUT 120
+      SKIP_RETURN_CODE 77
     )
   endif()
 
