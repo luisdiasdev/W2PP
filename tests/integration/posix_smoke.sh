@@ -27,12 +27,20 @@ if [ -z "$EXE_DIR" ] || [ -z "$SOURCE_DIR" ]; then
 	exit 2
 fi
 
-for required in dbsrv tmsrv; do
+for required in dbsrv dbimport tmsrv; do
 	if [ ! -x "$EXE_DIR/$required" ]; then
 		echo "missing executable: $EXE_DIR/$required" >&2
 		exit 2
 	fi
 done
+
+# DBSrv now needs PostgreSQL and a completed import. CTest skips this test when
+# no database is provisioned; run it through tests/db/run_db_tests.sh locally to
+# export the W2PP_PG_* variables.
+if [ -z "${W2PP_PG_HOST:-}" ]; then
+	echo "skip: PostgreSQL is not configured (run through tests/db/run_db_tests.sh)" >&2
+	exit 77
+fi
 
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/w2pp-smoke.XXXXXX")" || exit 2
 RUN_DIR="$ROOT/work/run"
@@ -65,6 +73,10 @@ trap cleanup EXIT INT TERM
 
 fail() {
 	echo "FAIL: $*" >&2
+	if [ -f "$ROOT/dbimport.log" ]; then
+		echo "--- dbimport.log ---" >&2
+		tail -n 40 "$ROOT/dbimport.log" >&2 || true
+	fi
 	if [ -f "$ROOT/dbsrv.log" ]; then
 		echo "--- dbsrv.log ---" >&2
 		tail -n 40 "$ROOT/dbsrv.log" >&2 || true
@@ -93,7 +105,9 @@ done
 head -c 1048576 /dev/zero > "$RUN_DIR/AttributeMap.dat"
 head -c 16 /dev/zero > "$RUN_DIR/heightmap.dat"
 
-printf 'Sapphire 8\nLastCapsule 1\n' > "$RUN_DIR/Config.txt"
+printf 'Sapphire 8\nLastCapsule 1\nPgHost %s\nPgPort %s\nPgDatabase %s\nPgUser %s\nPgSslMode %s\n' \
+	"$W2PP_PG_HOST" "${W2PP_PG_PORT:-5432}" "${W2PP_PG_DATABASE:-w2pp}" \
+	"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" > "$RUN_DIR/Config.txt"
 printf '0 0 127.0.0.1\n0 1 127.0.0.1\n' > "$RUN_DIR/serverlist.txt"
 printf '0 127 0 0 1\n' > "$RUN_DIR/Admin.txt"
 printf '127.0.0.1\n' > "$RUN_DIR/localip.txt"
@@ -166,6 +180,11 @@ send_oversized_frame() {
 }
 
 # --- DBSrv -----------------------------------------------------------------
+
+# Mark the throwaway database as an intentionally empty store so DBSrv's
+# import_state check passes. The credentials come from the environment.
+(cd "$RUN_DIR" && "$EXE_DIR/dbimport" --empty) > "$ROOT/dbimport.log" 2>&1 ||
+	fail "dbimport --empty failed (see $ROOT/dbimport.log)"
 
 "$RUN_DIR/dbsrv" > "$ROOT/dbsrv.log" 2>&1 &
 DBSRV_PID=$!
