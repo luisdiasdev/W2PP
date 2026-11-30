@@ -37,20 +37,20 @@
 const char* const CReadFiles::UPDATE_CONNECTION_PATH = "C:/wamp/www/serv%2.2d.htm";
 const char* const CReadFiles::UPDATE_CONNECTION_DATA_PATH = "../../Common/data%2.2d.csv";
 
-const char* const CReadFiles::IMPORT_ITEM_PATH = "../../Common/ImportItem/*.*";
+const char* const CReadFiles::IMPORT_ITEM_PATH = "../../Common/ImportItem/*";
 const char* const CReadFiles::IMPORT_ITEM2_PATH = "../../Common/ImportItem/%s";
 const char* const CReadFiles::IMPORT_ITEM_ERROR_PATH = "../../Common/Error/%s";
 
-const char* const CReadFiles::IMPORT_USER_PATH = "../../Common/ImportUser/*.*";
+const char* const CReadFiles::IMPORT_USER_PATH = "../../Common/ImportUser/*";
 const char* const CReadFiles::IMPORT_USER2_PATH = "../../Common/ImportUser/%s";
 
 const char* const CReadFiles::GUILD_INFO_PATH = "../../Common/GuildInfo";
 
-const char* const CReadFiles::IMPORT_DONATE_PATH = "../../Common/ImportDonate/*.*";
+const char* const CReadFiles::IMPORT_DONATE_PATH = "../../Common/ImportDonate/*";
 const char* const CReadFiles::IMPORT_DONATE2_PATH = "../../Common/ImportDonate/%s";
 const char* const CReadFiles::IMPORT_DONATE_ERROR_PATH = "../../Common/ImportDonateError/%s";
 
-const char* const CReadFiles::UPDATE_USER_PATH = "../../Common/serv%2.2d/update/*.*";
+const char* const CReadFiles::UPDATE_USER_PATH = "../../Common/serv%2.2d/update/*";
 const char* const CReadFiles::UPDATE_USER2_PATH = "../../Common/serv%2.2d/update/%s";
 
 const char* const CReadFiles::RANKING_PATH = "../../Common/Ranking.txt";

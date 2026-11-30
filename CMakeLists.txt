@@ -507,6 +507,19 @@ if(BUILD_TESTING)
       TIMEOUT 180
       SKIP_RETURN_CODE 77
     )
+
+    add_test(
+      NAME dbsrv-db-paths
+      COMMAND ${W2PP_PWSH} -NoProfile -ExecutionPolicy Bypass
+              -File "${CMAKE_SOURCE_DIR}/tests/integration/dbsrv_db_paths.ps1"
+              -ExeDir "$<TARGET_FILE_DIR:dbsrv>"
+              -CommonDir "$<TARGET_FILE_DIR:dbsrv>/../../Common"
+    )
+    set_tests_properties(dbsrv-db-paths PROPERTIES
+      LABELS integration
+      TIMEOUT 300
+      SKIP_RETURN_CODE 77
+    )
   elseif(UNIX)
     add_test(
       NAME platform-dependency-check
@@ -551,6 +564,13 @@ if(BUILD_TESTING)
     tests/tools/db_login_probe.cpp
   )
   target_link_libraries(db_login_probe PRIVATE w2pp_core)
+
+  # Protocol-level path probe: character create/delete/arch/transfer, capsule
+  # put-in/take-out and NP admin requests against a running DBSrv.
+  add_executable(db_path_probe
+    tests/tools/db_path_probe.cpp
+  )
+  target_link_libraries(db_path_probe PRIVATE w2pp_core)
 
   # Writes a minimal legacy account/char tree for importer and login smoke
   # tests.

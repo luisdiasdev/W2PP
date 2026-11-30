@@ -50,10 +50,10 @@
 - [x] 6.1 Replace the file primitives inside `CFileDB` (`DBReadAccount`, `DBWriteAccount`) with repository calls while preserving method signatures; verify the server builds and an integration test loads, saves and reloads an account.
 - [x] 6.2 Remove the remaining game-path `./account`, `./char` and `./capsule` reads/writes and replace character index marker operations with database constraints; verify a code search finds no game-path file store usage and the delete/create tests pass.
 - [x] 6.3 Rewire login and session handling (coin clamp, dated block, temp-key bypass, duplicate session, dual-sword swap, MAC primary broadcast) onto the repository; verify parity scenarios through repository tests and a DBSrv login probe.
-- [ ] 6.4 Rewire character create, delete, arch-character create and transfer paths; verify the reply signals and persisted state match the specification scenarios.
-- [ ] 6.5 Rewire capsule put-in/take-out, including the item 3443 import line and `LastCapsule` removal; verify an integration test seals, restarts DBSrv and restores a character.
-- [ ] 6.6 Rewire admin paths: NP login verification, account request, account save, disable and enable, plus state reporting 0–3; verify an admin integration test sees no password material and correct state values.
-- [ ] 6.7 Rewire `CReadFiles` bulk user import, update, donate import and item import account access; verify fixture tests import and update accounts without logging credentials.
+- [x] 6.4 Rewire character create, delete, arch-character create and transfer paths; verify the reply signals and persisted state match the specification scenarios.
+- [x] 6.5 Rewire capsule put-in/take-out, including the item 3443 import line and `LastCapsule` removal; verify an integration test seals, restarts DBSrv and restores a character.
+- [x] 6.6 Rewire admin paths: NP login verification, account request, account save, disable and enable, plus state reporting 0–3; verify an admin integration test sees no password material and correct state values.
+- [x] 6.7 Rewire `CReadFiles` bulk user import, update, donate import and item import account access; verify fixture tests import and update accounts without logging credentials.
 - [x] 6.8 Replace ranking and day-log directory scans with repository queries; verify output parity against fixtures with current-month, previous-month, stale, admin-level and missing-name characters.
 - [x] 6.9 Implement startup validation: config parsing, connect, schema contract/version check, pending migrations, `import_state = complete`; verify each failure mode exits non-zero with an actionable message and no fallback to files.
 - [x] 6.10 Add a database-backed login probe tool that speaks the DB protocol to DBSrv; verify it reports success for a valid account and the existing failure signals for wrong password, blocked account and missing account.

@@ -191,14 +191,30 @@ Verified:
   `admitted=0 wrong=2 missing=2`.
 - Startup failure modes: unreachable database and `import_state = pending`
   both exited 1.
+- Path verification (`tests/integration/dbsrv_db_paths.ps1` with the new
+  `db_path_probe` and `legacy_fixture` level argument): all checks below passed
+  against the Compose database.
+  - 6.4: create, duplicate-name refusal, delete, name reuse after delete,
+    arch create, duplicate arch refusal, transfer through a stand-in redirect
+    server, and name release after transfer.
+  - 6.5: put-in writes the item 3443 import line with the allocated capsule id,
+    the capsule and id survive a DBSrv restart, `_MSG_DBCapsuleInfo` resolves
+    it, and take-out through the imported 3443 cargo item restores the
+    character and deletes the capsule row.
+  - 6.6: NP login, account request (empty password field and state 0/1/2/3),
+    account save (coin persisted, original password still valid), disable and
+    enable.
+  - 6.7: `CReadFiles` user import, password update, donate import and item
+    import; the log/report scan found no fixture credential.
+- Fixed while verifying: `CReadFiles` scanned `*.*`, but the portable
+  `DirectoryIterator` treats that as requiring a dot, so the legacy
+  extensionless capsule-item and NP-donate files were never picked up. The
+  scans now use `*`, matching the old Windows `*.*` behavior. The NP account
+  reply now copies the normalized record (terminated names) instead of the
+  pre-normalized copy.
 
-Still pending verification (left unchecked): character create/delete/arch/
-transfer packet paths (6.4), capsule put-in/take-out with the item 3443 flow
-(6.5), NP admin login/save/disable/enable (6.6), and the `CReadFiles`
-bulk import/update/donate fixtures (6.7). The code paths are wired; these need
-protocol-level fixtures.
-
-## 7. Legacy importer
+Result: **verified** for 6.4 - 6.7. Linux i386 remains pending the host
+limitation recorded under 8.2.## 7. Legacy importer
 
 - `Code/storage/LegacyImporter` + `Code/tools/dbimport`: `--source`, `--dsn`,
   `--dry-run`, `--replace`, `--report`, `--legacy-export`, `--empty`, advisory

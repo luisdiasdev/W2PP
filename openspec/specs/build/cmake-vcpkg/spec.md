@@ -8,7 +8,7 @@ Makes both server binaries and their tests build reproducibly from a single CMak
 
 ### Requirement: Pinned dependency manifest
 
-Third-party dependencies SHALL be declared in a vcpkg manifest with a pinned baseline. A clean checkout SHALL resolve the same dependency versions without relying on machine-global installs or floating SDK selections.
+Third-party dependencies SHALL be declared in a vcpkg manifest with a pinned baseline. A clean checkout SHALL resolve the same dependency versions without relying on machine-global installs or floating SDK selections. The manifest SHALL include the PostgreSQL client library and the BCrypt implementation used by the DB server, and every dependency SHALL remain available for the supported 32-bit Windows and Linux targets.
 
 #### Scenario: Clean machine build
 
@@ -25,6 +25,16 @@ Third-party dependencies SHALL be declared in a vcpkg manifest with a pinned bas
 
 - **WHEN** the transport dependency is configured
 - **THEN** it builds in standalone mode and the build does not require or link Boost
+
+#### Scenario: Database and hashing dependencies are declared
+
+- **WHEN** the manifest is inspected
+- **THEN** the PostgreSQL client and BCrypt dependencies are listed with the shared baseline and no dependency is resolved from a machine-global install
+
+#### Scenario: Dependency unavailable for a supported target
+
+- **WHEN** a declared dependency cannot be built for a supported triplet
+- **THEN** configure fails with a message naming the dependency and the triplet instead of producing a binary with a substituted or missing library
 
 ### Requirement: CMake build targets
 
@@ -100,7 +110,7 @@ The build SHALL preserve the 32-bit layout, default struct packing, message-stru
 
 ### Requirement: Automated test execution
 
-The project SHALL expose a single test command per supported target that runs the transport codec, platform and host tests without requiring live game clients, external servers or content files. Windows SHALL retain its integration harnesses and Linux SHALL provide an equivalent POSIX smoke test.
+The project SHALL expose a single test command per supported target that runs the transport codec, platform, host and SQL-layer tests without requiring live game clients, external servers or content files. SQL-layer integration tests SHALL provision their own PostgreSQL instance from a repository-managed Compose definition and SHALL use a throwaway database. Windows SHALL retain its integration harnesses and Linux SHALL provide an equivalent POSIX smoke test.
 
 #### Scenario: Codec regression
 
@@ -121,6 +131,22 @@ The project SHALL expose a single test command per supported target that runs th
 
 - **WHEN** the test target is configured but the test framework is unavailable
 - **THEN** configure fails clearly instead of producing a build that silently omits tests
+
+#### Scenario: SQL layer integration test
+
+- **WHEN** the database integration test runs
+- **THEN** a PostgreSQL 19 instance is started from the repository Compose definition, the schema is applied to a throwaway database, the SQL-layer cases run, and the instance is torn down afterwards
+
+#### Scenario: Database test isolation
+
+- **GIVEN** a database container already used by another run
+- **WHEN** the integration test starts
+- **THEN** it uses its own database or schema and leaves pre-existing data unmodified
+
+#### Scenario: Container runtime unavailable
+
+- **WHEN** the database integration test cannot start its container
+- **THEN** the test fails with a message naming the unavailable runtime instead of silently passing without exercising the SQL layer
 
 ### Requirement: Legacy build artifacts removed
 

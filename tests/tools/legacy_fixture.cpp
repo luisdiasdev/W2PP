@@ -1,12 +1,15 @@
 /*
  * Write a minimal legacy account/char tree for importer and login smoke tests.
  *
- * usage: legacy_fixture <root> [account] [password] [character]
+ * usage: legacy_fixture <root> [account] [password] [character] [level]
  *
  * Produces:
  *   <root>/account/<bucket>/<ACCOUNT>  (7808-byte STRUCT_ACCOUNTFILE)
  *   <root>/char/<bucket>/<CHARACTER>   (16-byte owning account marker)
  *   <root>/Config.txt                  (Sapphire + LastCapsule 0)
+ *
+ * A level of 1000 or more makes the account eligible for NP admin login, and a
+ * password prefixed with '@', '_' or '#' imports the matching account state.
  */
 
 #include <filesystem>
@@ -14,6 +17,7 @@
 #include <string>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "../../Code/Basedef.h"
@@ -41,7 +45,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2)
 	{
-		std::fprintf(stderr, "usage: legacy_fixture <root> [account] [password] [character]\n");
+		std::fprintf(stderr, "usage: legacy_fixture <root> [account] [password] [character] [level]\n");
 		return 2;
 	}
 
@@ -49,6 +53,7 @@ int main(int argc, char **argv)
 	const std::string account = argc > 2 ? argv[2] : "E2E";
 	const std::string password = argc > 3 ? argv[3] : "hunter2";
 	const std::string character = argc > 4 ? argv[4] : "E2ECHAR";
+	const int level = argc > 5 ? std::atoi(argv[5]) : 20;
 
 	STRUCT_ACCOUNTFILE file;
 	std::memset(&file, 0, sizeof(file));
@@ -65,8 +70,8 @@ int main(int argc, char **argv)
 
 	std::strncpy(file.Char[0].MobName, character.c_str(), NAME_LENGTH - 1);
 	file.Char[0].Class = 0;
-	file.Char[0].BaseScore.Level = 20;
-	file.Char[0].CurrentScore.Level = 20;
+	file.Char[0].BaseScore.Level = level;
+	file.Char[0].CurrentScore.Level = level;
 	file.Char[0].CurrentScore.Hp = 100;
 	file.Char[0].Exp = 5000;
 	file.Char[0].Equip[0].sIndex = 100;

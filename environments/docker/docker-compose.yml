@@ -1,0 +1,294 @@
+# Production PostgreSQL 19 for the w2pp DBSrv store.
+#
+# Quick start:
+#   export POSTGRES_PASSWORD='<strong-password>'      # required, kept out of this file
+#   docker compose up -d
+#
+# Optional settings (defaults match DBSrv's Config.txt):
+#   POSTGRES_USER=w2pp POSTGRES_DB=w2pp POSTGRES_PORT=5432
+#   POSTGRES_BIND_ADDRESS=127.0.0.1
+#   POSTGRES_DATA_VOLUME=w2pp_postgres_data
+#   POSTGRES_PGDATA=/var/lib/postgresql/19/docker POSTGRES_TZ=UTC
+#
+# DBSrv: Config.txt PgHost/PgPort/PgDatabase/PgUser use the values above, and
+# W2PP_PG_PASSWORD must contain the same password (never put it in Config.txt).
+#
+# This file targets the Compose Specification (Docker Compose v2). It uses no
+# obsolete top-level `version:` key, inline `configs`, environment-backed
+# `secrets`, `healthcheck.start_interval`, non-Swarm `deploy.resources`,
+# structured logging and PostgreSQL 18+ storage layout.
+#
+# PostgreSQL 18 changed the image layout: PGDATA defaults to
+# /var/lib/postgresql/<major>/docker and the image VOLUME is
+# /var/lib/postgresql. Keeping that mount makes a later `pg_upgrade --link`
+# possible without moving the cluster.
+#
+# The password is provided as a Compose secret from the host environment, so it
+# is mounted as a file at /run/secrets/postgres_password and never appears in
+# the service environment. `docker stack deploy` does not support environment
+# secrets; replace the source with `file: /run/secrets/postgres_password` or an
+# `external: true` secret there.
+#
+# TLS is intentionally opt-in: this stack binds to loopback by default. For
+# remote clients, mount a certificate/key pair and enable the commented `ssl`
+# settings in `postgresql.conf` below, or terminate TLS in front of PostgreSQL.
+#
+# Logical backups are opt-in:
+#   docker compose --profile backup up -d
+# They land in the `postgres_backups` volume; see the `backup` service.
+#
+# Do not commit a .env file containing POSTGRES_PASSWORD. `docker compose down
+# -v` removes the named data and backup volumes.
+
+name: ${COMPOSE_PROJECT_NAME:-w2pp}
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:19.0}
+    pull_policy: missing
+    restart: unless-stopped
+    init: true
+    stop_signal: SIGINT
+    stop_grace_period: 2m
+    shm_size: ${POSTGRES_SHM_SIZE:-1gb}
+    oom_score_adj: -500
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-w2pp}
+      POSTGRES_DB: ${POSTGRES_DB:-w2pp}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: >-
+        --encoding=UTF8
+        --locale-provider=builtin
+        --builtin-locale=C.UTF-8
+        --data-checksums
+      PGDATA: ${POSTGRES_PGDATA:-/var/lib/postgresql/19/docker}
+      TZ: ${POSTGRES_TZ:-UTC}
+      LANG: C.UTF-8
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql.conf
+    ports:
+      - "${POSTGRES_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    expose:
+      - "5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    configs:
+      - source: postgresql_conf
+        target: /etc/postgresql.conf
+        mode: 0444
+      - source: pg_stat_statements_sql
+        target: /docker-entrypoint-initdb.d/10-pg_stat_statements.sql
+        mode: 0444
+    secrets:
+      - postgres_password
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+      start_interval: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "${POSTGRES_CPUS:-2.0}"
+          memory: "${POSTGRES_MEMORY:-2g}"
+          pids: 1024
+        reservations:
+          cpus: "0.25"
+          memory: "512m"
+    labels:
+      com.w2pp.service: postgres
+      com.w2pp.role: storage
+    networks:
+      - backend
+
+  # Optional daily logical backup with retention. Enable with:
+  #   docker compose --profile backup up -d
+  # Restore with:
+  #   pg_restore --clean --if-exists -d <db> /path/to/<dump>
+  backup:
+    profiles: ["backup"]
+    image: ${POSTGRES_IMAGE:-postgres:19.0}
+    pull_policy: missing
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-w2pp}
+      PGDATABASE: ${POSTGRES_DB:-w2pp}
+      BACKUP_DIR: /backups
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    entrypoint: ["/bin/sh", "/etc/w2pp-backup.sh"]
+    secrets:
+      - postgres_password
+    volumes:
+      - postgres_backups:/backups
+    tmpfs:
+      - /tmp:size=64m
+    configs:
+      - source: backup_script
+        target: /etc/w2pp-backup.sh
+        mode: 0444
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "512m"
+    labels:
+      com.w2pp.service: postgres-backup
+      com.w2pp.role: backup
+    networks:
+      - backend
+
+configs:
+  postgresql_conf:
+    content: |
+      # Managed by environments/docker/docker-compose.yml. Values use Compose
+      # interpolation, so they can be tuned from the host environment.
+      listen_addresses = '*'
+      port = 5432
+      unix_socket_directories = '/var/run/postgresql'
+      max_connections = ${POSTGRES_MAX_CONNECTIONS:-100}
+
+      # Memory: tuned for the default 2 GiB container limit. effective_cache_size
+      # is a planner hint, not an allocation.
+      shared_buffers = ${POSTGRES_SHARED_BUFFERS:-512MB}
+      effective_cache_size = ${POSTGRES_EFFECTIVE_CACHE_SIZE:-1536MB}
+      work_mem = ${POSTGRES_WORK_MEM:-16MB}
+      maintenance_work_mem = ${POSTGRES_MAINTENANCE_WORK_MEM:-256MB}
+
+      # WAL and checkpoints.
+      wal_level = replica
+      max_wal_size = ${POSTGRES_MAX_WAL_SIZE:-4GB}
+      min_wal_size = 1GB
+      checkpoint_timeout = 15min
+      checkpoint_completion_target = 0.9
+      wal_compression = zstd
+      # Enables incremental backup via pg_basebackup on PostgreSQL 17+.
+      summarize_wal = on
+
+      # Planner and I/O: SSD assumptions. PostgreSQL 18+ asynchronous I/O uses
+      # worker processes, which needs no liburing on the host.
+      random_page_cost = 1.1
+      effective_io_concurrency = 200
+      io_method = ${POSTGRES_IO_METHOD:-worker}
+      track_io_timing = on
+
+      # Parallelism.
+      max_worker_processes = 8
+      max_parallel_workers = 8
+      max_parallel_workers_per_gather = 2
+      max_parallel_maintenance_workers = 2
+
+      # Observability. pg_stat_statements is created on first initialization by
+      # the init config below.
+      shared_preload_libraries = 'pg_stat_statements'
+      pg_stat_statements.max = 10000
+      pg_stat_statements.track = all
+      log_min_duration_statement = ${POSTGRES_LOG_MIN_DURATION:-500ms}
+      log_checkpoints = on
+      log_lock_waits = on
+      log_temp_files = 1MB
+      log_line_prefix = '%m [%p] %q%u@%d '
+      log_timezone = '${POSTGRES_TZ:-UTC}'
+      timezone = '${POSTGRES_TZ:-UTC}'
+
+      # Connection hygiene.
+      idle_in_transaction_session_timeout = '5min'
+      tcp_keepalives_idle = 60
+      tcp_keepalives_interval = 10
+      tcp_keepalives_count = 6
+
+      # Credentials.
+      password_encryption = scram-sha-256
+
+      # TLS (opt-in). Mount the files and uncomment:
+      # ssl = on
+      # ssl_cert_file = '/etc/postgresql-tls/server.crt'
+      # ssl_key_file = '/etc/postgresql-tls/server.key'
+      # ssl_min_protocol_version = 'TLSv1.3'
+
+  backup_script:
+    content: |
+      #!/bin/sh
+      set -eu
+      trap 'exit 0' TERM INT
+
+      export PGPASSWORD="$$(cat /run/secrets/postgres_password)"
+      umask 077
+      mkdir -p "$$BACKUP_DIR"
+
+      while :; do
+        stamp="$$(date -u +%Y%m%dT%H%M%SZ)"
+        target="$$BACKUP_DIR/$$PGDATABASE-$$stamp.dump"
+
+        if pg_dump --format=custom --compress=zstd:3 --file="$$target"; then
+          echo "backup ok: $$target"
+        else
+          echo "backup failed" >&2
+          rm -f "$$target"
+        fi
+
+        find "$$BACKUP_DIR" -type f -name '*.dump' \
+          -mtime +"$$BACKUP_RETENTION_DAYS" -delete
+
+        sleep "$$BACKUP_INTERVAL_SECONDS" &
+        wait $$!
+      done
+
+  pg_stat_statements_sql:
+    content: |
+      -- Enable query statistics on first initialization.
+      CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+
+secrets:
+  postgres_password:
+    environment: POSTGRES_PASSWORD
+
+volumes:
+  postgres_data:
+    name: ${POSTGRES_DATA_VOLUME:-w2pp_postgres_data}
+    labels:
+      com.w2pp.service: postgres
+      com.w2pp.role: data
+  postgres_backups:
+    name: ${POSTGRES_BACKUP_VOLUME:-w2pp_postgres_backups}
+    labels:
+      com.w2pp.service: postgres-backup
+      com.w2pp.role: backup
+
+networks:
+  backend:
+    name: ${POSTGRES_NETWORK:-w2pp_backend}
+    driver: bridge
+    labels:
+      com.w2pp.service: postgres
