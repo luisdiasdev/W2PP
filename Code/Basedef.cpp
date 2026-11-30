@@ -27,6 +27,7 @@
 #include "Basedef.h"
 #include "ItemEffect.h"
 #include "AbiGuards.h"
+#include "config/Settings.h"
 #include "platform/Path.h"
 
 
@@ -2553,8 +2554,6 @@ bool BASE_CheckHangul(unsigned short word)
 int BASE_InitializeBaseDef()
 {
 	memset(ChargedGuildList, 0, sizeof(ChargedGuildList));
-
-	BASE_InitializeServerList();
 
 	int ret	= 1;
 	int tret = 0;
@@ -6183,93 +6182,28 @@ void BASE_InitializeGuildName()
 	fclose(fp);
 }
 
-int BASE_InitializeServerList()
+int BASE_ApplyServerList(const config::ServerListSettings &list)
 {
-	FILE *fp = NULL;
-
-	fp = fopen("./serverlist.txt", "rt");
-
-	if(fp == NULL)
-		fp = fopen("../../Common/serverlist.txt", "rt");
-
-	if(fp == NULL)
-	{
-		platform::ReportFatal("Can't open server list.txt", "adress");
-
-		return false;
-	}
-	
 	memset(g_pServerList, 0, sizeof(g_pServerList));
 
-	char str[256];
-	char address[64];
-
-	int ServerGroup;
-	int ServerNumber;
-
-	while(1)
+	for (std::size_t group = 0; group < list.groups.size()
+		&& group < MAX_SERVERGROUP; ++group)
 	{
-		char *ret = fgets((char*)str, 255, fp);
+		const config::ServerGroup &entry = list.groups[group];
 
-		if(ret == NULL)
-			break;
+		strncpy(g_pServerList[group][0], entry.address.c_str(),
+			sizeof(g_pServerList[group][0]) - 1);
 
-		ServerGroup = -1;
-		ServerNumber = -1;
-
-		address[0] = 0;
-
-		sscanf(str, "%d %d %s", &ServerGroup, &ServerNumber, address);
-
-		if((ServerGroup < 0 ||ServerGroup >= MAX_SERVERGROUP) || (ServerNumber < 0 || ServerNumber > MAX_SERVERNUMBER))
-			  break;
-
-		strcpy(g_pServerList[ServerGroup][ServerNumber], address);
-	};
-
-	fclose(fp);
-
-	FILE *fpBin = fopen("./serverlist.bin", "w");
-
-	if(fp != NULL)
-	{
-		int szList[64] = {
-			0xA4, 0xA1, 0xA4, 0xA4, 0xA4, 0xA7, 0xA4, 0xA9, 0xA4, 0xB1, 0xA4, 0xB2, 0xA4, 0xB5, 0xA4, 0xB7, 
-			0xA4, 0xB8, 0xA4, 0xBA, 0xA4, 0xBB, 0xA4, 0xBC, 0xA4, 0xBD, 0xA4, 0xBE, 0xA4, 0xBF, 0xA4, 0xC1, 
-			0xA4, 0xC3, 0xA4, 0xC5, 0xA4, 0xC7, 0xA4, 0xCB, 0xA4, 0xCC, 0xA4, 0xD0, 0xA4, 0xD1, 0xA4, 0xD3, 
-			0xA4, 0xBF, 0xA4, 0xC4, 0xA4, 0xD3, 0xA4, 0xC7, 0xA4, 0xCC, 0xB0, 0xA1, 0xB3, 0xAA, 0xB4, 0xD9
-		};
-
-		for(int k = 0; k < MAX_SERVERGROUP; k++)
+		for (std::size_t index = 0; index < entry.game_servers.size()
+			&& index + 1 < MAX_SERVERNUMBER; ++index)
 		{
-			for(int j = 0; j < MAX_SERVERNUMBER; j++)
-			{
-				for(int i = 0; i < 64; i++)
-				{
-					g_pServerList[k][j][i] += szList[63-i];
-
-				}
-			}
+			strncpy(g_pServerList[group][index + 1],
+				entry.game_servers[index].c_str(),
+				sizeof(g_pServerList[group][index + 1]) - 1);
 		}
-
-		fwrite(g_pServerList, MAX_SERVERGROUP*MAX_SERVERNUMBER, 64, fpBin);
-		fclose(fpBin);
-
-		for(int k = 0; k < MAX_SERVERGROUP; k++)
-		{
-			for(int j = 0; j < MAX_SERVERNUMBER; j++)
-			{
-				for(int i = 0; i < 64; i++)
-				{
-					g_pServerList[k][j][i] -= szList[63-i];
-				}
-			}
-		}
-
 	}
 
 	return true;
-		
 }
 
 int BASE_InitializeAttribute()

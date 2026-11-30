@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Requires W2PP_PG_* (provided by tests/db/run_db_tests.ps1):
-      1. writes Config.txt for the compose database,
+      1. writes settings.toml for the compose database,
       2. generates a known legacy account tree and imports it with dbimport,
       3. starts DBSrv and waits for the DB port,
       4. runs db_login_probe for a valid login, a wrong password and a missing
@@ -36,22 +36,43 @@ $server = $null
 $fixtureRoot = Join-Path $env:TEMP "w2pp_e2e_fixture_$PID"
 
 try {
-    $config = @(
-        "Sapphire 8",
-        "PgHost $($env:W2PP_PG_HOST)",
-        "PgPort $($env:W2PP_PG_PORT)",
-        "PgDatabase $($env:W2PP_PG_DATABASE)",
-        "PgUser $($env:W2PP_PG_USER)",
-        "PgSslMode $($env:W2PP_PG_SSLMODE)"
-    ) -join "`n"
-    Set-Content -Path (Join-Path $ExeDir "Config.txt") -Value $config -Encoding ascii
+    $pgPort = if ($env:W2PP_PG_PORT) { $env:W2PP_PG_PORT } else { "5432" }
+    $pgDatabase = if ($env:W2PP_PG_DATABASE) { $env:W2PP_PG_DATABASE } else { "w2pp" }
+    $pgUser = if ($env:W2PP_PG_USER) { $env:W2PP_PG_USER } else { "w2pp" }
+    $pgSslMode = if ($env:W2PP_PG_SSLMODE) { $env:W2PP_PG_SSLMODE } else { "prefer" }
+
+    $settings = @"
+config_version = 1
+
+[[server_list.groups]]
+address = "127.0.0.1"
+game_servers = ["127.0.0.1"]
+
+[dbsrv]
+host = "$($env:W2PP_PG_HOST)"
+port = $pgPort
+database = "$pgDatabase"
+user = "$pgUser"
+sslmode = "$pgSslMode"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+"@
+
+    $settingsPath = Join-Path $ExeDir "settings.toml"
+    Set-Content -Path $settingsPath -Value $settings -Encoding ascii
+
+    $check = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
+        -ArgumentList "--check-settings" -WorkingDirectory $ExeDir `
+        -PassThru -WindowStyle Hidden -Wait
+    if ($check.ExitCode -ne 0) { throw "dbsrv --check-settings failed" }
 
     if (Test-Path $fixtureRoot) { Remove-Item $fixtureRoot -Recurse -Force }
 
     & (Join-Path $ExeDir "legacy_fixture.exe") $fixtureRoot E2E hunter2 E2ECHAR | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "legacy_fixture failed" }
 
-    & (Join-Path $ExeDir "dbimport.exe") --source $fixtureRoot --report (Join-Path $fixtureRoot "import.txt") | Out-Null
+    & (Join-Path $ExeDir "dbimport.exe") --source $fixtureRoot --settings $settingsPath --report (Join-Path $fixtureRoot "import.txt") | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "dbimport failed" }
     Get-Content (Join-Path $fixtureRoot "import.txt") | ForEach-Object { Write-Host "import: $_" }
 

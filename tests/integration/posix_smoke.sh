@@ -105,12 +105,15 @@ done
 head -c 1048576 /dev/zero > "$RUN_DIR/AttributeMap.dat"
 head -c 16 /dev/zero > "$RUN_DIR/heightmap.dat"
 
-printf 'Sapphire 8\nLastCapsule 1\nPgHost %s\nPgPort %s\nPgDatabase %s\nPgUser %s\nPgSslMode %s\n' \
+printf 'config_version = 1\n\n[[server_list.groups]]\naddress = "127.0.0.1"\ngame_servers = ["127.0.0.1"]\n\n[dbsrv]\nhost = "%s"\nport = %s\ndatabase = "%s"\nuser = "%s"\nsslmode = "%s"\n\n[tmsrv]\nlocal_ip = "127.0.0.1"\n' \
 	"$W2PP_PG_HOST" "${W2PP_PG_PORT:-5432}" "${W2PP_PG_DATABASE:-w2pp}" \
-	"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" > "$RUN_DIR/Config.txt"
-printf '0 0 127.0.0.1\n0 1 127.0.0.1\n' > "$RUN_DIR/serverlist.txt"
+	"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" > "$RUN_DIR/settings.toml"
 printf '0 127 0 0 1\n' > "$RUN_DIR/Admin.txt"
-printf '127.0.0.1\n' > "$RUN_DIR/localip.txt"
+
+(cd "$RUN_DIR" && "$EXE_DIR/dbsrv" --check-settings) > "$ROOT/dbsrv-check.log" 2>&1 ||
+	fail "dbsrv --check-settings failed (see $ROOT/dbsrv-check.log)"
+(cd "$RUN_DIR" && "$EXE_DIR/tmsrv" --check-settings) > "$ROOT/tmsrv-check.log" 2>&1 ||
+	fail "tmsrv --check-settings failed (see $ROOT/tmsrv-check.log)"
 
 for name in LevelItem.txt NPCGener.txt MobName.txt Language.txt; do
 	: > "$RUN_DIR/$name"
@@ -183,7 +186,7 @@ send_oversized_frame() {
 
 # Mark the throwaway database as an intentionally empty store so DBSrv's
 # import_state check passes. The credentials come from the environment.
-(cd "$RUN_DIR" && "$EXE_DIR/dbimport" --empty) > "$ROOT/dbimport.log" 2>&1 ||
+(cd "$RUN_DIR" && "$EXE_DIR/dbimport" --empty --settings "$RUN_DIR/settings.toml") > "$ROOT/dbimport.log" 2>&1 ||
 	fail "dbimport --empty failed (see $ROOT/dbimport.log)"
 
 "$RUN_DIR/dbsrv" > "$ROOT/dbsrv.log" 2>&1 &

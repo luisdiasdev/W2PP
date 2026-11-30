@@ -19,6 +19,8 @@
 #include "../platform/Diagnostics.h"
 #include "../platform/Path.h"
 #include "../storage/StorageConfig.h"
+#include "../config/RuntimeSettings.h"
+#include "../config/Settings.h"
 
 #include <asio.hpp>
 
@@ -39,9 +41,36 @@ static std::shared_ptr<net::Acceptor> ListenSocket;
 static std::shared_ptr<net::Acceptor> AdminSocket;
 static std::unique_ptr<host::Runtime> g_runtime;
 static std::shared_ptr<net::Connector> g_adminConnector;
+static config::Settings g_settings;
 
 namespace
 {
+
+bool HasFlag(int argc, char **argv, const char *flag)
+{
+	for (int i = 1; i < argc; ++i)
+	{
+		if (strcmp(argv[i], flag) == 0)
+			return true;
+	}
+
+	return false;
+}
+
+int CheckSettings()
+{
+	const config::LoadResult result = config::Load("settings.toml",
+		config::ProcessEnvironment(), config::ProcessKind::DbServer);
+
+	if (!result.ok)
+	{
+		std::fprintf(stderr, "%s\n", result.error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	std::printf("settings.toml: valid\n");
+	return EXIT_SUCCESS;
+}
 
 void PlatformDiagnosticSink(const char *line)
 {
@@ -373,26 +402,23 @@ void AcceptAdminConnection(asio::ip::tcp::socket socket, const std::string &peer
 
 void ConnectRedirect()
 {
-	FILE *fp = fopen("redirect.txt", "rt");
+	const config::RedirectSettings &redirect = g_settings.dbsrv.redirect;
 
-	if (fp == NULL)
+	if (!redirect.enabled)
 		return;
 
-	char host[256];
-	int port = 0;
+	std::strncpy(adminclientid, redirect.client_id.c_str(),
+		sizeof(adminclientid) - 1);
+	adminclientid[sizeof(adminclientid) - 1] = 0;
 
-	if (fscanf(fp, "%s %d %s %s", host, &port, adminclientid, adminclientpass) != 4)
-	{
-		fclose(fp);
-		return;
-	}
-
-	fclose(fp);
+	std::strncpy(adminclientpass, redirect.password.c_str(),
+		sizeof(adminclientpass) - 1);
+	adminclientpass[sizeof(adminclientpass) - 1] = 0;
 
 	g_adminConnector = std::make_shared<net::Connector>(g_runtime->Context());
 
 	g_adminConnector->Connect(
-		host, static_cast<unsigned short>(port), "0.0.0.0", true,
+		redirect.host, static_cast<unsigned short>(redirect.port), "0.0.0.0", true,
 		[](asio::ip::tcp::socket socket)
 		{
 			std::shared_ptr<net::Session> session = std::make_shared<net::Session>(
@@ -483,7 +509,6 @@ void Shutdown()
 	if (AdminClient.IsOpen())
 		AdminClient.CloseSocket();
 
-	WriteConfig();
 	CReadFiles::WriteGuildInfo();
 	WriteTransGuildInfo();
 
@@ -499,9 +524,12 @@ void Shutdown()
 
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
 	platform::SetWorkingDirectoryToExecutable();
+
+	if (HasFlag(argc, argv, "--check-settings"))
+		return CheckSettings();
 
 	BASE_InitializeBaseDef();
 
@@ -516,15 +544,40 @@ int main()
 	memset(g_pGuildWar, 0, sizeof(g_pGuildWar));
 	memset(g_pGuildAlly, 0, sizeof(g_pGuildAlly));
 
-	if (!ReadConfig())
-		return EXIT_FAILURE;
+	{
+		config::LoadResult loaded = config::Load("settings.toml",
+			config::ProcessEnvironment(), config::ProcessKind::DbServer);
+
+		if (!loaded.ok)
+		{
+			platform::ReportFatal(loaded.error.c_str(), "SETTINGS ERROR");
+			return EXIT_FAILURE;
+		}
+
+		g_settings = std::move(loaded.settings);
+	}
+
+	BASE_ApplyServerList(g_settings.server_list);
 
 	{
-		storage::StorageConfig storageConfig;
+		config::RuntimeLoadResult runtime = config::LoadRuntime("runtime.toml");
+
+		if (!runtime.ok)
+		{
+			platform::ReportFatal(runtime.error.c_str(), "RUNTIME SETTINGS ERROR");
+			return EXIT_FAILURE;
+		}
+
+		if (runtime.overrides.has_sapphire)
+			Sapphire = runtime.overrides.sapphire;
+	}
+
+	{
+		storage::StorageConfig storageConfig =
+			storage::FromSettings(g_settings.dbsrv);
 		std::string storageError;
 
-		if (!storage::LoadStorageConfig("Config.txt", &storageConfig, &storageError)
-			|| !cFileDB.InitStorage(storageConfig, &storageError))
+		if (!cFileDB.InitStorage(storageConfig, &storageError))
 		{
 			platform::ReportFatal(storageError.c_str(), "DATABASE ERROR");
 			return EXIT_FAILURE;
@@ -533,25 +586,31 @@ int main()
 
 	rankingSystem.loadRanking();
 
-	BASE_InitializeServerList();
-
 	const std::vector<std::string> localAddresses = net::LocalIPv4Addresses();
-	std::vector<std::string> groupAddresses;
 
-	for (int i = 0; i < MAX_SERVERGROUP; ++i)
-		groupAddresses.push_back(g_pServerList[i][0]);
+	std::string matchedAddress;
+	const int group = config::MatchServerGroup(g_settings.server_list,
+		localAddresses, &matchedAddress);
 
-	const net::ServerGroupMatch match =
-		net::MatchServerGroup(localAddresses, groupAddresses);
-
-	if (match.group < 0)
+	if (group < 0)
 	{
-		platform::ReportFatal("Can't get Server Group Index. LocalIP / ServerList.txt", "BOOTING ERROR");
+		std::string message =
+			"Can't get Server Group Index. Local addresses:";
+
+		for (const std::string &address : localAddresses)
+			message += " " + address;
+
+		message += "; configured groups:";
+
+		for (const config::ServerGroup &entry : g_settings.server_list.groups)
+			message += " " + entry.address;
+
+		platform::ReportFatal(message.c_str(), "BOOTING ERROR");
 		return EXIT_FAILURE;
 	}
 
-	ServerIndex = match.group;
-	sscanf(match.address.c_str(), "%hhu.%hhu.%hhu.%hhu",
+	ServerIndex = group;
+	sscanf(matchedAddress.c_str(), "%hhu.%hhu.%hhu.%hhu",
 		&LocalIP[0], &LocalIP[1], &LocalIP[2], &LocalIP[3]);
 
 	CReadFiles::ImportItem();

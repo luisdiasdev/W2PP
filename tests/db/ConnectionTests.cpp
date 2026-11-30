@@ -14,10 +14,8 @@
 
 TEST_CASE("connection failure names the endpoint", "[db][connection]")
 {
-	storage::StorageConfig config;
+	storage::StorageConfig config = TestStorageConfig();
 	std::string error;
-
-	REQUIRE(storage::LoadStorageConfig(nullptr, &config, &error));
 
 	config.host = "127.0.0.1";
 	config.port = 1;

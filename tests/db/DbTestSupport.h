@@ -24,6 +24,21 @@
 #include "storage/Schema.h"
 #include "storage/StorageConfig.h"
 
+#include "config/Settings.h"
+
+// Test-only: the W2PP_PG_* environment over the settings defaults.
+inline storage::StorageConfig TestStorageConfig()
+{
+	config::Settings settings;
+	config::Diagnostic diagnostic;
+
+	if (!config::ApplyEnvironment(config::ProcessEnvironment(), &settings,
+			&diagnostic))
+		throw std::runtime_error("config: " + diagnostic.Text());
+
+	return storage::FromSettings(settings.dbsrv);
+}
+
 class TestDatabase
 {
 public:
@@ -31,8 +46,7 @@ public:
 	{
 		std::string error;
 
-		if (!storage::LoadStorageConfig(nullptr, &config_, &error))
-			throw std::runtime_error("config: " + error);
+		config_ = TestStorageConfig();
 
 		maintenance_ = config_;
 		maintenance_.database = config_.database;

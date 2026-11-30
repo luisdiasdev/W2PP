@@ -30,6 +30,11 @@
 #include "platform/Diagnostics.h"
 #include "platform/File.h"
 
+namespace config
+{
+struct ServerListSettings;
+}
+
 // Byte accessors for the low/high 8 bits of a value. These replace the Win32
 // LOBYTE/HIBYTE macros and keep the same two's-complement byte selection.
 inline unsigned char LowByte(unsigned long value)
@@ -2436,7 +2441,7 @@ void BASE_InitializeSkill();
 int  IsClearString3(char *str, int nTarget);
 void BASE_InitializeClientGuildName(int group);
 void BASE_InitializeGuildName();
-int  BASE_InitializeServerList();
+int  BASE_ApplyServerList(const config::ServerListSettings &list);
 int  BASE_InitializeAttribute();
 int  BASE_GetHttpRequest(char *httpname, char *Request, int MaxBuffer);
 int  BASE_GetSkillDamage(int skillnum, STRUCT_MOB *mob, int weather, int weapondamage);

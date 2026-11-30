@@ -307,38 +307,6 @@ void ReadAdmin()
 	fclose(fp);
 }
 
-int ReadConfig()
-{
-	FILE *fp = fopen("Config.txt", "rt");
-	
-	if(fp == NULL) 
-	{ 
-		platform::ReportFatal("cant find Config.txt", "BOOTING ERROR");
-
-		return false; 
-	}
-
-	fscanf(fp, "Sapphire %d\n", &Sapphire);
-
-	fclose(fp);
-
-	return true;
-}
-
-int WriteConfig()
-{
-	FILE * fp= fopen("Config.txt", "wt");
-
-	if(fp == NULL)
-		return false;
-
-	fprintf(fp, "Sapphire %d\n", Sapphire);
-
-	fclose(fp);
-
-	return true;
-}
-
 int ProcessAdminClientMessage(char *msg)
 {
 	MSG_STANDARD *std = (MSG_STANDARD *)msg;

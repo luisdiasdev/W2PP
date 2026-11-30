@@ -33,6 +33,8 @@
 #include "ProcessDBMessage.h"
 #include "CReadFiles.h"
 #include "CWarTower.h"
+#include "../config/RuntimeSettings.h"
+#include "../config/Settings.h"
 
 
 int FREEEXP = 35;
@@ -741,450 +743,190 @@ void GuildZoneReport(void)
 	DBServerSocket.SendOneMessage((char*)&sm, sizeof(sm));
 }
 
-void ReadConfig(void) // TODO : EVERYTHING
+namespace
 {
-	FILE *fp = NULL;
-	fp = fopen("gameconfig.txt", "rt");
 
-	if (fp == NULL)
-	{
-		platform::ReportWarning("no gameconfig.txt, server will generate default setting.", "Error");
+config::Settings g_settings;
 
-		ConfigReady = 1;
+} // namespace
 
-		ApproveGameConfig();
-
-		return;
-	}
-
-	char tmp[512];
-	char parm[16][32];
-	int  value[26];
-
-	fgets(tmp, 511, fp);
-
-	if (strcmp(tmp, "Drop Item Event Settings:\n"))
-	{
-		platform::ReportWarning("not game-server generated gameconfig.txt - Line1", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	for (int i = 0; i < 16; i++)
-	{
-		value[i] = -1;
-
-		memset(parm[i], 0, 32);
-	}
-
-	fgets(tmp, 511, fp);
-
-	sscanf(tmp, "%s %d %s %d %s %d %s %d %s %d %s %d %d %d %d", parm[0], &value[0], parm[1], &value[1], parm[2], &value[2], parm[3], &value[3], parm[4], &value[4], parm[5], &value[5], &value[6], &value[7], &value[8]);
-
-	if (strcmp(parm[0], "evindex") || strcmp(parm[1], "evdelete") || strcmp(parm[2], "evon") || strcmp(parm[3], "evitem") || strcmp(parm[4], "evrate") || strcmp(parm[5], "evstart"))
-	{
-		platform::ReportWarning("not game-server generated gameconfig.txt - Line2", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	if (value[0] == -1 || value[1] == -1 || value[2] == -1 || value[3] == -1 || value[4] == -1 || value[5] == -1 || value[6] == -1 || value[7] == -1)
-	{
-		platform::ReportWarning("not game-server generated gameconfig.txt - Line2", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	evIndex = value[0];
-	evDelete = value[1];
-	evOn = value[2];
-	evItem = value[3];
-	evRate = value[4];
-	evStartIndex = value[5];
-	evCurrentIndex = value[6];
-	evEndIndex = value[7];
-	evNotice = value[8];
-
-	fgets(tmp, 511, fp);
-
-	if (strcmp(tmp, "Etc Event Settings:\n"))
-	{
-		platform::ReportWarning("not game server generated gameconfig.txt - Line3", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	for (int i = 0; i < 16; i++)
-	{
-		value[i] = -1;
-
-		memset(parm[i], 0, 32);
-	}
-
-	fgets(tmp, 511, fp);
-
-	sscanf(tmp, "%s %d %s %d %s %d %s %d %s %d", parm[0], &value[0], parm[1], &value[1], parm[2], &value[2], parm[3], &value[3], parm[4], &value[4]);
-
-	if (strcmp(parm[0], "double") || strcmp(parm[1], "deadpoint") || strcmp(parm[2], "dungeonevent") || strcmp(parm[3], "statsapphire"))
-	{
-		platform::ReportWarning("not game-server generated gameconfig.txt - Line4", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	if (value[0] == -1 || value[1] == -1 || value[2] == -1 || value[3] == -1)
-	{
-		platform::ReportWarning("not game-server generated gameconfig.txt - Line4", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	DOUBLEMODE = value[0];
-	DUNGEONEVENT = value[1];
-	DEADPOINT = value[2];
-	StatSapphire = value[3];
-	BRItem = value[4];
-
-	fgets(tmp, 511, fp);
-
-	if (strcmp(tmp, "Billing Settings:\n"))
-	{
-		platform::ReportWarning("not game server generated gameconfig.txt - Line5", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	for (int i = 0; i < 16; i++)
-	{
-		value[i] = -1;
-
-		memset(parm[i], 0, 32);
-	}
-
-	fgets(tmp, 511, fp);
-
-	sscanf(tmp, "%s %d %s %d %s %d %s %d %s %d %s %d", parm[0], &value[0], parm[1], &value[1], parm[2], &value[2], parm[3], &value[3], parm[4], &value[4], parm[5], &value[5]);
-
-	if (strcmp(parm[0], "billmode") || strcmp(parm[1], "freeexp"))
-	{
-		platform::ReportWarning("not game-server generated gameconfig.txt - Line6", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	if (value[0] == -1 || value[1] == -1)
-	{
-		platform::ReportWarning("not game-server generated gameconfig.txt - Line6", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	BILLING = value[0];
-	FREEEXP = value[1];
-	CHARSELBILL = value[2];
-	POTIONCOUNT = value[3];
-	PARTYBONUS = value[4];
-	GUILDBOARD = value[5];
-
-	if (PARTYBONUS < 50 || PARTYBONUS > 200)
-		PARTYBONUS = 100;
-
-	fgets(tmp, 511, fp);
-
-	if (strcmp(tmp, "Item Drop Bonus Settings:\n"))
-	{
-		platform::ReportWarning("not game server generated gameconfig.txt - Line7", "Error");
-
-		return;
-	}
-
-	fgets(tmp, 511, fp);
-
-	sscanf(tmp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &value[0], &value[1], &value[2], &value[3], &value[4], &value[5], &value[6], &value[7], &value[8], &value[9], &value[10], &value[11], &value[12], &value[13], &value[14], &value[15]);
-
-	for (int k = 0; k < 16; k++)
-	{
-		if (value[k] < 0 || value[k] > 9999)
-		{
-			platform::ReportWarning("not game-server generated gameconfig.txt - Line8", "Error");
-
-			fclose(fp);
-
-			return;
-		}
-
-		g_pDropBonus[k] = value[k];
-		value[k] = -1;
-	}
-
-	fgets(tmp, 511, fp);
-
-	sscanf(tmp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &value[0], &value[1], &value[2], &value[3], &value[4], &value[5], &value[6], &value[7], &value[8], &value[9], &value[10], &value[11], &value[12], &value[13], &value[14], &value[15]);
-
-	for (int k = 0; k < 16; k++)
-	{
-		if (value[k] < 0 || value[k] > 9999)
-		{
-			platform::ReportWarning("not game-server generated gameconfig.txt - Line9", "Error");
-
-			fclose(fp);
-
-			return;
-
-		}
-
-		g_pDropBonus[k + 16] = value[k];
-
-		value[k] = -1;
-	}
-
-	fgets(tmp, 511, fp);
-
-	sscanf(tmp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &value[0], &value[1], &value[2], &value[3], &value[4], &value[5], &value[6], &value[7], &value[8], &value[9], &value[10], &value[11], &value[12], &value[13], &value[14], &value[15]);
-
-	for (int k = 0; k < 16; k++)
-	{
-		if (value[k] < 0 || value[k] > 9999)
-		{
-			platform::ReportWarning("not game-server generated gameconfig.txt - Line10", "Error");
-
-			fclose(fp);
-
-			return;
-		}
-
-		g_pDropBonus[k + 32] = value[k];
-
-		value[k] = -1;
-	}
-
-	fgets(tmp, 511, fp);
-
-	sscanf(tmp, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &value[0], &value[1], &value[2], &value[3], &value[4], &value[5], &value[6], &value[7], &value[8], &value[9], &value[10], &value[11], &value[12], &value[13], &value[14], &value[15]);
-
-	for (int k = 0; k < 16; k++)
-	{
-		if (value[k] < 0 || value[k] > 9999)
-		{
-			platform::ReportWarning("not game-server generated gameconfig.txt - Line11", "Error");
-
-			fclose(fp);
-
-			return;
-		}
-
-		g_pDropBonus[k + 48] = value[k];
-
-		value[k] = -1;
-	}
-
-	fgets(tmp, 511, fp);
-
-	if (strcmp(tmp, "Treasure Settings:\n"))
-	{
-		platform::ReportWarning("not game server generated gameconfig.txt - Line12", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	for (int k = 0; k < 8; k++)
-	{
-		STRUCT_TREASURE *t = &g_pTreasure[k];
-
-		memset(t, 0, sizeof(*t));
-
-		for (int i = 0; i < 26; i++)
-			value[i] = -1;
-
-		fgets(tmp, 511, fp);
-
-		sscanf(tmp, "%d  %d %d %d %d %d  %d %d %d %d %d  %d %d %d %d %d  %d %d %d %d %d  %d %d %d %d %d",
-			&value[0], &value[1], &value[2], &value[3], &value[4], &value[5], &value[6], &value[7], &value[8], &value[9],
-			&value[10], &value[11], &value[12], &value[13], &value[14], &value[15], &value[16], &value[17], &value[18], &value[19],
-			&value[20], &value[21], &value[22], &value[23], &value[24], &value[25]);
-
-		t->Source = value[0];
-
-		for (int i = 0; i < 5; i++)
-		{
-			STRUCT_ITEM *it = &t->Target[i];
-
-			it->sIndex = value[1 + i * 5];
-			it->stEffect[0].cEffect = value[2 + i * 5];
-			it->stEffect[0].cValue = value[3 + i * 5];
-			it->stEffect[1].cEffect = value[4 + i * 5];
-			it->stEffect[1].cValue = value[5 + i * 5];
-
-		}
-
-		fgets(tmp, 511, fp);
-
-		sscanf(tmp, "%d %d %d %d %d", &value[0], &value[1], &value[2], &value[3], &value[4]);
-
-		for (int i = 0; i < 5; i++)
-			t->Rate[i] = value[i];
-	}
-
-	fgets(tmp, 511, fp);
-
-	if (strcmp(tmp, "Etc Settings:\n"))
-	{
-		platform::ReportWarning("not game server generated gameconfig.txt - Line13", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	for (int i = 0; i < 16; i++)
-	{
-		value[i] = -1;
-
-		memset(parm[i], 0, 32);
-	}
-
-	fgets(tmp, 511, fp);
-
-	sscanf(tmp, "%s %3d %s %3d %s %3d %s %3d %s %3d %s %3d %s %3d %s %3d", parm[0], &value[0], parm[1], &value[1], parm[2], &value[2], parm[3], &value[3], parm[4], &value[4], parm[5], &value[5], parm[6], &value[6], parm[7], &value[7]);
-
-	if (strcmp(parm[0], "partydif") || strcmp(parm[1], "kefrastatus") || strcmp(parm[2], "GTorreHour") || strcmp(parm[3], "RVRHour") || strcmp(parm[4], "DropItem") || strcmp(parm[5], "BRHour") || strcmp(parm[6], "maxNightmare") || strcmp(parm[7], "PotionDelay"))
-	{
-		platform::ReportWarning("not game-server generated gameconfig.txt - Line13", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	if (value[0] == -1 || value[1] == -1 || value[2] == -1 || value[3] == -1 || value[4] == -1 || value[5] == -1 || value[6] == -1 || value[7] == -1)
-	{
-		platform::ReportWarning("not game-server generated gameconfig.txt - Line13", "Error");
-
-		fclose(fp);
-
-		return;
-	}
-
-	PARTY_DIF = value[0];
-	KefraLive = value[1];
-	GTorreHour = value[2];
-	RvRHour = value[3];
-	isDropItem = value[4];
-	BRHour = value[5];
-	maxNightmare = value[6];
-	PotionDelay = value[7];
-
-	fclose(fp);
+const config::Settings &ServerSettings()
+{
+	return g_settings;
 }
 
-void WriteGameConfig()
+bool LoadServerSettings()
 {
-	FILE *fp = fopen("gameconfig.txt", "w+");
+	config::LoadResult loaded = config::Load("settings.toml",
+		config::ProcessEnvironment(), config::ProcessKind::GameServer);
 
-	if (fp == NULL)
+	if (!loaded.ok)
 	{
-		Log("err,can't write gameconfig.txt", "-system", 0);
+		platform::ReportFatal(loaded.error.c_str(), "SETTINGS ERROR");
+		return false;
+	}
+
+	config::RuntimeLoadResult runtime = config::LoadRuntime("runtime.toml");
+
+	if (!runtime.ok)
+	{
+		platform::ReportFatal(runtime.error.c_str(), "RUNTIME SETTINGS ERROR");
+		return false;
+	}
+
+	config::ApplyRuntimeGame(runtime.overrides, &loaded.settings);
+	g_settings = std::move(loaded.settings);
+	return true;
+}
+
+void ApplyGameSettings(const config::GameSettings &game)
+{
+	evIndex = game.ev_index;
+	evDelete = game.ev_delete;
+	evOn = game.ev_on;
+	evItem = game.ev_item;
+	evRate = game.ev_rate;
+	evStartIndex = game.ev_start_index;
+	evCurrentIndex = game.ev_current_index;
+	evEndIndex = game.ev_end_index;
+	evNotice = game.ev_notice;
+
+	DOUBLEMODE = game.double_mode;
+	DEADPOINT = game.dead_point;
+	DUNGEONEVENT = game.dungeon_event;
+	StatSapphire = game.stat_sapphire;
+	BRItem = game.battle_royal_item;
+
+	BILLING = game.bill_mode;
+	FREEEXP = game.free_exp;
+	CHARSELBILL = game.charsel_bill;
+	POTIONCOUNT = game.potion_count;
+	PARTYBONUS = game.party_bonus;
+	GUILDBOARD = game.guild_board;
+
+	for (int i = 0; i < 64; ++i)
+		g_pDropBonus[i] = game.drop_bonus[i];
+
+	for (int i = 0; i < 8; ++i)
+	{
+		STRUCT_TREASURE *treasure = &g_pTreasure[i];
+
+		memset(treasure, 0, sizeof(*treasure));
+		treasure->Source = game.treasure[i].source;
+
+		for (int target = 0; target < 5; ++target)
+		{
+			STRUCT_ITEM *item = &treasure->Target[target];
+
+			item->sIndex = static_cast<short>(game.treasure[i].index[target]);
+			item->stEffect[0].cEffect =
+				static_cast<unsigned char>(game.treasure[i].effect1[target]);
+			item->stEffect[0].cValue =
+				static_cast<unsigned char>(game.treasure[i].value1[target]);
+			item->stEffect[1].cEffect =
+				static_cast<unsigned char>(game.treasure[i].effect2[target]);
+			item->stEffect[1].cValue =
+				static_cast<unsigned char>(game.treasure[i].value2[target]);
+			item->stEffect[2].cEffect = 0;
+			item->stEffect[2].cValue = 0;
+
+			treasure->Rate[target] = game.treasure[i].rates[target];
+		}
+	}
+
+	PARTY_DIF = game.party_dif;
+	KefraLive = game.kefra_status;
+	GTorreHour = game.g_torre_hour;
+	RvRHour = game.rvr_hour;
+	isDropItem = game.drop_item;
+	BRHour = game.br_hour;
+	maxNightmare = game.max_nightmare;
+	PotionDelay = game.potion_delay;
+}
+
+void CaptureGameSettings(config::GameSettings *game)
+{
+	game->ev_index = evIndex;
+	game->ev_delete = evDelete;
+	game->ev_on = evOn;
+	game->ev_item = evItem;
+	game->ev_rate = evRate;
+	game->ev_start_index = evStartIndex;
+	game->ev_current_index = evCurrentIndex;
+	game->ev_end_index = evEndIndex;
+	game->ev_notice = evNotice;
+
+	game->double_mode = DOUBLEMODE;
+	game->dead_point = DEADPOINT;
+	game->dungeon_event = DUNGEONEVENT;
+	game->stat_sapphire = StatSapphire;
+	game->battle_royal_item = BRItem;
+
+	game->bill_mode = BILLING;
+	game->free_exp = FREEEXP;
+	game->charsel_bill = CHARSELBILL;
+	game->potion_count = POTIONCOUNT;
+	game->party_bonus = PARTYBONUS;
+	game->guild_board = GUILDBOARD;
+
+	for (int i = 0; i < 64; ++i)
+		game->drop_bonus[i] = g_pDropBonus[i];
+
+	for (int i = 0; i < 8; ++i)
+	{
+		const STRUCT_TREASURE *treasure = &g_pTreasure[i];
+
+		game->treasure[i].source = treasure->Source;
+
+		for (int target = 0; target < 5; ++target)
+		{
+			const STRUCT_ITEM *item = &treasure->Target[target];
+
+			game->treasure[i].index[target] = item->sIndex;
+			game->treasure[i].effect1[target] = item->stEffect[0].cEffect;
+			game->treasure[i].value1[target] = item->stEffect[0].cValue;
+			game->treasure[i].effect2[target] = item->stEffect[1].cEffect;
+			game->treasure[i].value2[target] = item->stEffect[1].cValue;
+			game->treasure[i].rates[target] = treasure->Rate[target];
+		}
+	}
+
+	game->party_dif = PARTY_DIF;
+	game->kefra_status = KefraLive;
+	game->g_torre_hour = GTorreHour;
+	game->rvr_hour = RvRHour;
+	game->drop_item = isDropItem;
+	game->br_hour = BRHour;
+	game->max_nightmare = maxNightmare;
+	game->potion_delay = PotionDelay;
+}
+
+void SaveRuntimeGameSettings()
+{
+	config::GameSettings game;
+	CaptureGameSettings(&game);
+
+	std::string error;
+
+	if (!config::SaveRuntimeGame("runtime.toml", game, &error))
+		Log(const_cast<char *>(error.c_str()), "-system", 0);
+}
+
+void ReadConfig()
+{
+	config::LoadResult loaded = config::Load("settings.toml",
+		config::ProcessEnvironment(), config::ProcessKind::GameServer);
+
+	if (!loaded.ok)
+	{
+		Log(const_cast<char *>(loaded.error.c_str()), "-system", 0);
 		return;
 	}
 
-	char line[4096];
-	std::string text;
-
-	text += "Drop Item Event Settings:\n";
-
-	sprintf(line, "   evindex %d   evdelete %d   evon %d   evitem %d   evrate %d   evstart %d %d %d %d",
-		evIndex, evDelete, evOn, evItem, evRate, evStartIndex, evCurrentIndex, evEndIndex, evNotice);
-	text += line; text += "\n";
-
-	text += "Etc Event Settings:\n";
-
-	sprintf(line, "   double %d   deadpoint %d   dungeonevent %d   statsapphire %d    battleroyal %d",
-		DOUBLEMODE, DEADPOINT, DUNGEONEVENT, StatSapphire, BRItem);
-	text += line; text += "\n";
-
-	text += "Billing Settings:\n";
-
-	sprintf(line, "   billmode %d   freeexp %d   charselbill %d    potioncount %d   partybonus %d   guildboard %d",
-		BILLING, FREEEXP, CHARSELBILL, POTIONCOUNT, PARTYBONUS, GUILDBOARD);
-	text += line; text += "\n";
-
-	text += "Item Drop Bonus Settings:\n";
-
-	for (int i = 0; i < 4; i++)
-	{
-		int pos = 16 * i;
-
-		sprintf(line, "   %3d %3d %3d %3d %3d %3d %3d %3d   %3d %3d %3d %3d %3d %3d %3d %3d",
-			g_pDropBonus[0 + pos], g_pDropBonus[1 + pos], g_pDropBonus[2 + pos], g_pDropBonus[3 + pos],
-			g_pDropBonus[4 + pos], g_pDropBonus[5 + pos], g_pDropBonus[6 + pos], g_pDropBonus[7 + pos],
-			g_pDropBonus[8 + pos], g_pDropBonus[9 + pos], g_pDropBonus[10 + pos], g_pDropBonus[11 + pos],
-			g_pDropBonus[12 + pos], g_pDropBonus[13 + pos], g_pDropBonus[14 + pos], g_pDropBonus[15 + pos]);
-		text += line; text += "\n";
-	}
-
-	text += "Treasure Settings:\n";
-
-	for (int j = 0; j < 8; j++)
-	{
-		STRUCT_TREASURE *tr = &g_pTreasure[j];
-
-		sprintf(line, "%-4d ", tr->Source);
-
-		for (int k = 0; k < 5; ++k)
-		{
-			STRUCT_ITEM *item = &tr->Target[k];
-			char part[256];
-
-			sprintf(part, "  %-4d %2d %2d %2d %2d   ",
-				item->sIndex, item->stEffect[0].cEffect, item->stEffect[0].cValue,
-				item->stEffect[1].cEffect, item->stEffect[1].cValue);
-
-			strcat(line, part);
-		}
-
-		text += line; text += "\n";
-
-		sprintf(line, "       %-5d                %-5d                %-5d                %-5d                %-5d",
-			tr->Rate[0], tr->Rate[1], tr->Rate[2], tr->Rate[3], tr->Rate[4]);
-		text += line; text += "\n";
-	}
-
-	text += "Etc Settings:\n";
-
-	sprintf(line, "   partydif %d   kefrastatus %d   GTorreHour %d    RVRHour %d    DropItem %d   BRHour %d   maxNightmare %d   PotionDelay %d",
-		PARTY_DIF, KefraLive, GTorreHour, RvRHour, isDropItem, BRHour, maxNightmare, PotionDelay);
-	text += line; text += "\n";
-
-	fwrite(text.data(), 1, text.size(), fp);
-
-	fclose(fp);
-}
-
-void ApproveGameConfig()
-{
-	ConfigReady = 1;
-
-	WriteGameConfig();
+	// An explicit reload applies the operator-edited document. Runtime
+	// overrides are only applied at boot.
+	g_settings = std::move(loaded.settings);
+	ApplyGameSettings(g_settings.tmsrv.game);
 }
 
 std::string BuildStatusText()
@@ -1235,7 +977,7 @@ void RefreshStatus(int writeConfig)
 	// The former window repainted itself here; headless builds expose the same
 	// data through the status snapshot and the console sink.
 	if (writeConfig)
-		WriteGameConfig();
+		SaveRuntimeGameSettings();
 
 	g_statusText = BuildStatusText();
 

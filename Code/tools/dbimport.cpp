@@ -3,11 +3,13 @@
  * trees into PostgreSQL.
  *
  * usage:
- *   dbimport --source <legacy root> [--dsn "host=... port=... dbname=...
- *            user=... password=... sslmode=..."] [--dry-run] [--replace]
- *            [--report <file>] [--legacy-export <dir>] [--empty]
+ *   dbimport --source <legacy root> [--settings <settings.toml>]
+ *            [--dsn "host=... port=... dbname=... user=... password=...
+ *            sslmode=..."] [--dry-run] [--replace] [--report <file>]
+ *            [--legacy-export <dir>] [--empty]
  */
 
+#include "../config/Settings.h"
 #include "../storage/AccountRepository.h"
 #include "../storage/Database.h"
 #include "../storage/LegacyImporter.h"
@@ -19,6 +21,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <utility>
 
 namespace
 {
@@ -29,6 +32,7 @@ void PrintUsage()
 		"usage: dbimport --source <legacy root> [options]\n"
 		"\n"
 		"  --source <dir>         directory containing account/, char/, capsule/\n"
+		"  --settings <file>      settings document (default ./settings.toml)\n"
 		"  --dsn <key=value ...>  libpq keyword/value overrides (host, port, dbname,\n"
 		"                         user, password, sslmode)\n"
 		"  --dry-run              validate and report without writing\n"
@@ -93,6 +97,7 @@ int main(int argc, char **argv)
 {
 	storage::ImportOptions options;
 	std::string dsn;
+	std::string settingsPath = "settings.toml";
 
 	for (int i = 1; i < argc; ++i)
 	{
@@ -105,6 +110,8 @@ int main(int argc, char **argv)
 		}
 		if (argument == "--source" && i + 1 < argc)
 			options.source = argv[++i];
+		else if (argument == "--settings" && i + 1 < argc)
+			settingsPath = argv[++i];
 		else if (argument == "--dsn" && i + 1 < argc)
 			dsn = argv[++i];
 		else if (argument == "--dry-run")
@@ -131,28 +138,38 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
-	storage::StorageConfig config;
-	std::string error;
+	config::Settings settings;
+	const config::Environment environment = config::ProcessEnvironment();
 
-	if (!options.source.empty()
-		&& std::filesystem::exists(std::filesystem::path(options.source) / "Config.txt"))
+	if (std::filesystem::exists(std::filesystem::path(settingsPath)))
 	{
-		const std::string configPath =
-			(std::filesystem::path(options.source) / "Config.txt").string();
+		config::LoadResult loaded = config::Load(settingsPath, environment,
+			config::ProcessKind::Importer);
 
-		if (!storage::LoadStorageConfig(configPath.c_str(), &config, &error))
+		if (!loaded.ok)
 		{
-			std::fprintf(stderr, "dbimport: %s\n", error.c_str());
+			std::fprintf(stderr, "dbimport: %s\n", loaded.error.c_str());
+			return 1;
+		}
+
+		settings = std::move(loaded.settings);
+	}
+	else
+	{
+		config::Diagnostic diagnostic;
+
+		if (!config::ApplyEnvironment(environment, &settings, &diagnostic))
+		{
+			std::fprintf(stderr, "dbimport: %s\n", diagnostic.Text().c_str());
 			return 1;
 		}
 	}
-	else if (!storage::LoadStorageConfig(nullptr, &config, &error))
-	{
-		std::fprintf(stderr, "dbimport: %s\n", error.c_str());
-		return 1;
-	}
 
-	if (!dsn.empty() && !ApplyDsn(&config, dsn, &error))
+	storage::StorageConfig storageConfig =
+		storage::FromSettings(settings.dbsrv);
+	std::string error;
+
+	if (!dsn.empty() && !ApplyDsn(&storageConfig, dsn, &error))
 	{
 		std::fprintf(stderr, "dbimport: %s\n", error.c_str());
 		return 1;
@@ -160,7 +177,7 @@ int main(int argc, char **argv)
 
 	storage::Database database;
 
-	if (!database.Connect(config, &error))
+	if (!database.Connect(storageConfig, &error))
 	{
 		std::fprintf(stderr, "dbimport: %s\n", error.c_str());
 		return 1;
@@ -180,7 +197,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	storage::AccountRepository repository(database, config);
+	storage::AccountRepository repository(database, storageConfig);
 	storage::LegacyImporter importer(database, repository);
 	storage::ImportReport report = importer.Run(options, &error);
 

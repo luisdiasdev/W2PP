@@ -29,21 +29,54 @@ New-Item -ItemType Directory -Force -Path `
     (Join-Path $ExeDir "Import\Donate"), `
     $CommonDir | Out-Null
 
-$config = @(
-    "Sapphire 8",
-    "PgHost $($env:W2PP_PG_HOST)",
-    "PgPort $($env:W2PP_PG_PORT)",
-    "PgDatabase $($env:W2PP_PG_DATABASE)",
-    "PgUser $($env:W2PP_PG_USER)",
-    "PgSslMode $($env:W2PP_PG_SSLMODE)"
-) -join "`n"
+$pgPort = if ($env:W2PP_PG_PORT) { $env:W2PP_PG_PORT } else { "5432" }
+$pgDatabase = if ($env:W2PP_PG_DATABASE) { $env:W2PP_PG_DATABASE } else { "w2pp" }
+$pgUser = if ($env:W2PP_PG_USER) { $env:W2PP_PG_USER } else { "w2pp" }
+$pgSslMode = if ($env:W2PP_PG_SSLMODE) { $env:W2PP_PG_SSLMODE } else { "prefer" }
 
-Set-Content -Path (Join-Path $ExeDir "Config.txt") -Value $config -Encoding ascii
+$redirectListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+$redirectListener.Start()
+$redirectPort = $redirectListener.LocalEndpoint.Port
+$redirectAccept = $redirectListener.AcceptTcpClientAsync()
+
+$settings = @"
+config_version = 1
+
+[[server_list.groups]]
+address = "127.0.0.1"
+game_servers = ["127.0.0.1"]
+
+[dbsrv]
+host = "$($env:W2PP_PG_HOST)"
+port = $pgPort
+database = "$pgDatabase"
+user = "$pgUser"
+sslmode = "$pgSslMode"
+
+[dbsrv.redirect]
+enabled = true
+host = "127.0.0.1"
+port = $redirectPort
+client_id = "test"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+"@
+
+Set-Content -Path (Join-Path $ExeDir "settings.toml") -Value $settings -Encoding ascii
+$env:W2PP_REDIRECT_PASSWORD = "test"
+
+$check = Start-Process -FilePath $exe -ArgumentList "--check-settings" `
+    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden -Wait
+$results = @()
+$results += [pscustomobject]@{ Test = "check-settings"; Passed = ($check.ExitCode -eq 0);
+    Detail = "exit=$($check.ExitCode)" }
+if ($check.ExitCode -ne 0) { throw "dbsrv --check-settings failed" }
 
 $dbimport = Join-Path $ExeDir "dbimport.exe"
 if (-not (Test-Path $dbimport)) { throw "dbimport.exe not found at $dbimport" }
 
-& $dbimport --empty | Out-Null
+& $dbimport --empty --settings (Join-Path $ExeDir "settings.toml") | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "dbimport --empty failed with exit code $LASTEXITCODE" }
 
 foreach ($name in @("TK", "FM", "BM", "HT")) {
@@ -58,15 +91,7 @@ foreach ($name in @("itemlist.csv", "extraitem.csv", "InitItem.csv", "SkillData.
 
 [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "AttributeMap.dat"), (New-Object byte[] (1024 * 1024)))
 
-Set-Content -Path (Join-Path $ExeDir "serverlist.txt") -Value "0 0 127.0.0.1`n0 1 127.0.0.1" -Encoding ascii
 Set-Content -Path (Join-Path $ExeDir "Admin.txt") -Value "0 127 0 0 1" -Encoding ascii
-
-$redirectListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-$redirectListener.Start()
-$redirectPort = $redirectListener.LocalEndpoint.Port
-$redirectAccept = $redirectListener.AcceptTcpClientAsync()
-
-Set-Content -Path (Join-Path $ExeDir "redirect.txt") -Value "127.0.0.1 $redirectPort test test" -Encoding ascii
 
 $server = Start-Process -FilePath $exe -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
 
@@ -174,6 +199,7 @@ try {
 finally {
     if (-not $server.HasExited) { $server.Kill() }
     $redirectListener.Stop()
+    Remove-Item Env:\W2PP_REDIRECT_PASSWORD -ErrorAction SilentlyContinue
 }
 
 $results | Format-Table -AutoSize

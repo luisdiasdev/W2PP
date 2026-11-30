@@ -134,7 +134,9 @@ The Linux jobs also install `gcc-multilib`, `g++-multilib`, `libc6-dev-i386` and
 
 Both executables are console applications. They open no window, need no desktop session, and change their working directory to the executable's folder, preserving the legacy layout (`../../Common`, `./account`, `./char`, `./Log`). The full runtime trees and startup requirements are documented in [docs/operations.md](docs/operations.md).
 
-Ports are unchanged: TMSrv listens on game port `8281`, DBSrv on game-server `7514` and NP admin `8895`, the TMSrv -> DBSrv link uses `7514`, and the optional billing link uses the address in `biserver.txt`.
+Both servers read one `settings.toml` from the executable directory. Start from the repository template `settings.sample.toml`, copy it there as `settings.toml`, and validate it with `dbsrv --check-settings` / `tmsrv --check-settings`.
+
+Ports are unchanged: TMSrv listens on game port `8281`, DBSrv on game-server `7514` and NP admin `8895`, the TMSrv -> DBSrv link uses `7514`, and the optional billing link uses `[tmsrv.billing]` in `settings.toml`.
 
 ```powershell
 Set-Location <exe dir>
@@ -148,7 +150,7 @@ cd <exe dir>
 ./dbsrv
 ```
 
-Boot failures (missing base set, missing `localip.txt`/`serverlist.txt`, listener bind failure, both DB connect attempts failed) are written to the log and standard error, and the process exits non-zero. No modal dialog is shown.
+Boot failures (missing base set, missing/invalid `settings.toml`, an address not in `[server_list]`, listener bind failure, both DB connect attempts failed) are written to the log and standard error, and the process exits non-zero. No modal dialog is shown.
 
 Console commands are read only when stdin is a terminal; set `W2PP_FORCE_CONSOLE=1` to feed commands through a pipe in scripted runs.
 

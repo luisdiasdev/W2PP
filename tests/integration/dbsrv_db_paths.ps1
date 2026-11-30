@@ -142,17 +142,44 @@ function Wait-Login([string]$Account, [string]$Password, [int]$Seconds) {
 
 try {
     # ---------------------------------------------------------------- setup
-    $config = @(
-        "Sapphire 8",
-        "PgHost $($env:W2PP_PG_HOST)",
-        "PgPort $($env:W2PP_PG_PORT)",
-        "PgDatabase $($env:W2PP_PG_DATABASE)",
-        "PgUser $($env:W2PP_PG_USER)",
-        "PgSslMode $($env:W2PP_PG_SSLMODE)"
-    ) -join "`n"
+    $pgPort = if ($env:W2PP_PG_PORT) { $env:W2PP_PG_PORT } else { "5432" }
+    $pgDatabase = if ($env:W2PP_PG_DATABASE) { $env:W2PP_PG_DATABASE } else { "w2pp" }
+    $pgUser = if ($env:W2PP_PG_USER) { $env:W2PP_PG_USER } else { "w2pp" }
+    $pgSslMode = if ($env:W2PP_PG_SSLMODE) { $env:W2PP_PG_SSLMODE } else { "prefer" }
 
-    Set-Content -Path (Join-Path $ExeDir "Config.txt") -Value $config -Encoding ascii
+    $settings = @"
+config_version = 1
+
+[[server_list.groups]]
+address = "127.0.0.1"
+game_servers = ["127.0.0.1"]
+
+[dbsrv]
+host = "$($env:W2PP_PG_HOST)"
+port = $pgPort
+database = "$pgDatabase"
+user = "$pgUser"
+sslmode = "$pgSslMode"
+
+[dbsrv.redirect]
+enabled = true
+host = "127.0.0.1"
+port = $redirectPort
+client_id = "dbclient"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+"@
+
+    $settingsPath = Join-Path $ExeDir "settings.toml"
+    Set-Content -Path $settingsPath -Value $settings -Encoding ascii
+    $env:W2PP_REDIRECT_PASSWORD = "dbpass"
     Set-Content -Path (Join-Path $ExeDir "Admin.txt") -Value "0 127 0 0 1" -Encoding ascii
+
+    $check = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
+        -ArgumentList "--check-settings" -WorkingDirectory $ExeDir `
+        -PassThru -WindowStyle Hidden -Wait
+    if ($check.ExitCode -ne 0) { throw "dbsrv --check-settings failed" }
 
     foreach ($directory in @($importUserDir, $importDonateDir, $importItemDir, $updateUserDir)) {
         if (Test-Path $directory) { Remove-Item "$directory\*" -Force -ErrorAction SilentlyContinue }
@@ -176,7 +203,7 @@ try {
     Assert-Exit (Invoke-Tool $fixture @($fixtureRoot, "PTHBLK", $blkPassword, "PTHBLKCHAR", "20")) 0 "fixture PTHBLK"
 
     $importReport = Join-Path $fixtureRoot "import.txt"
-    Assert-Exit (Invoke-Tool (Join-Path $ExeDir "dbimport.exe") @("--source", $fixtureRoot, "--report", $importReport)) 0 "dbimport"
+    Assert-Exit (Invoke-Tool (Join-Path $ExeDir "dbimport.exe") @("--source", $fixtureRoot, "--settings", $settingsPath, "--report", $importReport)) 0 "dbimport"
 
     # The transfer path needs the redirect (admin-client) link, so stand it up
     # before DBSrv connects.
@@ -187,8 +214,6 @@ try {
     if ($redirect.HasExited) { throw "redirect probe exited with code $($redirect.ExitCode)" }
     Start-Sleep -Milliseconds 500
     if ($redirect.HasExited) { throw "redirect probe exited with code $($redirect.ExitCode)" }
-
-    Set-Content -Path (Join-Path $ExeDir "redirect.txt") -Value "127.0.0.1 $redirectPort dbclient dbpass" -Encoding ascii
 
     Start-DbServer
 
@@ -367,7 +392,7 @@ try {
         if (Test-Path $directory) { Remove-Item "$directory\*" -Force -ErrorAction SilentlyContinue }
     }
 
-    Remove-Item (Join-Path $ExeDir "redirect.txt") -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:\W2PP_REDIRECT_PASSWORD -ErrorAction SilentlyContinue
 }
 
 exit 0

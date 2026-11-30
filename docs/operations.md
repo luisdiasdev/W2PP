@@ -5,6 +5,70 @@ session on Windows or on Linux. The listener ports are unchanged: game-server
 `7514` and NP admin `8895`. On Linux the binary is `dbsrv`; the Windows name is
 `dbsrv.exe`.
 
+## Settings document
+
+Both servers read deployment and gameplay settings from one operator-owned
+TOML document, `settings.toml`, in the executable directory. A documented
+template lives at `settings.sample.toml` in the repository root; copy it to
+the executable directory as `settings.toml`. The document has four sections:
+`config_version`, `[server_list]`, `[dbsrv]` and `[tmsrv]`. Each process reads
+the whole document and validates its own required sections; the shared server
+list is parsed by both.
+
+Resolution order is:
+
+1. built-in defaults (the values the legacy server generated when its file was
+   absent),
+2. the value in `settings.toml`,
+3. the documented environment variable.
+
+Environment overrides:
+
+| Key | Environment | Default |
+| --- | --- | --- |
+| `dbsrv.host` | `W2PP_PG_HOST` | `127.0.0.1` |
+| `dbsrv.port` | `W2PP_PG_PORT` | `5432` |
+| `dbsrv.database` | `W2PP_PG_DATABASE` | `w2pp` |
+| `dbsrv.user` | `W2PP_PG_USER` | `w2pp` |
+| (connection password) | `W2PP_PG_PASSWORD` or `PGPASSWORD` | none |
+| `dbsrv.sslmode` | `W2PP_PG_SSLMODE` | `prefer` |
+| `dbsrv.connect_timeout_seconds` | `W2PP_PG_CONNECT_TIMEOUT` | `10` |
+| `dbsrv.statement_timeout_ms` | `W2PP_PG_STATEMENT_TIMEOUT_MS` | `5000` |
+| `dbsrv.lock_timeout_ms` | `W2PP_PG_LOCK_TIMEOUT_MS` | `2000` |
+| `dbsrv.bcrypt_cost` | `W2PP_BCRYPT_COST` | `12` |
+| `dbsrv.auth_max_failures` | `W2PP_AUTH_MAX_FAILURES` | `5` |
+| `dbsrv.auth_lockout_seconds` | `W2PP_AUTH_LOCKOUT_SECONDS` | `900` |
+| (redirect password) | `W2PP_REDIRECT_PASSWORD` | none |
+
+The validation rules are strict and produce one diagnostic naming the file,
+key, position and accepted range:
+
+- unknown keys and missing required sections are rejected;
+- `config_version` must be `1`; a newer value instructs the operator to upgrade
+  the binary;
+- integers are range-checked against the legacy bounds (for example
+  `dbsrv.port` 1-65535, `dbsrv.bcrypt_cost` 10-14, `dbsrv.auth_max_failures`
+  1-1000, `tmsrv.game.party_bonus` 50-200, `tmsrv.game.drop_bonus` 64 values in
+  0-9999);
+- the server list accepts at most 10 groups and 10 game servers per group;
+  entries beyond the limit fail startup instead of being truncated;
+- `[tmsrv.game.treasure]` entries accept exactly five item and rate values;
+- the PostgreSQL and redirect passwords are not accepted from the document.
+
+Values the servers change at runtime are stored in a server-owned
+`runtime.toml` (written with a temp-file-and-rename) and overlaid on
+`settings.toml` at boot. `settings.toml` is never rewritten by a server.
+
+Validate a document without starting a listener or connecting to a database:
+
+```powershell
+.\dbsrv.exe --check-settings
+.\tmsrv.exe --check-settings
+```
+
+The check mode loads and validates the same document as a normal startup and
+exits `0` when valid or non-zero with the startup diagnostic when invalid.
+
 ## Credential hashing policy
 
 DBSrv stores only BCrypt hashes of account passwords and numeric secure
@@ -16,11 +80,11 @@ hash whose cost is below the current policy inside the same transaction.
 Configuration (all values can be overridden by the listed environment
 variable):
 
-| Key in `Config.txt` | Environment override | Default | Meaning |
+| Key in `settings.toml` | Environment override | Default | Meaning |
 | --- | --- | --- | --- |
-| `BcryptCost` | `W2PP_BCRYPT_COST` | `12` | BCrypt log2 cost; accepted range 10-14. A value outside the range makes DBSrv refuse to start. |
-| `AuthMaxFailures` | `W2PP_AUTH_MAX_FAILURES` | `5` | Consecutive failed password/token verifications before lockout. |
-| `AuthLockoutSeconds` | `W2PP_AUTH_LOCKOUT_SECONDS` | `900` | Lockout window; durable in the database across restarts. |
+| `dbsrv.bcrypt_cost` | `W2PP_BCRYPT_COST` | `12` | BCrypt log2 cost; accepted range 10-14. A value outside the range makes DBSrv refuse to start. |
+| `dbsrv.auth_max_failures` | `W2PP_AUTH_MAX_FAILURES` | `5` | Consecutive failed password/token verifications before lockout. |
+| `dbsrv.auth_lockout_seconds` | `W2PP_AUTH_LOCKOUT_SECONDS` | `900` | Lockout window; durable in the database across restarts. |
 
 Failed and locked verifications append a row to `credential_events` with the
 account id, credential kind and timestamp. No password, token, hash or
@@ -40,21 +104,21 @@ cargo, affects and soul capsules; it never reads or writes `./account`,
 PostgreSQL 19 instance, the schema and a completed import are startup
 prerequisites.
 
-`Config.txt` keeps `Sapphire` on the first line and adds `Key Value` lines.
+`settings.toml`'s `[dbsrv]` section holds the PostgreSQL connection values.
 Every key has an environment override:
 
 | Key | Environment | Default | Meaning |
 | --- | --- | --- | --- |
-| `PgHost` | `W2PP_PG_HOST` | `127.0.0.1` | Server host. |
-| `PgPort` | `W2PP_PG_PORT` | `5432` | Server port. |
-| `PgDatabase` | `W2PP_PG_DATABASE` | `w2pp` | Database name. |
-| `PgUser` | `W2PP_PG_USER` | `w2pp` | Runtime DML role. |
-| `PgSslMode` | `W2PP_PG_SSLMODE` | `prefer` | libpq `sslmode`. |
-| `PgConnectTimeout` | `W2PP_PG_CONNECT_TIMEOUT` | `10` | Connection timeout, seconds. |
-| `PgStatementTimeoutMs` | `W2PP_PG_STATEMENT_TIMEOUT_MS` | `5000` | Per-statement timeout. |
-| `PgLockTimeoutMs` | `W2PP_PG_LOCK_TIMEOUT_MS` | `2000` | Lock wait timeout. |
+| `dbsrv.host` | `W2PP_PG_HOST` | `127.0.0.1` | Server host. |
+| `dbsrv.port` | `W2PP_PG_PORT` | `5432` | Server port. |
+| `dbsrv.database` | `W2PP_PG_DATABASE` | `w2pp` | Database name. |
+| `dbsrv.user` | `W2PP_PG_USER` | `w2pp` | Runtime DML role. |
+| `dbsrv.sslmode` | `W2PP_PG_SSLMODE` | `prefer` | libpq `sslmode`. |
+| `dbsrv.connect_timeout_seconds` | `W2PP_PG_CONNECT_TIMEOUT` | `10` | Connection timeout, seconds. |
+| `dbsrv.statement_timeout_ms` | `W2PP_PG_STATEMENT_TIMEOUT_MS` | `5000` | Per-statement timeout. |
+| `dbsrv.lock_timeout_ms` | `W2PP_PG_LOCK_TIMEOUT_MS` | `2000` | Lock wait timeout. |
 
-The database password is never written to `Config.txt`. Set
+The database password is never written to `settings.toml`. Set
 `W2PP_PG_PASSWORD`, `PGPASSWORD`, or use a libpq password file.
 
 At startup DBSrv connects, verifies the schema contract, applies pending
@@ -71,26 +135,52 @@ as 1. Saving from the admin tool cannot overwrite a stored hash.
 
 ## Legacy cutover runbook
 
-1. Provision PostgreSQL 19, a database and a runtime DML role. Put the
-   password in `W2PP_PG_PASSWORD` and the connection keys in `Config.txt`.
-2. Stop the old DBSrv and keep a copy of `./account`, `./char`, `./capsule`
-   and `Config.txt`. The importer only reads the trees.
-3. Dry run and review rejects:
-   `dbimport --source <legacy root> --dry-run --report import-dry.txt`
-   then run `dbimport --source <legacy root> --report import.txt`.
+The new binaries read `settings.toml` only. A legacy tree is converted once
+with `settings-migrate`; the legacy files are read but never modified, so a
+binary swap remains a valid rollback.
+
+1. Stop the old servers and copy the deployment tree. Keep `Config.txt`,
+   `serverlist.txt`, `localip.txt`, `biserver.txt`, `redirect.txt`,
+   `gameconfig.txt`, `./account`, `./char` and `./capsule` untouched.
+2. If the tree has `redirect.txt`, set `W2PP_REDIRECT_PASSWORD` for the
+   migration. The legacy password cannot be represented in the document.
+3. Dry-run and review the per-key report:
+   `settings-migrate --source <tree> --dry-run`
+   then write it: `settings-migrate --source <tree>`.
+   Every key is reported as `mapped`, `defaulted` or `rejected`. Any
+   `rejected` entry (an out-of-range legacy value, a missing server list or an
+   unset redirect password) makes the command exit non-zero and no files are
+   written. Re-running against a migrated tree refuses to overwrite the
+   existing files.
+4. Provision PostgreSQL 19, a database and a runtime DML role. Put the
+   password in `W2PP_PG_PASSWORD`. The generated `settings.toml` carries the
+   converted connection keys; environment overrides still apply.
+5. Validate both documents before starting anything:
+   `dbsrv --check-settings` and `tmsrv --check-settings` (run from the tree).
+6. Import the legacy player trees with the settings source:
+   `dbimport --source <legacy root> --settings <tree>/settings.toml --dry-run --report import-dry.txt`
+   then `dbimport --source <legacy root> --settings <tree>/settings.toml --report import.txt`.
    A successful run reports `result=complete`, sets `import_state = complete`
    and seeds the capsule sequence above the imported maximum.
-4. Start the new DBSrv. It refuses to start if `import_state` is not complete.
-5. Smoke test with `db_login_probe 127.0.0.1 7514 <account> <password>` (exit 0
-   admitted, 2 credential/state refusal, 3 connect failure), then check save,
-   capsule put-in/take-out and the ranking report.
-6. Cut over: keep the legacy tree untouched and let the new DBSrv be the only
-   writer. Archive the tree after the observation window.
-7. Rollback before cutover: stop the new DBSrv and start the previous binary
-   (the files were not modified). After cutover: run
-   `dbimport --legacy-export <restore dir>` and start the previous binary on
-   that tree; credentials are intentionally absent from the export, so reset
-   affected passwords through the admin flow if rollback is required.
+7. Start the new DBSrv, then TMSrv. DBSrv refuses to start if `import_state`
+   is not complete. Smoke test with
+   `db_login_probe 127.0.0.1 7514 <account> <password>` (exit 0 admitted,
+   2 credential/state refusal, 3 connect failure), then check save, capsule
+   put-in/take-out and the ranking report.
+8. Cut over: the new binaries are the only writers. `settings.toml` stays
+   operator-owned; the servers only write `runtime.toml`. Archive the legacy
+   tree after the observation window.
+
+Rollback:
+
+- Before cutover: stop the new binaries and start the previous binaries
+  against the untouched legacy tree. The legacy files were not modified.
+- After cutover: run `dbimport --legacy-export <restore dir>` to write the
+  previous binary's layout (including a `Config.txt` with `Sapphire` and
+  `LastCapsule`), then start the previous binaries on that tree. Credentials
+  are intentionally absent from the export, so reset affected passwords
+  through the admin flow if rollback is required.
+
 
 ## Runtime tree
 
@@ -100,10 +190,9 @@ existing layout is preserved:
 ```
 <exe dir>/
   dbsrv.exe            # dbsrv on Linux
-  Config.txt
-  serverlist.txt
+  settings.toml         # operator-owned (template: settings.sample.toml)
+  runtime.toml         # server-owned overrides; created on first change
   Admin.txt            # optional whitelist
-  redirect.txt         # optional redirect link
   BaseMob/TK FM BM HT  # 816-byte base character records
   AttributeMap.dat     # 1 MiB attribute grid
   Import/Item/         # import drop directories
@@ -125,14 +214,15 @@ file names; Windows keeps its case-insensitive lookup. Log, day-log, chat-log
 and item-log files are created under `./Log`, `./DayLog`, `./chat_log` and
 `./item_log` on both platforms.
 
-A missing base-set file, `Config.txt`, `serverlist.txt` or `AttributeMap.dat`
-is fatal: the server writes a diagnostic and exits non-zero.
+A missing base-set file, `settings.toml` or `AttributeMap.dat` is fatal: the
+server writes a diagnostic and exits non-zero. A missing `runtime.toml` is
+normal; it is created on the first runtime change.
 
-`serverlist.txt` uses the legacy format `group number address`. Entry
-`group 0` is the group's own address, matched against the machine's local IPv4
-addresses; entries `1..10` are the game servers admitted from that address.
-The loopback address `127.0.0.1` is always considered a local address so a
-self-contained test tree can select group 0.
+`[server_list]` describes the groups. Each group's `address` is matched against
+the machine's local IPv4 addresses; `game_servers` entries are the game-server
+addresses admitted from that address. The loopback address `127.0.0.1` is
+always considered a local address so a self-contained test tree can select
+group 0.
 
 ## Starting
 
@@ -166,10 +256,12 @@ The former window menu has no replacement for window painting; status is text.
 ## Shutdown and exit codes
 
 `quit`, `Ctrl+C`, `SIGINT` and `SIGTERM` use the same path: stop the listeners,
-close the game/admin/redirect links, write `Config.txt`, guild data and the
-daily logs, flush and close the log file, then exit with status `0`. A boot
-failure (missing base set, missing `Config.txt`/`serverlist.txt`, listener bind
-failure) logs a diagnostic and exits non-zero. Signals are handled through
+close the game/admin/redirect links, write guild data and the daily logs, flush
+and close the log file, then exit with status `0`. A boot failure (missing base
+set, missing/invalid `settings.toml`, server-list mismatch, listener bind
+failure) logs a diagnostic and exits non-zero. Runtime changes (`Sapphire`) are
+persisted to `runtime.toml` as they happen, never on shutdown. Signals are
+handled through
 asio; no window or desktop session is involved.
 
 ## Loopback verification
@@ -202,8 +294,8 @@ pwsh -NoProfile -File tests/integration/dbsrv_loopback.ps1 `
 
 TMSrv is a console application. It opens no window and needs no desktop
 session on Windows or on Linux. The game listener port is unchanged (`8281`),
-the DB link connects to `7514` and the optional billing link uses the address
-in `biserver.txt`. On Linux the binary is `tmsrv`; the Windows name is
+the DB link connects to `7514` and the optional billing link uses
+`[tmsrv.billing]`. On Linux the binary is `tmsrv`; the Windows name is
 `tmsrv.exe`.
 
 ## Runtime tree
@@ -214,10 +306,8 @@ existing layout is preserved:
 ```
 <exe dir>/
   tmsrv.exe             # tmsrv on Linux
-  gameconfig.txt        # generated from defaults when absent
-  localip.txt           # local address used for the listener and DB bind
-  serverlist.txt        # group/number/address table
-  biserver.txt          # optional billing host and port
+  settings.toml         # operator-owned (template: settings.sample.toml)
+  runtime.toml          # server-owned overrides; created on first change
   LevelItem.txt
   NPCGener.txt
   MobName.txt
@@ -241,10 +331,19 @@ existing layout is preserved:
   Settings/CastleQuest.txt
 ```
 
-`localip.txt` and `serverlist.txt` are required: when either is missing (or the
-local address is not listed) the server logs and writes a diagnostic to
-standard error and exits non-zero. The same applies to a listener that cannot
-bind and to a DB link that fails both startup attempts.
+`settings.toml` is required: a missing or invalid document, a missing
+`[tmsrv]`/`local_ip`, an address that is not in `[server_list]`, a listener
+that cannot bind and a DB link that fails both startup attempts each log a
+diagnostic to standard error and exit non-zero. Billing is optional; when
+`[tmsrv.billing] enabled = false` (the default) no billing connection is
+attempted.
+
+| Key | Meaning |
+| --- | --- |
+| `tmsrv.local_ip` | Address the game listener binds; matched against `[server_list]` game-server entries to derive the group and server index. |
+| `tmsrv.billing.enabled` / `host` / `port` | Optional billing target. |
+| `tmsrv.game.*` | Every gameplay rule formerly read from `gameconfig.txt`, with the legacy defaults (template: `settings.sample.toml`). |
+| (runtime) | Admin-tunable gameplay values are persisted to `runtime.toml` and overlaid on `[tmsrv.game]` at boot. |
 
 ## Starting
 
@@ -277,7 +376,7 @@ FIFO.
 | `reboot` | Starts the legacy `ServerDown` countdown. |
 | `readguild` | Re-reads guild data. |
 | `readguildname` | Re-builds the guild name table. |
-| `readgameconfig` | Re-reads `gameconfig.txt` and refreshes the status snapshot. |
+| `readgameconfig` | Re-reads `settings.toml` and refreshes the status snapshot (runtime overrides apply at boot only). |
 | `reloadmob` | Re-reads `NPCGener.txt`. |
 | `status` | Prints the group/index/local address, user count, billing and server-down state plus the game configuration. |
 | `quit` | Graceful shutdown. |
@@ -290,9 +389,11 @@ never interleave with a timer tick.
 `quit`, `Ctrl+C`, `SIGINT` and `SIGTERM` share one path: stop the listener,
 stop the reconnect ladder, send the billing logout record, close the
 client/DB/billing links, write guild data, flush and close the log files, then
-exit with status `0`. A boot failure (missing `localip.txt`/`serverlist.txt`,
-listener bind failure, both DB connect attempts failed) logs a diagnostic and
-exits non-zero. A requested `reboot` instead runs the legacy countdown and
+exit with status `0`. A boot failure (missing/invalid `settings.toml`, an
+address not in `[server_list]`, listener bind failure, both DB connect attempts
+failed) logs a diagnostic and exits non-zero. Admin-tunable gameplay changes
+are persisted to `runtime.toml` when they happen; `settings.toml` is never
+rewritten. A requested `reboot` instead runs the legacy countdown and
 shuts down through the second-tick handler once every user has been saved.
 
 ## Loopback verification
@@ -300,8 +401,8 @@ shuts down through the second-tick handler once every user has been saved.
 `tests/integration/tmsrv_smoke.ps1` builds a minimal runtime tree, runs the
 real executable and verifies:
 
-- a missing `localip.txt` exits non-zero with a diagnostic;
-- a missing `serverlist.txt` exits non-zero with a diagnostic;
+- a missing `settings.toml` or a missing `tmsrv.local_ip` exits non-zero with a diagnostic;
+- an address that is not in `[server_list]` exits non-zero with a diagnostic;
 - the DB link connects to a stub listener and sends the four-byte init
   handshake;
 - the game port accepts a loopback client with the init handshake;
@@ -361,10 +462,10 @@ shows what the running process is doing. A client connection produces:
 | `err,db link: ...` / `err,db read fail` | The TMSrv -> DBSrv link failed; the two-attempt ladder runs. |
 
 If a client shows "connecting" and **no `sys,accept` line appears**, the TCP
-connection never reached the process. The listener binds the address in
-`localip.txt`; a `127.0.0.1` value only accepts connections from the same
+connection never reached the process. The listener binds `tmsrv.local_ip`; a
+`127.0.0.1` value only accepts connections from the same
 machine, so a remote client needs the machine's LAN address there (and in
-`serverlist.txt`). If `sys,accept` appears without a `sys,login` line, the
+`[server_list]`). If `sys,accept` appears without a `sys,login` line, the
 handshake or the client build is the next thing to check.
 
 `tests/tools/login_probe.cpp` (target `login_probe`) plays one real

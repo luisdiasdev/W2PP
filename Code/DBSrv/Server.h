@@ -38,8 +38,6 @@ int  SendAdminParm(int svr, unsigned short id, unsigned short signal, int parm);
 int  SendAdminState(int svr, unsigned short id, unsigned short signal, char *pass); // Last updated 15/01/2013
 
 void ReadAdmin(); // Last updated 15/01/2013
-int  ReadConfig(); // Last Updated 15/01/2013
-int  WriteConfig(); // Last updated 15/01/2013
 
 int  ProcessAdminClientMessage(char *msg); // Last updated 15/01/2013 -
 void ProcessClientMessage(int conn, char *msg); // Last updated 15/01/2013

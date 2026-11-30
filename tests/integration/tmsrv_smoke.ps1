@@ -5,10 +5,12 @@ param(
 
 # Headless TMSrv smoke test.
 #
-# 1. A missing localip.txt / serverlist.txt exits non-zero with a diagnostic.
-# 2. With a fixture runtime tree the server connects to the DB port, listens on
+# 1. A missing or invalid settings.toml exits non-zero with a diagnostic.
+# 2. --check-settings accepts the sample document.
+# 3. With a fixture runtime tree the server connects to the DB port, listens on
 #    the game port, accepts a loopback client with the init handshake and
 #    answers the console status/quit commands.
+# 4. readgameconfig reloads an edited settings document and status reflects it.
 
 $ErrorActionPreference = "Stop"
 
@@ -21,6 +23,7 @@ $CommonDir = [System.IO.Path]::GetFullPath($CommonDir)
 $exe = Join-Path $ExeDir "tmsrv.exe"
 if (-not (Test-Path $exe)) { throw "tmsrv.exe not found at $exe" }
 
+$settingsPath = Join-Path $ExeDir "settings.toml"
 $results = @()
 
 function New-FixtureTree {
@@ -52,9 +55,30 @@ function New-FixtureTree {
     foreach ($name in @("itemlist.csv", "extraitem.csv", "InitItem.csv", "SkillData.csv", "Guilds.txt")) {
         Set-Content -Path (Join-Path $CommonDir $name) -Value "" -Encoding ascii
     }
+}
 
-    Set-Content -Path (Join-Path $ExeDir "serverlist.txt") -Value "0 0 127.0.0.1`n0 1 127.0.0.1" -Encoding ascii
-    Set-Content -Path (Join-Path $ExeDir "localip.txt") -Value "127.0.0.1" -Encoding ascii
+function Write-Settings([int]$PartyBonus = 100, [string]$LocalIp = "127.0.0.1", [bool]$IncludeLocalIp = $true) {
+    $localIpLine = if ($IncludeLocalIp) { "local_ip = `"$LocalIp`"" } else { "" }
+
+    $text = @"
+config_version = 1
+
+[[server_list.groups]]
+address = "127.0.0.1"
+game_servers = ["127.0.0.1"]
+
+[dbsrv]
+host = "127.0.0.1"
+
+[tmsrv]
+$localIpLine
+
+[tmsrv.game]
+party_bonus = $PartyBonus
+potion_delay = 500
+"@
+
+    Set-Content -Path $settingsPath -Value $text -Encoding ascii
 }
 
 function Start-Captured($arguments, $stdout, $stderr) {
@@ -77,38 +101,57 @@ function Connect-Loopback([int]$Port, [int]$TimeoutMs = 8000) {
     return $null
 }
 
+function Wait-ForPort([int]$Port, [int]$TimeoutMs = 10000) {
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        try {
+            $client = [System.Net.Sockets.TcpClient]::new()
+            $task = $client.ConnectAsync("127.0.0.1", $Port)
+            if ($task.Wait(200) -and $client.Connected) { $client.Close(); return $true }
+            $client.Close()
+        } catch { }
+        Start-Sleep -Milliseconds 100
+    }
+    return $false
+}
+
 New-FixtureTree
+Remove-Item (Join-Path $ExeDir "runtime.toml") -Force -ErrorAction SilentlyContinue
+Write-Settings
 
-# --- 1. Missing configuration files fail the boot -------------------------
+# --- 1. Missing / invalid configuration fails the boot ---------------------
 
+Remove-Item $settingsPath -Force
 $missingOut = Join-Path $ExeDir "missing.out"
 $missingErr = Join-Path $ExeDir "missing.err"
+$process = Start-Captured $null $missingOut $missingErr
+$process.WaitForExit(15000) | Out-Null
+if (-not $process.HasExited) { $process.Kill() }
+$text = if (Test-Path $missingErr) { Get-Content $missingErr -Raw } else { "" }
+$ok = ($process.ExitCode -ne 0) -and ($text -match "settings.toml")
+$results += [pscustomobject]@{ Test = "missing settings.toml fails boot"; Passed = $ok; Detail = "exit=$($process.ExitCode)" }
 
-$localIpPath = Join-Path $ExeDir "localip.txt"
-Move-Item $localIpPath "$localIpPath.bak" -Force
-try {
-    $process = Start-Captured $null $missingOut $missingErr
-    $process.WaitForExit(15000) | Out-Null
-    if (-not $process.HasExited) { $process.Kill() }
-    $text = (Get-Content $missingErr -Raw)
-    $ok = ($process.ExitCode -ne 0) -and ($text -match "LocalIP")
-    $results += [pscustomobject]@{ Test = "missing localip.txt fails boot"; Passed = $ok; Detail = "exit=$($process.ExitCode)" }
-} finally {
-    Move-Item "$localIpPath.bak" $localIpPath -Force
-}
+Write-Settings -IncludeLocalIp $false
+$process = Start-Captured $null $missingOut $missingErr
+$process.WaitForExit(15000) | Out-Null
+if (-not $process.HasExited) { $process.Kill() }
+$text = if (Test-Path $missingErr) { Get-Content $missingErr -Raw } else { "" }
+$ok = ($process.ExitCode -ne 0) -and ($text -match "local_ip")
+$results += [pscustomobject]@{ Test = "missing local_ip fails boot"; Passed = $ok; Detail = "exit=$($process.ExitCode)" }
 
-$serverListPath = Join-Path $ExeDir "serverlist.txt"
-Move-Item $serverListPath "$serverListPath.bak" -Force
-try {
-    $process = Start-Captured $null $missingOut $missingErr
-    $process.WaitForExit(15000) | Out-Null
-    if (-not $process.HasExited) { $process.Kill() }
-    $text = (Get-Content $missingErr -Raw)
-    $ok = ($process.ExitCode -ne 0) -and ($text -match "server list")
-    $results += [pscustomobject]@{ Test = "missing serverlist.txt fails boot"; Passed = $ok; Detail = "exit=$($process.ExitCode)" }
-} finally {
-    Move-Item "$serverListPath.bak" $serverListPath -Force
-}
+Write-Settings -LocalIp "10.9.9.9"
+$process = Start-Captured $null $missingOut $missingErr
+$process.WaitForExit(15000) | Out-Null
+if (-not $process.HasExited) { $process.Kill() }
+$text = if (Test-Path $missingErr) { Get-Content $missingErr -Raw } else { "" }
+$ok = ($process.ExitCode -ne 0) -and ($text -match "server_list")
+$results += [pscustomobject]@{ Test = "unmatched local address fails boot"; Passed = $ok; Detail = "exit=$($process.ExitCode)" }
+
+Write-Settings
+$check = Start-Process -FilePath $exe -ArgumentList "--check-settings" `
+    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden -Wait
+$results += [pscustomobject]@{ Test = "check-settings"; Passed = ($check.ExitCode -eq 0);
+    Detail = "exit=$($check.ExitCode)" }
 
 # --- 2. Headless run with a stub DB link ----------------------------------
 
@@ -175,33 +218,85 @@ try {
     if (-not $server.HasExited) { $server.Kill(); $server.WaitForExit() }
     Start-Sleep -Milliseconds 500
 
-    # --- 3. Console commands -------------------------------------------------
+    # --- 3. Console commands and readgameconfig reload ----------------------
 
-    $commands = Join-Path $ExeDir "tmsrv-console.txt"
-    $consoleOut = Join-Path $ExeDir "tmsrv-console.out"
-    $consoleErr = Join-Path $ExeDir "tmsrv-console.err"
-    Set-Content -Path $commands -Value "status`nsaveall`nquit" -Encoding ascii
-    Remove-Item $consoleOut, $consoleErr -ErrorAction SilentlyContinue
+    if ($dbListener -ne $null -and $dbListener.Server.IsBound) { $dbListener.Stop() }
+    Start-Sleep -Milliseconds 300
 
-    $env:W2PP_FORCE_CONSOLE = "1"
-    $batch = Join-Path $ExeDir "run-tmsrv-console.bat"
-    Set-Content -Path $batch -Value "@echo off`r`n`"$exe`" < `"$commands`"" -Encoding ascii
-    $console = Start-Process -FilePath $env:ComSpec -ArgumentList "/c", $batch `
-        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden `
-        -RedirectStandardOutput $consoleOut -RedirectStandardError $consoleErr
-    Remove-Item Env:\W2PP_FORCE_CONSOLE -ErrorAction SilentlyContinue
+    $dbListener = $null
+    $bindDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ($dbListener -eq $null -and [DateTime]::UtcNow -lt $bindDeadline) {
+        try {
+            $dbListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 7514)
+            $dbListener.Start()
+        } catch {
+            $dbListener = $null
+            Start-Sleep -Milliseconds 300
+        }
+    }
 
-    $exited = $console.WaitForExit(20000)
-    if (-not $exited) { $console.Kill() }
-    $consoleOutput = if (Test-Path $consoleOut) { Get-Content $consoleOut -Raw } else { "" }
-    $statusOk = $consoleOutput -match "server group 0 index 0"
-    $consoleOk = $exited -and ($console.ExitCode -eq 0) -and $statusOk
-    $results += [pscustomobject]@{ Test = "console status/saveall/quit"; Passed = $consoleOk;
-        Detail = "exit=$($console.ExitCode) status=$statusOk" }
+    if ($dbListener -eq $null) { throw "cannot rebind the DB stub for the console test" }
+
+    # The stub only needs to accept the TCP connection into its backlog; TMSrv
+    # starts the game listener as soon as the link connects.
+    Write-Settings -PartyBonus 100
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $exe
+    $psi.WorkingDirectory = $ExeDir
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables["W2PP_FORCE_CONSOLE"] = "1"
+
+    $console = [System.Diagnostics.Process]::new()
+    $console.StartInfo = $psi
+    [void]$console.Start()
+
+    $stdoutTask = $console.StandardOutput.ReadToEndAsync()
+    $stderrTask = $console.StandardError.ReadToEndAsync()
+
+    if (-not (Wait-ForPort 8281 15000)) {
+        $results += [pscustomobject]@{ Test = "console status/saveall/quit"; Passed = $false; Detail = "port 8281 did not accept" }
+    } else {
+        # Operator edits the document after boot; readgameconfig reloads it.
+        Write-Settings -PartyBonus 140
+
+        $hashBefore = (Get-FileHash $settingsPath -Algorithm SHA256).Hash
+
+        $console.StandardInput.WriteLine("saveall")
+        $console.StandardInput.WriteLine("readgameconfig")
+        $console.StandardInput.WriteLine("status")
+        $console.StandardInput.WriteLine("quit")
+        $console.StandardInput.Close()
+
+        $exited = $console.WaitForExit(30000)
+        if (-not $exited) { $console.Kill() }
+
+        $consoleOutput = $stdoutTask.Result
+        $consoleError = $stderrTask.Result
+        $hashAfter = (Get-FileHash $settingsPath -Algorithm SHA256).Hash
+
+        $statusOk = $consoleOutput -match "server group 0 index 0"
+        $reloadOk = $consoleOutput -match "partybonus 140"
+        $settingsStable = $hashBefore -eq $hashAfter
+        $consoleOk = $exited -and ($console.ExitCode -eq 0) -and $statusOk -and $reloadOk -and $settingsStable
+        $results += [pscustomobject]@{ Test = "console status/saveall/quit"; Passed = $consoleOk;
+            Detail = "exit=$($console.ExitCode) status=$statusOk reload=$reloadOk settingsStable=$settingsStable" }
+
+        if (-not $consoleOk) {
+            Write-Host "--- console output"
+            Write-Host $consoleOutput
+            Write-Host "--- console error"
+            Write-Host $consoleError
+        }
+    }
 }
 finally {
     if (-not $server.HasExited) { $server.Kill(); $server.WaitForExit() }
     if ($dbListener -ne $null -and $dbListener.Server.IsBound) { $dbListener.Stop() }
+    Remove-Item Env:\W2PP_FORCE_CONSOLE -ErrorAction SilentlyContinue
 }
 
 $results | Format-Table -AutoSize
