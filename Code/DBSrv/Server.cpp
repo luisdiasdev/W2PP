@@ -898,7 +898,6 @@ int ProcessAdminMessage(int conn, char *msg)
 			sm.Type = _MSG_NPAccountInfo; 
 			sm.Size = sizeof(MSG_NPAccountInfo);
 			sm.ID = 0;
-			sm.account = file; 
 
 			int IdxName = cFileDB.GetIndex(m->Account);
 
@@ -914,6 +913,11 @@ int ProcessAdminMessage(int conn, char *msg)
 			file.Char[3].MobName[NAME_LENGTH-2] = 0;
 			file.Info.AccountName[ACCOUNTNAME_LENGTH-1] = 0;
 			file.Info.AccountName[ACCOUNTNAME_LENGTH-2] = 0;
+
+			// Copy after normalizing the byte strings so the reply carries
+			// terminated names and the credential fields the repository already
+			// cleared.
+			sm.account = file;
 
 			if(pAdmin[conn].Level <= 0)
 				return true;
@@ -931,8 +935,8 @@ int ProcessAdminMessage(int conn, char *msg)
 
 			int accountState = cFileDB.GetAccountState(m->Account);
 
-			if (accountState == 0 && sm.account.Info.Year != 0
-				&& sm.account.Info.YearDay != 0)
+			if (accountState == 0 && file.Info.Year != 0
+				&& file.Info.YearDay != 0)
 				accountState = 1;
 
 			sm.State = accountState;
