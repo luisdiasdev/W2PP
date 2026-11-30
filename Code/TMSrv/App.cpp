@@ -23,6 +23,7 @@
 #include "../net/Session.h"
 #include "../platform/Diagnostics.h"
 #include "../platform/Path.h"
+#include "../config/Settings.h"
 
 #include <asio.hpp>
 
@@ -41,6 +42,32 @@ namespace
 
 constexpr int kDbAttempts = 2;
 constexpr int kDbRetryDelayMs = 200;
+
+bool HasFlag(int argc, char **argv, const char *flag)
+{
+	for (int i = 1; i < argc; ++i)
+	{
+		if (strcmp(argv[i], flag) == 0)
+			return true;
+	}
+
+	return false;
+}
+
+int CheckSettings()
+{
+	const config::LoadResult result = config::Load("settings.toml",
+		config::ProcessEnvironment(), config::ProcessKind::GameServer);
+
+	if (!result.ok)
+	{
+		std::fprintf(stderr, "%s\n", result.error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	std::printf("settings.toml: valid\n");
+	return EXIT_SUCCESS;
+}
 
 std::unique_ptr<host::Runtime> g_runtime;
 std::shared_ptr<net::Acceptor> g_gameAcceptor;
@@ -494,67 +521,45 @@ void ConsoleCommand(const std::string &command)
 
 bool LoadLocalAddress()
 {
-	FILE *fp = fopen("localip.txt", "rt");
+	const config::Settings &settings = ServerSettings();
 
-	if (fp == NULL)
+	if (settings.tmsrv.local_ip.empty())
 	{
-		platform::ReportFatal("Não foi possivel encontrar o arquivo LocalIP.txt", "Erro ao iniciar");
+		platform::ReportFatal(
+			"settings.toml: tmsrv.local_ip is required", "Erro ao iniciar");
 		return false;
 	}
 
-	char name[255];
-	memset(name, 0, sizeof(name));
+	const config::ServerSelection selection =
+		config::SelectGameServer(settings.server_list, settings.tmsrv.local_ip);
 
-	if (fscanf(fp, "%254s", name) != 1)
+	if (selection.group < 0)
 	{
-		fclose(fp);
+		std::string message = "Can't get ServerGroup. local address "
+			+ settings.tmsrv.local_ip + " is not in the server_list.";
 
-		platform::ReportFatal("Não foi possivel ler o arquivo LocalIP.txt", "Erro ao iniciar");
+		for (const config::ServerGroup &group : settings.server_list.groups)
+			message += " group " + group.address;
+
+		platform::ReportFatal(message.c_str(), "Erro ao iniciar");
 		return false;
 	}
-
-	fclose(fp);
 
 	int r1 = 0, r2 = 0, r3 = 0, r4 = 0;
 
-	sscanf(name, "%d.%d.%d.%d", &r1, &r2, &r3, &r4);
+	sscanf(settings.tmsrv.local_ip.c_str(), "%d.%d.%d.%d", &r1, &r2, &r3, &r4);
 
 	LocalIP[0] = static_cast<unsigned char>(r1);
 	LocalIP[1] = static_cast<unsigned char>(r2);
 	LocalIP[2] = static_cast<unsigned char>(r3);
 	LocalIP[3] = static_cast<unsigned char>(r4);
 
-	DBServerAddress[0] = 0;
-	ServerGroup = -1;
-	ServerIndex = -1;
+	strncpy(DBServerAddress, selection.db_address.c_str(),
+		sizeof(DBServerAddress) - 1);
+	DBServerAddress[sizeof(DBServerAddress) - 1] = 0;
 
-	for (int i = 0; i < MAX_SERVERGROUP; i++)
-	{
-		for (int j = 1; j < MAX_SERVERNUMBER; j++)
-		{
-			if (!strcmp(g_pServerList[i][j], name))
-			{
-				strncpy(DBServerAddress, g_pServerList[i][0],
-					sizeof(DBServerAddress) - 1);
-				DBServerAddress[sizeof(DBServerAddress) - 1] = 0;
-
-				ServerGroup = i;
-				ServerIndex = j - 1;
-
-				break;
-			}
-		}
-
-		if (DBServerAddress[0] != 0)
-			break;
-	}
-
-	if (DBServerAddress[0] == 0)
-	{
-		platform::ReportFatal("Não foi possivel pegar o ServerGroup. LocalIP.txt / ServerList.txt", "Erro ao iniciar");
-		return false;
-	}
-
+	ServerGroup = selection.group;
+	ServerIndex = selection.server_index;
 	DBServerPort = DB_PORT;
 
 	return true;
@@ -562,47 +567,33 @@ bool LoadLocalAddress()
 
 void ReadBillingAddress()
 {
-	FILE *fp = fopen("biserver.txt", "rt");
+	const config::BillingSettings &billing = ServerSettings().tmsrv.billing;
 
-	if (fp == NULL)
+	BillServerAddress[0] = 0;
+	BillServerPort = 0;
+
+	if (!billing.enabled)
 		return;
 
-	char host[64];
-	int port = 0;
-
-	if (fscanf(fp, "%63s %d", host, &port) == 2)
-	{
-		strncpy(BillServerAddress, host, sizeof(BillServerAddress) - 1);
-		BillServerAddress[sizeof(BillServerAddress) - 1] = 0;
-		BillServerPort = port;
-	}
-
-	fclose(fp);
+	strncpy(BillServerAddress, billing.host.c_str(),
+		sizeof(BillServerAddress) - 1);
+	BillServerAddress[sizeof(BillServerAddress) - 1] = 0;
+	BillServerPort = billing.port;
 }
 
 } // namespace
 
 bool ConnectBillingFromConfig()
 {
-	FILE *fp = fopen("biserver.txt", "rt");
+	const config::BillingSettings &billing = ServerSettings().tmsrv.billing;
 
-	if (fp == NULL)
+	if (!billing.enabled)
 		return false;
 
-	char host[64];
-	int port = 0;
-
-	if (fscanf(fp, "%63s %d", host, &port) != 2)
-	{
-		fclose(fp);
-		return false;
-	}
-
-	fclose(fp);
-
-	strncpy(BillServerAddress, host, sizeof(BillServerAddress) - 1);
+	strncpy(BillServerAddress, billing.host.c_str(),
+		sizeof(BillServerAddress) - 1);
 	BillServerAddress[sizeof(BillServerAddress) - 1] = 0;
-	BillServerPort = port;
+	BillServerPort = billing.port;
 
 	if (g_billingLink == nullptr)
 		return false;
@@ -655,9 +646,12 @@ void RequestServerShutdown()
 		g_runtime->RequestShutdown();
 }
 
-int main()
+int main(int argc, char **argv)
 {
 	platform::SetWorkingDirectoryToExecutable();
+
+	if (HasFlag(argc, argv, "--check-settings"))
+		return CheckSettings();
 
 	BASE_InitializeHitRate();
 
@@ -669,7 +663,12 @@ int main()
 
 	memset(&g_pTreasure, 0, sizeof(g_pTreasure));
 
-	ReadConfig();
+	if (!LoadServerSettings())
+		return EXIT_FAILURE;
+
+	BASE_ApplyServerList(ServerSettings().server_list);
+	ApplyGameSettings(ServerSettings().tmsrv.game);
+
 	ReadLevelItemConfig();
 
 	ConfigReady = 1;

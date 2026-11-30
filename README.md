@@ -67,9 +67,9 @@ ctest --preset linux-x86-release
 
 The Linux presets select the vcpkg `x86-linux` triplet (with the community triplet overlay) and pass `-m32`. Configure and build into `build/linux-x86-<config>`; the executables are `tmsrv`, `dbsrv` and `w2pp_tests`. Configure fails with an actionable message when 32-bit multilib is missing or `time_t` is not 64-bit.
 
-Third-party dependencies (`asio`, `catch2`, `libpq`) are declared in `vcpkg.json` and pinned with `builtin-baseline` (`ec48c11eae9448c8c6e7739d93e06fa2433aa95f`), so no machine-global installs or floating SDK selections are used. `asio` is the standalone (no Boost) header-only build. `libpq` is the PostgreSQL client library used by DBSrv. The BCrypt implementation is vendored under `third_party/bcrypt` (see its `README.md` and `LICENSE`) and built as the `w2pp_bcrypt` target.
+Third-party dependencies (`asio`, `catch2`, `libpq`, `tomlplusplus`) are declared in `vcpkg.json` and pinned with `builtin-baseline` (`ec48c11eae9448c8c6e7739d93e06fa2433aa95f`), so no machine-global installs or floating SDK selections are used. `asio` is the standalone (no Boost) header-only build. `libpq` is the PostgreSQL client library used by DBSrv. `tomlplusplus` parses `settings.toml` and `runtime.toml` and is compiled header-only (see below). The BCrypt implementation is vendored under `third_party/bcrypt` (see its `README.md` and `LICENSE`) and built as the `w2pp_bcrypt` target.
 
-To reproduce the Win32 x86 data layout on i386 Linux, project targets are compiled with `-malign-double` and `_TIME_BITS=64` + `_FILE_OFFSET_BITS=64`. `Code/AbiGuards.h` pins the header and record sizes and the layout-sensitive field offsets at compile time on both platforms.
+To reproduce the Win32 x86 data layout on i386 Linux, project targets are compiled with `-malign-double` and `_TIME_BITS=64` + `_FILE_OFFSET_BITS=64`. `Code/AbiGuards.h` pins the header and record sizes and the layout-sensitive field offsets at compile time on both platforms. Because `-malign-double` changes C++ type layouts, `tomlplusplus` is compiled from its headers with the project's flags (`TOML_HEADER_ONLY=1`) instead of linking the vcpkg static library, which is built with the default i386 ABI; mixing the two layouts makes the parser misread values such as every integer. Do not replace this with `target_link_libraries(... tomlplusplus::tomlplusplus)`.
 
 On Windows, the post-build step also copies `tmsrv.exe` and `dbsrv.exe` into the legacy release tree (by default `../release/TMSRV/run` and `../release/DBSRV/run`), so they can be started next to the existing runtime data. Debug builds also copy the companion `.pdb` so a debugger can resolve symbols for the deployed binary. Override the destination with `-DW2PP_RELEASE_ROOT=<path>`, or set it to an empty value to disable the copy. On Linux the copy is opt-in and disabled by default: the build tree is the normal run location, and setting `-DW2PP_RELEASE_ROOT=<path>` enables the same post-build copy.
 
@@ -98,7 +98,7 @@ Every pull request, every push to `master` and every manual run validates the su
 | Windows x86 | `windows-2022` | `x86-debug`, `x86-release` |
 | Linux i386 | `ubuntu-24.04` | `linux-x86-debug`, `linux-x86-release` |
 
-Each of the four combinations runs as its own job, so one failing host or configuration does not cancel the others. A job resolves `asio`, `catch2` and `libpq` from the pinned `vcpkg.json` baseline, configures, builds and runs the tests. The workflow uses read-only repository permissions, publishes no artifacts and needs no secrets, so pull requests from forks run unchanged.
+Each of the four combinations runs as its own job, so one failing host or configuration does not cancel the others. A job resolves `asio`, `catch2`, `libpq` and `tomlplusplus` from the pinned `vcpkg.json` baseline, configures, builds and runs the tests. The workflow uses read-only repository permissions, publishes no artifacts and needs no secrets, so pull requests from forks run unchanged.
 
 The integration tests are not part of CI: the test step excludes the `integration` label, so `dbsrv-loopback`, `tmsrv-smoke`, `posix-smoke` and `db-integration` stay local because they need fixed ports, process timing or a container runtime. Run them locally with `ctest --preset <preset>` (without `-LE integration`).
 
@@ -134,7 +134,9 @@ The Linux jobs also install `gcc-multilib`, `g++-multilib`, `libc6-dev-i386` and
 
 Both executables are console applications. They open no window, need no desktop session, and change their working directory to the executable's folder, preserving the legacy layout (`../../Common`, `./account`, `./char`, `./Log`). The full runtime trees and startup requirements are documented in [docs/operations.md](docs/operations.md).
 
-Ports are unchanged: TMSrv listens on game port `8281`, DBSrv on game-server `7514` and NP admin `8895`, the TMSrv -> DBSrv link uses `7514`, and the optional billing link uses the address in `biserver.txt`.
+Both servers read one `settings.toml` from the executable directory. Start from the repository template `settings.sample.toml`, copy it there as `settings.toml`, and validate it with `dbsrv --check-settings` / `tmsrv --check-settings`.
+
+Ports are unchanged: TMSrv listens on game port `8281`, DBSrv on game-server `7514` and NP admin `8895`, the TMSrv -> DBSrv link uses `7514`, and the optional billing link uses `[tmsrv.billing]` in `settings.toml`.
 
 ```powershell
 Set-Location <exe dir>
@@ -148,7 +150,7 @@ cd <exe dir>
 ./dbsrv
 ```
 
-Boot failures (missing base set, missing `localip.txt`/`serverlist.txt`, listener bind failure, both DB connect attempts failed) are written to the log and standard error, and the process exits non-zero. No modal dialog is shown.
+Boot failures (missing base set, missing/invalid `settings.toml`, an address not in `[server_list]`, listener bind failure, both DB connect attempts failed) are written to the log and standard error, and the process exits non-zero. No modal dialog is shown.
 
 Console commands are read only when stdin is a terminal; set `W2PP_FORCE_CONSOLE=1` to feed commands through a pipe in scripted runs.
 

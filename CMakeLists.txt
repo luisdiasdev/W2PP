@@ -82,6 +82,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 find_package(Threads REQUIRED)
 find_package(asio CONFIG REQUIRED)
+find_package(tomlplusplus CONFIG REQUIRED)
 
 # PostgreSQL client library for the DBSrv storage layer. vcpkg ships the
 # find_package integration; requiring it here makes a missing or unsupported
@@ -163,6 +164,47 @@ add_executable(dbimport
 target_link_libraries(dbimport PRIVATE w2pp_storage w2pp_core)
 
 # ---------------------------------------------------------------------------
+# Settings: one validated TOML document shared by both servers.
+#
+# Kept separate from Basedef and the legacy ABI headers so parser/validation
+# tests do not depend on the 32-bit layout flags.
+# ---------------------------------------------------------------------------
+
+add_library(w2pp_config STATIC
+  Code/config/Settings.cpp
+  Code/config/Settings.h
+  Code/config/RuntimeSettings.h
+  Code/config/LegacyMigration.cpp
+  Code/config/LegacyMigration.h
+)
+
+target_include_directories(w2pp_config PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/Code
+)
+
+# toml++ must be compiled from its headers with the project's ABI flags.
+#
+# The vcpkg port ships a static library built with the plain i386 System V ABI,
+# while every project target is compiled with -malign-double to match Win32 x86.
+# Linking that library mixes two different layouts of toml++'s own value/table
+# types, and toml++ then misreads parsed values (for example every integer is
+# returned as 0). Use the header-only mode instead, which keeps the parser and
+# its callers in the same translation unit and therefore on the same ABI. Do not
+# link tomlplusplus::tomlplusplus: its INTERFACE options force
+# -DTOML_HEADER_ONLY=0.
+get_target_property(W2PP_TOML_INCLUDE_DIRS tomlplusplus::tomlplusplus
+  INTERFACE_INCLUDE_DIRECTORIES)
+target_include_directories(w2pp_config SYSTEM PUBLIC ${W2PP_TOML_INCLUDE_DIRS})
+target_compile_definitions(w2pp_config PUBLIC TOML_HEADER_ONLY=1)
+
+# One-time conversion of a legacy runtime tree into settings.toml/runtime.toml.
+add_executable(settings-migrate
+  Code/tools/settings_migrate.cpp
+)
+
+target_link_libraries(settings-migrate PRIVATE w2pp_config)
+
+# ---------------------------------------------------------------------------
 # Shared core: code compiled into both servers.
 # ---------------------------------------------------------------------------
 
@@ -204,7 +246,7 @@ target_include_directories(w2pp_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/Code
 )
 
-target_link_libraries(w2pp_core PUBLIC asio::asio Threads::Threads)
+target_link_libraries(w2pp_core PUBLIC asio::asio Threads::Threads w2pp_config)
 
 # ---------------------------------------------------------------------------
 # TMSrv (game server)
@@ -408,6 +450,8 @@ if(BUILD_TESTING)
     tests/codec/CodecTests.cpp
     tests/codec/LegacyReferenceTests.cpp
     tests/platform/PlatformTests.cpp
+    tests/config/SettingsTests.cpp
+    tests/config/MigrationTests.cpp
     tests/net/TransportTests.cpp
     tests/net/RetryLadderTests.cpp
     tests/net/BillingTests.cpp

@@ -1,0 +1,108 @@
+# W2PP server settings - documented sample (repository template).
+#
+# The servers read `settings.toml` from their own executable directory, not
+# from this repository. Copy this file there as `settings.toml`, adjust the
+# addresses and connection values, then validate it with:
+#
+#   dbsrv --check-settings
+#   tmsrv --check-settings
+#
+# The loaders reject unknown keys, out-of-range values, missing required
+# sections and a newer `config_version`. See docs/operations.md for the schema,
+# precedence rules and the migration runbook.
+
+config_version = 1
+
+# ---------------------------------------------------------------------------
+# Shared server list
+#
+# `address` is the group's own (database server) address. `game_servers` are
+# the game-server addresses admitted from that address, in slot order. A
+# server selects the group whose own address matches one of the machine's
+# local IPv4 addresses; 127.0.0.1 is always considered local.
+# ---------------------------------------------------------------------------
+
+[[server_list.groups]]
+address = "127.0.0.1"
+game_servers = ["127.0.0.1"]
+
+# ---------------------------------------------------------------------------
+# DBSrv: PostgreSQL, credential policy and the optional redirect target
+#
+# The PostgreSQL password is never stored here. Set W2PP_PG_PASSWORD,
+# PGPASSWORD or use a libpq password file.
+# ---------------------------------------------------------------------------
+
+[dbsrv]
+host = "127.0.0.1"
+port = 5432
+database = "w2pp"
+user = "w2pp"
+sslmode = "prefer"
+bcrypt_cost = 12
+auth_max_failures = 5
+auth_lockout_seconds = 900
+connect_timeout_seconds = 10
+statement_timeout_ms = 5000
+lock_timeout_ms = 2000
+
+[dbsrv.redirect]
+# The redirect client password is never stored here. Set
+# W2PP_REDIRECT_PASSWORD when redirect is enabled.
+enabled = false
+host = ""
+port = 0
+client_id = ""
+
+# ---------------------------------------------------------------------------
+# TMSrv: local address, optional billing target and gameplay rules
+# ---------------------------------------------------------------------------
+
+[tmsrv]
+local_ip = "127.0.0.1"
+
+[tmsrv.billing]
+enabled = false
+host = ""
+port = 0
+
+[tmsrv.game]
+ev_index = 0
+ev_delete = 0
+ev_on = 0
+ev_item = 0
+ev_rate = 0
+ev_start_index = 0
+ev_current_index = 0
+ev_end_index = 0
+ev_notice = 1
+double_mode = 0
+dead_point = 1
+dungeon_event = 1
+stat_sapphire = 30
+battle_royal_item = 0
+bill_mode = 3
+free_exp = 35
+charsel_bill = 0
+potion_count = 10
+party_bonus = 100
+guild_board = 0
+drop_bonus = [100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100]
+party_dif = 150
+kefra_status = 0
+g_torre_hour = 22
+rvr_hour = 22
+drop_item = 0
+br_hour = 19
+max_nightmare = 3
+potion_delay = 500
+
+# Up to eight treasure entries. Each entry has exactly five target slots.
+[[tmsrv.game.treasure]]
+source = 0
+index = [0, 0, 0, 0, 0]
+effect1 = [0, 0, 0, 0, 0]
+value1 = [0, 0, 0, 0, 0]
+effect2 = [0, 0, 0, 0, 0]
+value2 = [0, 0, 0, 0, 0]
+rates = [0, 0, 0, 0, 0]

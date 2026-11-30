@@ -35,6 +35,7 @@
 #include "../storage/Schema.h"
 #include "../storage/StorageConfig.h"
 #include "../security/CredentialBytes.h"
+#include "../config/RuntimeSettings.h"
 
 #include <algorithm>
 #include <string>
@@ -497,7 +498,15 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 					SendDBSignalParm3(i, 0, _MSG_DBSetIndex, -1, Sapphire, i);
 			}
 
-			WriteConfig();
+			{
+				std::string runtimeError;
+
+				if (!config::SaveRuntimeSapphire("runtime.toml", Sapphire,
+						&runtimeError))
+				{
+					Log(runtimeError, "-system", 0);
+				}
+			}
 
 		} break;
 

@@ -5,7 +5,8 @@
   "dependencies": [
     "asio",
     "catch2",
-    "libpq"
+    "libpq",
+    "tomlplusplus"
   ],
   "builtin-baseline": "ec48c11eae9448c8c6e7739d93e06fa2433aa95f"
 }

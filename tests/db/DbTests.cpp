@@ -14,12 +14,12 @@
 #include "storage/Database.h"
 #include "storage/StorageConfig.h"
 
+#include "DbTestSupport.h"
+
 TEST_CASE("compose database is reachable", "[db]")
 {
 	std::string error;
-	storage::StorageConfig config;
-
-	REQUIRE(storage::LoadStorageConfig(nullptr, &config, &error));
+	storage::StorageConfig config = TestStorageConfig();
 
 	storage::Database database;
 	REQUIRE(database.Connect(config, &error));

@@ -33,6 +33,12 @@
 #include "CUser.h"
 #include "CNPCGene.h"
 
+namespace config
+{
+struct Settings;
+struct GameSettings;
+}
+
 
 // Externs
 extern int ServerGroup;
@@ -63,11 +69,14 @@ bool  AddCrackError(int conn, int val, int Type);
 bool  PutItem(int conn, STRUCT_ITEM *item);
 void  GuildZoneReport();
 void  ReadConfig();
+bool  LoadServerSettings();
+const config::Settings &ServerSettings();
+void  ApplyGameSettings(const config::GameSettings &game);
+void  SaveRuntimeGameSettings();
 
 // Headless replacements for the former window hosts.
 std::string BuildStatusText();
 void  RefreshStatus(int writeConfig);
-void  ApproveGameConfig();
 void  SetSecondTickInterval(int milliseconds);
 void  SetMinuteTickInterval(int milliseconds);
 void  RequestServerShutdown();

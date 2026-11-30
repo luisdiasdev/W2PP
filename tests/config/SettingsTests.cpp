@@ -1,0 +1,674 @@
+/*
+ * Settings model, schema and loader tests.
+ */
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "config/RuntimeSettings.h"
+#include "config/Settings.h"
+
+namespace
+{
+
+const char *const kValidDocument = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+game_servers = ["127.0.0.1"]
+
+[dbsrv]
+host = "127.0.0.1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+)";
+
+config::LoadResult LoadAs(const std::string &text, config::ProcessKind kind,
+	const config::Environment &env = config::Environment())
+{
+	return config::LoadText(text, "settings.toml", env, kind);
+}
+
+config::Settings SampleSettings()
+{
+	config::Settings settings;
+
+	config::ServerGroup group;
+	group.address = "127.0.0.1";
+	group.game_servers.push_back("127.0.0.1");
+	settings.server_list.groups.push_back(group);
+
+	settings.dbsrv.host = "db.example";
+	settings.dbsrv.port = 6543;
+	settings.dbsrv.database = "w2pp_test";
+	settings.dbsrv.user = "tester";
+	settings.dbsrv.sslmode = "require";
+	settings.dbsrv.bcrypt_cost = 11;
+	settings.dbsrv.auth_max_failures = 7;
+	settings.dbsrv.auth_lockout_seconds = 120;
+	settings.dbsrv.redirect.enabled = false;
+
+	settings.tmsrv.local_ip = "127.0.0.1";
+	settings.tmsrv.billing.enabled = false;
+	settings.tmsrv.game.party_bonus = 125;
+	settings.tmsrv.game.potion_delay = 700;
+	settings.tmsrv.game.ev_on = 1;
+	settings.tmsrv.game.ev_index = 42;
+	settings.tmsrv.game.drop_bonus[3] = 555;
+
+	settings.tmsrv.game.treasure[0].source = 100;
+	settings.tmsrv.game.treasure[0].index[0] = 11;
+	settings.tmsrv.game.treasure[0].rates[4] = 9;
+
+	return settings;
+}
+
+std::vector<std::string> DocumentedKeys()
+{
+	return
+	{
+		"config_version",
+		"server_list",
+		"server_list.groups",
+		"server_list.groups[].address",
+		"server_list.groups[].game_servers",
+		"dbsrv",
+		"dbsrv.host",
+		"dbsrv.port",
+		"dbsrv.database",
+		"dbsrv.user",
+		"dbsrv.sslmode",
+		"dbsrv.bcrypt_cost",
+		"dbsrv.auth_max_failures",
+		"dbsrv.auth_lockout_seconds",
+		"dbsrv.connect_timeout_seconds",
+		"dbsrv.statement_timeout_ms",
+		"dbsrv.lock_timeout_ms",
+		"dbsrv.redirect",
+		"dbsrv.redirect.enabled",
+		"dbsrv.redirect.host",
+		"dbsrv.redirect.port",
+		"dbsrv.redirect.client_id",
+		"tmsrv",
+		"tmsrv.local_ip",
+		"tmsrv.billing",
+		"tmsrv.billing.enabled",
+		"tmsrv.billing.host",
+		"tmsrv.billing.port",
+		"tmsrv.game",
+		"tmsrv.game.ev_index",
+		"tmsrv.game.ev_delete",
+		"tmsrv.game.ev_on",
+		"tmsrv.game.ev_item",
+		"tmsrv.game.ev_rate",
+		"tmsrv.game.ev_start_index",
+		"tmsrv.game.ev_current_index",
+		"tmsrv.game.ev_end_index",
+		"tmsrv.game.ev_notice",
+		"tmsrv.game.double_mode",
+		"tmsrv.game.dead_point",
+		"tmsrv.game.dungeon_event",
+		"tmsrv.game.stat_sapphire",
+		"tmsrv.game.battle_royal_item",
+		"tmsrv.game.bill_mode",
+		"tmsrv.game.free_exp",
+		"tmsrv.game.charsel_bill",
+		"tmsrv.game.potion_count",
+		"tmsrv.game.party_bonus",
+		"tmsrv.game.guild_board",
+		"tmsrv.game.drop_bonus",
+		"tmsrv.game.party_dif",
+		"tmsrv.game.kefra_status",
+		"tmsrv.game.g_torre_hour",
+		"tmsrv.game.rvr_hour",
+		"tmsrv.game.drop_item",
+		"tmsrv.game.br_hour",
+		"tmsrv.game.max_nightmare",
+		"tmsrv.game.potion_delay",
+		"tmsrv.game.treasure",
+		"tmsrv.game.treasure[].source",
+		"tmsrv.game.treasure[].index",
+		"tmsrv.game.treasure[].effect1",
+		"tmsrv.game.treasure[].value1",
+		"tmsrv.game.treasure[].effect2",
+		"tmsrv.game.treasure[].value2",
+		"tmsrv.game.treasure[].rates",
+	};
+}
+
+} // namespace
+
+TEST_CASE("settings round-trip parse", "[settings][config]")
+{
+	const std::string text = config::Serialize(SampleSettings());
+	const config::LoadResult result = LoadAs(text, config::ProcessKind::GameServer);
+
+	INFO(result.error);
+	REQUIRE(result.ok);
+
+	const config::Settings &settings = result.settings;
+
+	REQUIRE(settings.config_version == config::kConfigVersion);
+	REQUIRE(settings.server_list.groups.size() == 1);
+	REQUIRE(settings.server_list.groups[0].address == "127.0.0.1");
+	REQUIRE(settings.server_list.groups[0].game_servers.size() == 1);
+
+	REQUIRE(settings.dbsrv.host == "db.example");
+	REQUIRE(settings.dbsrv.port == 6543);
+	REQUIRE(settings.dbsrv.database == "w2pp_test");
+	REQUIRE(settings.dbsrv.sslmode == "require");
+	REQUIRE(settings.dbsrv.bcrypt_cost == 11);
+	REQUIRE(settings.dbsrv.auth_max_failures == 7);
+	REQUIRE(settings.dbsrv.auth_lockout_seconds == 120);
+
+	REQUIRE(settings.tmsrv.local_ip == "127.0.0.1");
+	REQUIRE(settings.tmsrv.game.party_bonus == 125);
+	REQUIRE(settings.tmsrv.game.potion_delay == 700);
+	REQUIRE(settings.tmsrv.game.ev_on == 1);
+	REQUIRE(settings.tmsrv.game.ev_index == 42);
+	REQUIRE(settings.tmsrv.game.drop_bonus[3] == 555);
+	REQUIRE(settings.tmsrv.game.treasure[0].source == 100);
+	REQUIRE(settings.tmsrv.game.treasure[0].index[0] == 11);
+	REQUIRE(settings.tmsrv.game.treasure[0].rates[4] == 9);
+}
+
+TEST_CASE("settings key table is unique and covers the documented keys",
+	"[settings][schema]")
+{
+	std::size_t count = 0;
+	const config::KeySpec *keys = config::SettingsKeys(&count);
+
+	REQUIRE(keys != nullptr);
+	REQUIRE(count > 0);
+
+	std::set<std::string> paths;
+
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		REQUIRE(keys[i].path != nullptr);
+		const auto inserted = paths.insert(keys[i].path);
+		INFO("duplicate path: " << keys[i].path);
+		REQUIRE(inserted.second);
+	}
+
+	const std::vector<std::string> documented = DocumentedKeys();
+
+	for (const std::string &path : documented)
+	{
+		INFO("missing documented key: " << path);
+		REQUIRE(paths.count(path) == 1);
+	}
+
+	REQUIRE(paths.size() == documented.size());
+}
+
+TEST_CASE("settings defaults match the legacy server defaults",
+	"[settings][defaults]")
+{
+	const config::LoadResult result = LoadAs(kValidDocument,
+		config::ProcessKind::GameServer);
+
+	INFO(result.error);
+	REQUIRE(result.ok);
+
+	const config::Settings &settings = result.settings;
+
+	REQUIRE(settings.dbsrv.port == 5432);
+	REQUIRE(settings.dbsrv.database == "w2pp");
+	REQUIRE(settings.dbsrv.user == "w2pp");
+	REQUIRE(settings.dbsrv.sslmode == "prefer");
+	REQUIRE(settings.dbsrv.bcrypt_cost == 12);
+	REQUIRE(settings.dbsrv.auth_max_failures == 5);
+	REQUIRE(settings.dbsrv.auth_lockout_seconds == 900);
+	REQUIRE(settings.dbsrv.connect_timeout_seconds == 10);
+	REQUIRE(settings.dbsrv.statement_timeout_ms == 5000);
+	REQUIRE(settings.dbsrv.lock_timeout_ms == 2000);
+	REQUIRE_FALSE(settings.dbsrv.redirect.enabled);
+
+	REQUIRE(settings.tmsrv.game.ev_notice == 1);
+	REQUIRE(settings.tmsrv.game.dead_point == 1);
+	REQUIRE(settings.tmsrv.game.dungeon_event == 1);
+	REQUIRE(settings.tmsrv.game.stat_sapphire == 30);
+	REQUIRE(settings.tmsrv.game.bill_mode == 3);
+	REQUIRE(settings.tmsrv.game.free_exp == 35);
+	REQUIRE(settings.tmsrv.game.party_bonus == 100);
+	REQUIRE(settings.tmsrv.game.party_dif == 150);
+	REQUIRE(settings.tmsrv.game.g_torre_hour == 22);
+	REQUIRE(settings.tmsrv.game.rvr_hour == 22);
+	REQUIRE(settings.tmsrv.game.br_hour == 19);
+	REQUIRE(settings.tmsrv.game.max_nightmare == 3);
+	REQUIRE(settings.tmsrv.game.potion_delay == 500);
+
+	for (int value : settings.tmsrv.game.drop_bonus)
+		REQUIRE(value == 100);
+}
+
+TEST_CASE("settings rejects an out-of-range value with its accepted range",
+	"[settings][validation]")
+{
+	std::string text = kValidDocument;
+	text += "\n[tmsrv.game]\nparty_bonus = 999\n";
+
+	const config::LoadResult result = LoadAs(text,
+		config::ProcessKind::GameServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("party_bonus") != std::string::npos);
+	REQUIRE(result.error.find("50-200") != std::string::npos);
+}
+
+TEST_CASE("settings rejects an unknown key by name", "[settings][validation]")
+{
+	const std::string document = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+game_servers = ["127.0.0.1"]
+
+[dbsrv]
+pgport = 7000
+
+[tmsrv]
+local_ip = "127.0.0.1"
+)";
+
+	const config::LoadResult result = LoadAs(document,
+		config::ProcessKind::DbServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("unknown key") != std::string::npos);
+	REQUIRE(result.error.find("dbsrv.pgport") != std::string::npos);
+}
+
+TEST_CASE("settings rejects a missing required section", "[settings][validation]")
+{
+	const std::string document = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+)";
+
+	const config::LoadResult result = LoadAs(document,
+		config::ProcessKind::DbServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("missing required section [dbsrv]")
+		!= std::string::npos);
+
+	const config::LoadResult game = LoadAs(document,
+		config::ProcessKind::GameServer);
+
+	INFO(game.error);
+	REQUIRE(game.ok);
+}
+
+TEST_CASE("settings rejects a document version the binary does not support",
+	"[settings][validation]")
+{
+	std::string text = kValidDocument;
+	text.replace(0, std::string("config_version = 1").size(),
+		"config_version = 2");
+
+	const config::LoadResult result = LoadAs(text,
+		config::ProcessKind::DbServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("config_version") != std::string::npos);
+	REQUIRE(result.error.find("upgrade the binary") != std::string::npos);
+}
+
+TEST_CASE("settings rejects a malformed treasure entry", "[settings][validation]")
+{
+	const std::string document = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+
+[tmsrv.game]
+[[tmsrv.game.treasure]]
+source = 1
+index = [1, 2, 3]
+effect1 = [0, 0, 0, 0, 0]
+value1 = [0, 0, 0, 0, 0]
+effect2 = [0, 0, 0, 0, 0]
+value2 = [0, 0, 0, 0, 0]
+rates = [1, 2, 3, 4, 5]
+)";
+
+	const config::LoadResult result = LoadAs(document,
+		config::ProcessKind::GameServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("tmsrv.game.treasure[0].index")
+		!= std::string::npos);
+}
+
+TEST_CASE("environment overrides win over the settings document",
+	"[settings][precedence]")
+{
+	config::Environment env;
+	env["W2PP_PG_HOST"] = "env-db";
+	env["W2PP_PG_PORT"] = "6000";
+	env["W2PP_PG_DATABASE"] = "env_db";
+	env["W2PP_PG_USER"] = "env_user";
+	env["W2PP_PG_SSLMODE"] = "require";
+	env["W2PP_BCRYPT_COST"] = "13";
+	env["W2PP_AUTH_MAX_FAILURES"] = "9";
+	env["W2PP_AUTH_LOCKOUT_SECONDS"] = "60";
+	env["W2PP_PG_CONNECT_TIMEOUT"] = "20";
+	env["W2PP_PG_STATEMENT_TIMEOUT_MS"] = "1000";
+	env["W2PP_PG_LOCK_TIMEOUT_MS"] = "3000";
+	env["W2PP_PG_PASSWORD"] = "db-secret";
+
+	std::string text = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+
+[dbsrv]
+host = "file-db"
+port = 5433
+database = "file_db"
+user = "file_user"
+sslmode = "disable"
+bcrypt_cost = 10
+auth_max_failures = 2
+auth_lockout_seconds = 30
+connect_timeout_seconds = 5
+statement_timeout_ms = 900
+lock_timeout_ms = 100
+
+[tmsrv]
+local_ip = "127.0.0.1"
+)";
+
+	const config::LoadResult result = LoadAs(text,
+		config::ProcessKind::DbServer, env);
+
+	INFO(result.error);
+	REQUIRE(result.ok);
+
+	const config::DbSettings &db = result.settings.dbsrv;
+	REQUIRE(db.host == "env-db");
+	REQUIRE(db.port == 6000);
+	REQUIRE(db.database == "env_db");
+	REQUIRE(db.user == "env_user");
+	REQUIRE(db.sslmode == "require");
+	REQUIRE(db.bcrypt_cost == 13);
+	REQUIRE(db.auth_max_failures == 9);
+	REQUIRE(db.auth_lockout_seconds == 60);
+	REQUIRE(db.connect_timeout_seconds == 20);
+	REQUIRE(db.statement_timeout_ms == 1000);
+	REQUIRE(db.lock_timeout_ms == 3000);
+	REQUIRE(db.password == "db-secret");
+}
+
+TEST_CASE("settings diagnostics never echo a secret", "[settings][secrets]")
+{
+	config::Environment env;
+	env["W2PP_PG_PASSWORD"] = "hunter2-secret";
+	env["W2PP_PG_PORT"] = "not-a-port";
+
+	const config::LoadResult badPort = LoadAs(kValidDocument,
+		config::ProcessKind::DbServer, env);
+
+	REQUIRE_FALSE(badPort.ok);
+	INFO(badPort.error);
+	REQUIRE(badPort.error.find("W2PP_PG_PORT") != std::string::npos);
+	REQUIRE(badPort.error.find("hunter2-secret") == std::string::npos);
+
+	const std::string withPassword = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+
+[dbsrv]
+password = "leaky-secret"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+)";
+
+	const config::LoadResult document = LoadAs(withPassword,
+		config::ProcessKind::DbServer);
+
+	REQUIRE_FALSE(document.ok);
+	INFO(document.error);
+	REQUIRE(document.error.find("unknown key") != std::string::npos);
+	REQUIRE(document.error.find("dbsrv.password") != std::string::npos);
+	REQUIRE(document.error.find("leaky-secret") == std::string::npos);
+}
+
+TEST_CASE("redirect credentials come from the environment",
+	"[settings][redirect]")
+{
+	config::Environment env;
+	env["W2PP_REDIRECT_PASSWORD"] = "redirect-secret";
+
+	const std::string document = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+
+[dbsrv]
+[dbsrv.redirect]
+enabled = true
+host = "redirect.example"
+port = 9000
+client_id = "client-1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+)";
+
+	const config::LoadResult result = LoadAs(document,
+		config::ProcessKind::DbServer, env);
+
+	INFO(result.error);
+	REQUIRE(result.ok);
+	REQUIRE(result.settings.dbsrv.redirect.password == "redirect-secret");
+
+	const config::LoadResult missing = LoadAs(document,
+		config::ProcessKind::DbServer);
+
+	REQUIRE_FALSE(missing.ok);
+	INFO(missing.error);
+	REQUIRE(missing.error.find("W2PP_REDIRECT_PASSWORD")
+		!= std::string::npos);
+	REQUIRE(missing.error.find("redirect-secret") == std::string::npos);
+}
+
+TEST_CASE("server list selects the group from a local address",
+	"[settings][serverlist]")
+{
+	config::ServerListSettings list;
+
+	config::ServerGroup group;
+	group.address = "10.1.2.3";
+	group.game_servers.push_back("10.1.2.4");
+	list.groups.push_back(group);
+
+	std::string matched;
+	REQUIRE(config::MatchServerGroup(list, { "127.0.0.1", "10.1.2.3" },
+		&matched) == 0);
+	REQUIRE(matched == "10.1.2.3");
+
+	REQUIRE(config::MatchServerGroup(list, { "192.168.1.5" },
+		&matched) == -1);
+}
+
+TEST_CASE("loopback is always considered local", "[settings][serverlist]")
+{
+	config::ServerListSettings list;
+
+	config::ServerGroup group;
+	group.address = "127.0.0.1";
+	list.groups.push_back(group);
+
+	std::string matched;
+	REQUIRE(config::MatchServerGroup(list, {}, &matched) == 0);
+	REQUIRE(matched == "127.0.0.1");
+}
+
+TEST_CASE("server list derives the game-server index", "[settings][serverlist]")
+{
+	config::ServerListSettings list;
+
+	config::ServerGroup first;
+	first.address = "10.0.0.1";
+	first.game_servers = { "10.0.0.2", "10.0.0.3" };
+	list.groups.push_back(first);
+
+	config::ServerGroup second;
+	second.address = "10.1.0.1";
+	second.game_servers = { "10.1.0.2" };
+	list.groups.push_back(second);
+
+	const config::ServerSelection selection =
+		config::SelectGameServer(list, "10.0.0.3");
+
+	REQUIRE(selection.group == 0);
+	REQUIRE(selection.server_index == 1);
+	REQUIRE(selection.db_address == "10.0.0.1");
+
+	const config::ServerSelection unmatched =
+		config::SelectGameServer(list, "10.9.9.9");
+
+	REQUIRE(unmatched.group == -1);
+	REQUIRE(unmatched.server_index == -1);
+}
+
+TEST_CASE("server list rejects too many groups or peers",
+	"[settings][serverlist]")
+{
+	std::string groups = "config_version = 1\n";
+
+	for (int i = 0; i < config::kMaxServerGroups + 1; ++i)
+	{
+		groups += "[[server_list.groups]]\n";
+		groups += "address = \"127.0.0.1\"\n";
+	}
+
+	groups += "\n[dbsrv]\n\n[tmsrv]\nlocal_ip = \"127.0.0.1\"\n";
+
+	const config::LoadResult tooManyGroups = LoadAs(groups,
+		config::ProcessKind::DbServer);
+
+	REQUIRE_FALSE(tooManyGroups.ok);
+	INFO(tooManyGroups.error);
+	REQUIRE(tooManyGroups.error.find("server_list.groups")
+		!= std::string::npos);
+
+	std::string peers = "config_version = 1\n[[server_list.groups]]\n";
+	peers += "address = \"127.0.0.1\"\ngame_servers = [";
+
+	for (int i = 0; i < config::kMaxGameServersPerGroup + 1; ++i)
+	{
+		if (i != 0)
+			peers += ", ";
+
+		peers += "\"10.0.0." + std::to_string(i + 1) + "\"";
+	}
+
+	peers += "]\n\n[dbsrv]\n\n[tmsrv]\nlocal_ip = \"127.0.0.1\"\n";
+
+	const config::LoadResult tooManyPeers = LoadAs(peers,
+		config::ProcessKind::GameServer);
+
+	REQUIRE_FALSE(tooManyPeers.ok);
+	INFO(tooManyPeers.error);
+	REQUIRE(tooManyPeers.error.find("server_list.groups[0].game_servers")
+		!= std::string::npos);
+}
+
+TEST_CASE("runtime overrides preserve sections and survive an interrupted write",
+	"[settings][runtime]")
+{
+	namespace fs = std::filesystem;
+
+	const fs::path directory = fs::temp_directory_path()
+		/ "w2pp_runtime_tests";
+	std::error_code code;
+	fs::remove_all(directory, code);
+	fs::create_directories(directory, code);
+
+	const std::string path = (directory / "runtime.toml").string();
+
+	config::GameSettings game;
+	game.party_bonus = 140;
+	game.potion_delay = 700;
+
+	std::string error;
+
+	REQUIRE(config::SaveRuntimeSapphire(path, 12, &error));
+	REQUIRE(config::SaveRuntimeGame(path, game, &error));
+
+	config::RuntimeLoadResult loaded = config::LoadRuntime(path);
+	INFO(loaded.error);
+	REQUIRE(loaded.ok);
+	REQUIRE(loaded.present);
+	REQUIRE(loaded.overrides.has_sapphire);
+	REQUIRE(loaded.overrides.sapphire == 12);
+	REQUIRE(loaded.overrides.has_game);
+	REQUIRE(loaded.overrides.game.party_bonus == 140);
+	REQUIRE(loaded.overrides.game.potion_delay == 700);
+
+	config::Settings settings;
+	settings.tmsrv.game.party_bonus = 100;
+	config::ApplyRuntimeGame(loaded.overrides, &settings);
+	REQUIRE(settings.tmsrv.game.party_bonus == 140);
+
+	// A stale/partial temporary file from a crashed write does not affect the
+	// previous complete document.
+	{
+		std::ofstream partial(path + ".tmp", std::ios::binary | std::ios::trunc);
+		partial << "[dbsrv]\nsapphire =";
+	}
+
+	loaded = config::LoadRuntime(path);
+	REQUIRE(loaded.ok);
+	REQUIRE(loaded.overrides.sapphire == 12);
+	REQUIRE(loaded.overrides.game.party_bonus == 140);
+
+	fs::remove_all(directory, code);
+}
+
+TEST_CASE("saving one runtime section keeps the other", "[settings][runtime]")
+{
+	namespace fs = std::filesystem;
+
+	const fs::path directory = fs::temp_directory_path()
+		/ "w2pp_runtime_sections";
+	std::error_code code;
+	fs::remove_all(directory, code);
+	fs::create_directories(directory, code);
+
+	const std::string path = (directory / "runtime.toml").string();
+
+	std::string error;
+	config::GameSettings game;
+	game.party_bonus = 130;
+
+	REQUIRE(config::SaveRuntimeGame(path, game, &error));
+	REQUIRE(config::SaveRuntimeSapphire(path, 32, &error));
+
+	const config::RuntimeLoadResult loaded = config::LoadRuntime(path);
+	REQUIRE(loaded.ok);
+	REQUIRE(loaded.overrides.has_sapphire);
+	REQUIRE(loaded.overrides.sapphire == 32);
+	REQUIRE(loaded.overrides.has_game);
+	REQUIRE(loaded.overrides.game.party_bonus == 130);
+
+	fs::remove_all(directory, code);
+}
