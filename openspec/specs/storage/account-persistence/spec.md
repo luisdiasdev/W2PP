@@ -155,7 +155,7 @@ A separate import operation SHALL read the legacy `./account`, `./char` and `./c
 
 ### Requirement: Database configuration and startup validation
 
-DBSrv SHALL read connection settings from `Config.txt` and SHALL allow environment variables to override every setting. DBSrv SHALL refuse to start when the database is unreachable, the credentials are rejected or the schema version is newer than the binary supports, and SHALL NOT fall back to legacy files.
+DBSrv SHALL read connection settings from the shared settings document and SHALL allow environment variables to override every setting. DBSrv SHALL refuse to start when the database is unreachable, the credentials are rejected or the schema version is newer than the binary supports, and SHALL NOT fall back to legacy files.
 
 #### Scenario: Database unreachable
 
@@ -164,7 +164,7 @@ DBSrv SHALL read connection settings from `Config.txt` and SHALL allow environme
 
 #### Scenario: Environment override
 
-- **GIVEN** `Config.txt` names one database host
+- **GIVEN** the settings document names one database host
 - **WHEN** the corresponding environment variable names another reachable host
 - **THEN** DBSrv connects to the environment-specified host
 
