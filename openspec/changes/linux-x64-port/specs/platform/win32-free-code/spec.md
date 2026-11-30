@@ -52,14 +52,43 @@ Directory enumeration, file existence, rename and delete operations SHALL expose
 
 ## ADDED Requirements
 
+### Requirement: Pointer-width portability
+
+Project sources SHALL NOT convert pointers to 32-bit integers or use pointer size as an object size. The Linux x86_64 build SHALL compile without `-fpermissive`, and the platform-dependency check SHALL fail when a pointer-to-int cast is reintroduced.
+
+#### Scenario: Pointer-to-int cast is added
+
+- **WHEN** a project source adds a cast such as `(int)&value` or `(int)pointer`
+- **THEN** the platform-dependency check fails and names the offending file and line
+
+#### Scenario: Linux x86_64 compile
+
+- **WHEN** the shared sources are compiled for Linux x86_64
+- **THEN** the compiler reports no pointer-truncation error and no permissive-mode override is required
+
+#### Scenario: Fixed-size object copy
+
+- **WHEN** a fixed-size record or item is copied
+- **THEN** the copy uses the object size or a direct assignment rather than the size of a pointer
+
+#### Scenario: Packet length uses the message object
+
+- **WHEN** a handler sends a stack-allocated protocol message
+- **THEN** the length is the message object's size, not the size of the pointer that refers to it
+
 ### Requirement: Portable source encoding
 
-Source files SHALL compile under the compiler's default source encoding on every supported platform. Legacy non-UTF-8 comment text SHALL be converted or handled explicitly, and content files SHALL continue to be read and written byte-for-byte without transcoding.
+Source files SHALL compile under the compiler's default source encoding or be converted explicitly. Legacy non-UTF-8 comment text that the supported toolchains accept MAY remain, and content files SHALL continue to be read and written byte-for-byte without transcoding.
 
 #### Scenario: Non-UTF-8 source text
 
 - **WHEN** the Linux toolchain compiles the shared sources
 - **THEN** no source file contains invalid text for the compiler's default input encoding
+
+#### Scenario: Existing CP949 comments
+
+- **WHEN** a shared source contains legacy CP949 comment bytes that the supported GCC version accepts
+- **THEN** the x86_64 build succeeds without transcoding runtime content files
 
 #### Scenario: Content bytes are preserved
 
