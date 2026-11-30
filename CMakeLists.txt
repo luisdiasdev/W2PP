@@ -182,7 +182,20 @@ target_include_directories(w2pp_config PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/Code
 )
 
-target_link_libraries(w2pp_config PUBLIC tomlplusplus::tomlplusplus)
+# toml++ must be compiled from its headers with the project's ABI flags.
+#
+# The vcpkg port ships a static library built with the plain i386 System V ABI,
+# while every project target is compiled with -malign-double to match Win32 x86.
+# Linking that library mixes two different layouts of toml++'s own value/table
+# types, and toml++ then misreads parsed values (for example every integer is
+# returned as 0). Use the header-only mode instead, which keeps the parser and
+# its callers in the same translation unit and therefore on the same ABI. Do not
+# link tomlplusplus::tomlplusplus: its INTERFACE options force
+# -DTOML_HEADER_ONLY=0.
+get_target_property(W2PP_TOML_INCLUDE_DIRS tomlplusplus::tomlplusplus
+  INTERFACE_INCLUDE_DIRECTORIES)
+target_include_directories(w2pp_config SYSTEM PUBLIC ${W2PP_TOML_INCLUDE_DIRS})
+target_compile_definitions(w2pp_config PUBLIC TOML_HEADER_ONLY=1)
 
 # One-time conversion of a legacy runtime tree into settings.toml/runtime.toml.
 add_executable(settings-migrate

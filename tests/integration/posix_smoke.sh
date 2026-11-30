@@ -110,9 +110,11 @@ printf 'config_version = 1\n\n[[server_list.groups]]\naddress = "127.0.0.1"\ngam
 	"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" > "$RUN_DIR/settings.toml"
 printf '0 127 0 0 1\n' > "$RUN_DIR/Admin.txt"
 
-(cd "$RUN_DIR" && "$EXE_DIR/dbsrv" --check-settings) > "$ROOT/dbsrv-check.log" 2>&1 ||
+# The servers chdir to their own executable's directory, so run the copies in
+# RUN_DIR to make them read the settings.toml written above.
+"$RUN_DIR/dbsrv" --check-settings > "$ROOT/dbsrv-check.log" 2>&1 ||
 	fail "dbsrv --check-settings failed (see $ROOT/dbsrv-check.log)"
-(cd "$RUN_DIR" && "$EXE_DIR/tmsrv" --check-settings) > "$ROOT/tmsrv-check.log" 2>&1 ||
+"$RUN_DIR/tmsrv" --check-settings > "$ROOT/tmsrv-check.log" 2>&1 ||
 	fail "tmsrv --check-settings failed (see $ROOT/tmsrv-check.log)"
 
 for name in LevelItem.txt NPCGener.txt MobName.txt Language.txt; do
