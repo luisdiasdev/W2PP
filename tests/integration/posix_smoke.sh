@@ -110,6 +110,22 @@ printf 'config_version = 1\n\n[[server_list.groups]]\naddress = "127.0.0.1"\ngam
 	"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" > "$RUN_DIR/settings.toml"
 printf '0 127 0 0 1\n' > "$RUN_DIR/Admin.txt"
 
+# Generate the content pack before any content check: the servers load the
+# migrated packs from ../../Common/content and do not fall back to the legacy
+# files.
+"$EXE_DIR/content-pack" migrate \
+	--source "$SOURCE_DIR/tests/fixtures/content/legacy" \
+	--output "$COMMON_DIR/content" > "$ROOT/content-migrate.log" 2>&1 ||
+	fail "content-pack migrate failed (see $ROOT/content-migrate.log)"
+
+for name in NPCGener.txt MobName.txt Language.txt; do
+	: > "$RUN_DIR/$name"
+done
+
+for name in itemlist.csv extraitem.csv SkillData.csv; do
+	: > "$COMMON_DIR/$name"
+done
+
 # The servers chdir to their own executable's directory, so run the copies in
 # RUN_DIR to make them read the settings.toml written above.
 "$RUN_DIR/dbsrv" --check-settings > "$ROOT/dbsrv-check.log" 2>&1 ||
@@ -118,19 +134,6 @@ printf '0 127 0 0 1\n' > "$RUN_DIR/Admin.txt"
 	fail "tmsrv --check-settings failed (see $ROOT/tmsrv-check.log)"
 "$RUN_DIR/tmsrv" --check-content > "$ROOT/tmsrv-content-check.log" 2>&1 ||
 	fail "tmsrv --check-content failed (see $ROOT/tmsrv-content-check.log)"
-
-for name in NPCGener.txt MobName.txt Language.txt; do
-	: > "$RUN_DIR/$name"
-done
-
-"$EXE_DIR/content-pack" migrate \
-	--source "$SOURCE_DIR/tests/fixtures/content/legacy" \
-	--output "$COMMON_DIR/content" > "$ROOT/content-migrate.log" 2>&1 ||
-	fail "content-pack migrate failed (see $ROOT/content-migrate.log)"
-
-for name in itemlist.csv extraitem.csv SkillData.csv; do
-	: > "$COMMON_DIR/$name"
-done
 
 wait_for_port() {
 	local port="$1"
