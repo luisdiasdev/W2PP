@@ -35,6 +35,7 @@
 #include "CWarTower.h"
 #include "../config/RuntimeSettings.h"
 #include "../config/Settings.h"
+#include "../content/ContentRuntime.h"
 
 
 int FREEEXP = 35;
@@ -937,6 +938,8 @@ std::string BuildStatusText()
 	sprintf(line, "server group %d index %d local %u.%u.%u.%u",
 		ServerGroup, ServerIndex, LocalIP[0], LocalIP[1], LocalIP[2], LocalIP[3]);
 	text += line; text += "\n";
+
+	text += content::VersionText(); text += "\n";
 
 	sprintf(line, "users %d billing %d serverdown %d uptime %u",
 		UserCount, BILLING, ServerDown, CurrentTime);
@@ -7681,80 +7684,6 @@ void DeleteMobMapa(int x, int y)
 	}
 }
 
-void ReadLevelItemConfig(void)
-{
-	FILE *fp = NULL;
-
-	fp = fopen("LevelItem.txt", "rt");
-
-	if (fp == NULL)
-	{
-		platform::ReportFatal("no LevelItem.txt", "Error");
-
-		return;
-	}
-
-	memset(&LevelItem, 0, sizeof(LevelItem));
-
-	while(1)
-	{
-		char tmp[256];
-		char *ret = fgets(tmp, 256, fp);
-
-		if(ret == NULL)
-			break;
-
-		int cls = 0;
-		int type = 0;
-		int level = 0;
-		STRUCT_ITEM Item;
-		memset(&Item, 0, sizeof(STRUCT_ITEM));
-
-		int ival1 = 0, ival2 = 0, ival3 = 0;
-		int ival4 = 0, ival5 = 0, ival6 = 0, ival7 = 0;
-
-		sscanf(tmp, "%d %d %d %d %d %d %d %d %d %d", &cls, &type, &level, &ival1, &ival2, &ival3, &ival4, &ival5, &ival6, &ival7);
-
-		Item.sIndex = ival1;
-		Item.stEffect[0].cEffect = ival2;
-		Item.stEffect[0].cValue = ival3;
-		Item.stEffect[1].cEffect = ival4;
-		Item.stEffect[1].cValue = ival5;
-		Item.stEffect[2].cEffect = ival6;
-		Item.stEffect[2].cValue = ival7;
-
-		if(cls == 4 && type != 4)//Item para todas as classes mais não para todas build
-		{
-			LevelItem[0][type][level] = Item;
-			LevelItem[1][type][level] = Item;
-			LevelItem[2][type][level] = Item;
-			LevelItem[3][type][level] = Item;
-		}
-
-		else if(cls == 4 && type == 4)//Item para todas as classes e todas as build
-		{
-			for(int j = 0; j < 4; j++)
-			{
-				for(int k = 0; k < 4; k++)
-					LevelItem[j][k][level] = Item;
-			}
-			
-		}
-
-		else if(type == 4)//Item para todas as build
-		{
-			LevelItem[cls][0][level] = Item;
-			LevelItem[cls][1][level] = Item;
-			LevelItem[cls][2][level] = Item;
-			LevelItem[cls][3][level] = Item;
-		}
-
-		else
-			LevelItem[cls][type][level] = Item;
-	}
-
-	fclose(fp);
-}
 
 void DoItemLevel(int conn)
 {

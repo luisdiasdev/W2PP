@@ -55,6 +55,20 @@ port = 0
 client_id = ""
 
 # ---------------------------------------------------------------------------
+# Content pack location
+#
+# Paths resolve relative to the executable directory, like this document.
+# The manifest is required: the servers never fall back to the legacy content
+# files. Enable verify_hashes after reviewing a migration to reject accidental
+# pack edits.
+# ---------------------------------------------------------------------------
+
+[content]
+root = "../../Common"
+manifest = "content/manifest.toml"
+verify_hashes = false
+
+# ---------------------------------------------------------------------------
 # TMSrv: local address, optional billing target and gameplay rules
 # ---------------------------------------------------------------------------
 

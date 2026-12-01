@@ -33,6 +33,7 @@
 #include "../storage/AccountRepository.h"
 #include "../net/LocalAddress.h"
 #include "../platform/FileSystem.h"
+#include "../content/ContentRuntime.h"
 #include "CUser.h"
 #include "CFileDB.h"
 #include "Server.h"
@@ -89,6 +90,9 @@ std::string BuildStatusText()
 	snprintf(line, sizeof(line), "server group %d local %u.%u.%u.%u",
 		ServerIndex, LocalIP[0], LocalIP[1], LocalIP[2], LocalIP[3]);
 	text += line;
+	text += "\n";
+
+	text += content::VersionText();
 	text += "\n";
 
 	for (int i = 0; i < MAX_SERVER; i++)

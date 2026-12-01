@@ -2478,7 +2478,9 @@ extern STRUCT_BEASTBONUS pTransBonus[5];
 
 extern int  ChargedGuildList[MAX_SERVER][MAX_GUILDZONE];
 extern char g_pGuildName[10][16][MAX_GUILD][GUILDNAME_LENGTH];
+extern char g_pClientGuildName[16][MAX_GUILD][4][GUILDNAME_LENGTH];
 extern char g_pMessageStringTable[MAX_STRING][128];
+extern int  CurrentClientGuild;
 extern char EffectNameTable[MAX_EFFECTINDEX][24];
 
 extern STRUCT_SPELL g_pSpell[MAX_SKILLINDEX];

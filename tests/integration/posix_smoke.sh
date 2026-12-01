@@ -27,7 +27,7 @@ if [ -z "$EXE_DIR" ] || [ -z "$SOURCE_DIR" ]; then
 	exit 2
 fi
 
-for required in dbsrv dbimport tmsrv; do
+for required in dbsrv dbimport tmsrv content-pack; do
 	if [ ! -x "$EXE_DIR/$required" ]; then
 		echo "missing executable: $EXE_DIR/$required" >&2
 		exit 2
@@ -110,26 +110,30 @@ printf 'config_version = 1\n\n[[server_list.groups]]\naddress = "127.0.0.1"\ngam
 	"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" > "$RUN_DIR/settings.toml"
 printf '0 127 0 0 1\n' > "$RUN_DIR/Admin.txt"
 
+# Generate the content pack before any content check: the servers load the
+# migrated packs from ../../Common/content and do not fall back to the legacy
+# files.
+"$EXE_DIR/content-pack" migrate \
+	--source "$SOURCE_DIR/tests/fixtures/content/legacy" \
+	--output "$COMMON_DIR/content" > "$ROOT/content-migrate.log" 2>&1 ||
+	fail "content-pack migrate failed (see $ROOT/content-migrate.log)"
+
+for name in NPCGener.txt MobName.txt Language.txt; do
+	: > "$RUN_DIR/$name"
+done
+
+for name in itemlist.csv extraitem.csv SkillData.csv; do
+	: > "$COMMON_DIR/$name"
+done
+
 # The servers chdir to their own executable's directory, so run the copies in
 # RUN_DIR to make them read the settings.toml written above.
 "$RUN_DIR/dbsrv" --check-settings > "$ROOT/dbsrv-check.log" 2>&1 ||
 	fail "dbsrv --check-settings failed (see $ROOT/dbsrv-check.log)"
 "$RUN_DIR/tmsrv" --check-settings > "$ROOT/tmsrv-check.log" 2>&1 ||
 	fail "tmsrv --check-settings failed (see $ROOT/tmsrv-check.log)"
-
-for name in LevelItem.txt NPCGener.txt MobName.txt Language.txt; do
-	: > "$RUN_DIR/$name"
-done
-
-for name in SancRate.txt QuestsRate.txt CompRate.txt MobMerc.txt CastleQuest.txt; do
-	: > "$COMMON_DIR/Settings/$name"
-done
-
-cp "$SOURCE_DIR/Code/ItemEffect.h" "$COMMON_DIR/ItemEffect.h" || fail "copy ItemEffect.h"
-
-for name in itemlist.csv extraitem.csv InitItem.csv SkillData.csv Guilds.txt; do
-	: > "$COMMON_DIR/$name"
-done
+"$RUN_DIR/tmsrv" --check-content > "$ROOT/tmsrv-content-check.log" 2>&1 ||
+	fail "tmsrv --check-content failed (see $ROOT/tmsrv-content-check.log)"
 
 wait_for_port() {
 	local port="$1"

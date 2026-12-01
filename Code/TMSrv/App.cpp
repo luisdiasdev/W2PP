@@ -24,6 +24,8 @@
 #include "../platform/Diagnostics.h"
 #include "../platform/Path.h"
 #include "../config/Settings.h"
+#include "../content/ContentRuntime.h"
+#include "ContentApply.h"
 
 #include <asio.hpp>
 
@@ -66,6 +68,29 @@ int CheckSettings()
 	}
 
 	std::printf("settings.toml: valid\n");
+	return EXIT_SUCCESS;
+}
+
+int CheckContent()
+{
+	const config::LoadResult loaded = config::Load("settings.toml",
+		config::ProcessEnvironment(), config::ProcessKind::GameServer);
+
+	if (!loaded.ok)
+	{
+		std::fprintf(stderr, "%s\n", loaded.error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	std::string error;
+
+	if (!content::Load(loaded.settings, content::Process::GameServer, &error))
+	{
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	std::printf("content: valid (%s)\n", content::VersionText().c_str());
 	return EXIT_SUCCESS;
 }
 
@@ -493,8 +518,15 @@ void ConsoleCommand(const std::string &command)
 	}
 	else if (command == "readguildname")
 	{
-		BASE_InitializeGuildName();
-		Log("guild names reloaded", "-system", 0);
+		std::string error;
+
+		if (content::ReloadGuilds(&error))
+			Log("guild names reloaded", "-system", 0);
+		else
+		{
+			std::string line = "err," + error;
+			Log(const_cast<char *>(line.c_str()), "-system", 0);
+		}
 	}
 	else if (command == "readgameconfig")
 	{
@@ -653,6 +685,9 @@ int main(int argc, char **argv)
 	if (HasFlag(argc, argv, "--check-settings"))
 		return CheckSettings();
 
+	if (HasFlag(argc, argv, "--check-content"))
+		return CheckContent();
+
 	BASE_InitializeHitRate();
 
 	StartLog();
@@ -669,7 +704,21 @@ int main(int argc, char **argv)
 	BASE_ApplyServerList(ServerSettings().server_list);
 	ApplyGameSettings(ServerSettings().tmsrv.game);
 
-	ReadLevelItemConfig();
+	{
+		std::string contentError;
+
+		if (!content::Load(ServerSettings(), content::Process::GameServer,
+				&contentError)
+			|| !content::Apply(&contentError)
+			|| !ApplyTmsrvContent(content::Current(), &contentError))
+		{
+			platform::ReportFatal(contentError.c_str(), "CONTENT ERROR");
+			return EXIT_FAILURE;
+		}
+
+		std::string versionLine = "sys," + content::VersionText();
+		Log(const_cast<char *>(versionLine.c_str()), "-system", 0);
+	}
 
 	ConfigReady = 1;
 
@@ -714,8 +763,6 @@ int main(int argc, char **argv)
 	memset(FailAccount, 0, sizeof(FailAccount));
 
 	CurrentTime = platform::MonotonicMs();
-
-	CCastleZakum::ReadCastleQuest();
 
 	g_runtime = std::make_unique<host::Runtime>();
 

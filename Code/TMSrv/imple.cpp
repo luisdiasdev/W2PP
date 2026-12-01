@@ -28,6 +28,7 @@
 #include "ProcessClientMessage.h"
 #include "ProcessDBMessage.h"
 #include "CCastleZakum.h"
+#include "../content/ContentRuntime.h"
 
 void SaveAll()
 {
@@ -251,11 +252,10 @@ void ProcessImple(int conn, int level, char * str)
 				BASE_InitializeBaseDef();
 				BASE_InitializeMessage("Language.txt");
 
-				CReadFiles::ReadSancRate();
-				CReadFiles::ReadQuestsRate();
-				CReadFiles::ReadCompRate();
-				// CEncampment::ReadCamp();
-				CCastleZakum::ReadCastleQuest();
+				std::string contentError;
+				content::RejectReload("effects, rates, level_items, castle_quests",
+					&contentError);
+				SendClientMessage(conn, const_cast<char *>(contentError.c_str()));
 
 				SendClientMessage(conn, "SET RELOAD FILE");
 			}
@@ -849,8 +849,12 @@ void ProcessImple(int conn, int level, char * str)
 		}
 		else if (!strcmp(cmd, "readguildname"))
 		{
-			BASE_InitializeGuildName();
-			SendClientMessage(conn, "READ GUILD NAME");
+			std::string error;
+
+			if (content::ReloadGuilds(&error))
+				SendClientMessage(conn, const_cast<char *>("READ GUILD NAME"));
+			else
+				SendClientMessage(conn, const_cast<char *>(error.c_str()));
 		}
 		else if (!strcmp(cmd, "trtarget"))
 		{

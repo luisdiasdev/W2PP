@@ -27,9 +27,6 @@ class CReadFiles
 public:
 	CReadFiles();
 
-	static void ReadSancRate();
-	static void ReadQuestsRate();
-	static void ReadCompRate();
 	static void ReadMobMerc();
 	static void ReadAdmin();
 	static void ReadMacblock();
@@ -44,9 +41,6 @@ public:
 	static int QuestLevel[5][4];
 
 private:
-	static const char* const SANC_RATE_PATH;
-	static const char* const QUESTS_RATE_PATH;
-	static const char* const COMP_RATE_PATH;
 	static const char* const MOB_MERC_PATH;
 	static const char* const ADMIN_PATH;
 	static const char* const MAC_BLOCK_PATH;

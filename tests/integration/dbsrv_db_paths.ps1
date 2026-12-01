@@ -31,6 +31,14 @@ if ($CommonDir -eq "") { $CommonDir = Join-Path $PSScriptRoot "..\..\build\Commo
 $ExeDir = (Resolve-Path $ExeDir).Path
 $CommonDir = [System.IO.Path]::GetFullPath($CommonDir)
 
+$packRoot = Join-Path $CommonDir "content"
+if (-not (Test-Path (Join-Path $packRoot "manifest.toml"))) {
+    & (Join-Path $ExeDir "content-pack.exe") migrate `
+        --source (Join-Path $PSScriptRoot "..\fixtures\content\legacy") `
+        --output $packRoot | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
+}
+
 if (-not $env:W2PP_PG_HOST) {
     Write-Host "skip: PostgreSQL is not configured (run through tests/db/run_db_tests.ps1)"
     exit 77

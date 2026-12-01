@@ -174,7 +174,6 @@ void  DeleteMobMapa(int x, int y);
 void  SetItemBonus2(STRUCT_ITEM *Dest);
 void  DoRemoveSamaritano(int conn);
 void  SaveAll();
-void  ReadLevelItemConfig(void);
 void  DoItemLevel(int conn);
 void  SetCircletSubGod(int conn);
 void  SummonServer(int tx, int ty);

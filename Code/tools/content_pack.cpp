@@ -1,0 +1,202 @@
+/*
+ * content-pack: legacy content converter, verifier and linter.
+ */
+
+#include "content/Convert.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+struct Arguments
+{
+	std::string command;
+	std::string source;
+	std::string output;
+	std::string content;
+	bool dry_run = false;
+	bool overwrite = false;
+	bool help = false;
+};
+
+void Usage()
+{
+	std::printf(
+		"content-pack - versioned content pack tooling\n"
+		"\n"
+		"  content-pack migrate --source <legacy root> --output <pack root>\n"
+		"                        [--dry-run] [--overwrite]\n"
+		"  content-pack verify  --source <legacy root> --content <pack root>\n"
+		"  content-pack lint    --content <pack root>\n"
+		"\n"
+		"The legacy root holds ItemEffect.h, Guilds.txt, InitItem.csv,\n"
+		"LevelItem.txt and Settings/{SancRate,QuestsRate,CompRate,CastleQuest}.txt.\n");
+}
+
+bool ParseArguments(int argc, char **argv, Arguments *arguments)
+{
+	if (argc < 2)
+		return false;
+
+	arguments->command = argv[1];
+
+	if (arguments->command == "--help" || arguments->command == "-h")
+	{
+		arguments->help = true;
+		return true;
+	}
+
+	for (int i = 2; i < argc; ++i)
+	{
+		const std::string argument = argv[i];
+
+		if (argument == "--dry-run")
+			arguments->dry_run = true;
+		else if (argument == "--overwrite")
+			arguments->overwrite = true;
+		else if (argument == "--help" || argument == "-h")
+			arguments->help = true;
+		else if (argument == "--source" && i + 1 < argc)
+			arguments->source = argv[++i];
+		else if (argument == "--output" && i + 1 < argc)
+			arguments->output = argv[++i];
+		else if (argument == "--content" && i + 1 < argc)
+			arguments->content = argv[++i];
+		else
+		{
+			std::fprintf(stderr, "content-pack: unknown argument %s\n",
+				argument.c_str());
+			return false;
+		}
+	}
+
+	return true;
+}
+
+int Migrate(const Arguments &arguments)
+{
+	if (arguments.source.empty() || arguments.output.empty())
+	{
+		std::fprintf(stderr,
+			"content-pack migrate: --source and --output are required\n");
+		return EXIT_FAILURE;
+	}
+
+	content::ConvertResult result;
+
+	if (!content::ConvertLegacy(arguments.source, &result))
+	{
+		for (const content::RecordReport &report : result.reports)
+		{
+			std::printf("%s %s %s %s\n", report.status.c_str(),
+				report.file.c_str(), report.record.c_str(),
+				report.message.c_str());
+		}
+
+		std::printf("mapped=%d defaulted=%d rejected=%d\n", result.mapped,
+			result.defaulted, result.rejected);
+		std::fprintf(stderr, "content-pack migrate: %s\n", result.error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	for (const content::RecordReport &report : result.reports)
+	{
+		std::printf("%s %s %s %s\n", report.status.c_str(),
+			report.file.c_str(), report.record.c_str(),
+			report.message.c_str());
+	}
+
+	std::printf("mapped=%d defaulted=%d rejected=%d\n", result.mapped,
+		result.defaulted, result.rejected);
+
+	if (arguments.dry_run)
+	{
+		std::printf("dry run: no pack files written\n");
+		return EXIT_SUCCESS;
+	}
+
+	std::string error;
+
+	if (!content::WritePackSet(result.snapshot, arguments.output,
+			arguments.overwrite, &error))
+	{
+		std::fprintf(stderr, "content-pack migrate: %s\n", error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	std::printf("wrote %s\n", arguments.output.c_str());
+	return EXIT_SUCCESS;
+}
+
+int Verify(const Arguments &arguments)
+{
+	if (arguments.source.empty() || arguments.content.empty())
+	{
+		std::fprintf(stderr,
+			"content-pack verify: --source and --content are required\n");
+		return EXIT_FAILURE;
+	}
+
+	std::string error;
+
+	if (!content::VerifyPackSet(arguments.source, arguments.content, &error))
+	{
+		std::fprintf(stderr, "content-pack verify: %s\n", error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	std::printf("content verify: no mismatch\n");
+	return EXIT_SUCCESS;
+}
+
+int Lint(const Arguments &arguments)
+{
+	if (arguments.content.empty())
+	{
+		std::fprintf(stderr, "content-pack lint: --content is required\n");
+		return EXIT_FAILURE;
+	}
+
+	std::string error;
+
+	if (!content::LintPackSet(arguments.content, &error))
+	{
+		std::fprintf(stderr, "content-pack lint: %s\n", error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	std::printf("content lint: ok\n");
+	return EXIT_SUCCESS;
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+	Arguments arguments;
+
+	if (!ParseArguments(argc, argv, &arguments) || arguments.help)
+	{
+		Usage();
+		return arguments.help ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+
+	if (arguments.command == "migrate")
+		return Migrate(arguments);
+
+	if (arguments.command == "verify")
+		return Verify(arguments);
+
+	if (arguments.command == "lint")
+		return Lint(arguments);
+
+	std::fprintf(stderr, "content-pack: unknown command %s\n",
+		arguments.command.c_str());
+	Usage();
+	return EXIT_FAILURE;
+}
