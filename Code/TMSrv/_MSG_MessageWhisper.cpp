@@ -206,21 +206,20 @@ void Exec_MSG_MessageWhisper(int conn, char *pMsg)
 
 		strncpy(szName, m->String, GUILDNAME_LENGTH);
 
-		FILE *fp = fopen("../../Common/Guilds.txt", "a+");
-
-		if (fp == NULL)
-		{
-			Log("err,Buy Guild item, but, no open file undefined", pUser[conn].AccountName, pUser[conn].IP);
-			return;
-		}
-
-		fprintf(fp, "\n%d %d %d %s   ", ServerGroup, ServerIndex, GuildCounter, szName);
-
-		fclose(fp);
-
 		int Group = ServerGroup;
 		int Server = pMob[conn].MOB.Guild / MAX_GUILD;
 		int usGuild = pMob[conn].MOB.Guild;
+
+		// Guild names are pack-owned. Apply the new name to the live table; it
+		// persists through the database/account data, not the legacy file.
+		if (Group >= 0 && Group < MAX_SERVERGROUP && Server >= 0 && Server < 16
+			&& (usGuild & (MAX_GUILD - 1)) >= 0
+			&& (usGuild & (MAX_GUILD - 1)) < MAX_GUILD)
+		{
+			char *target = g_pGuildName[Group][Server][usGuild & (MAX_GUILD - 1)];
+			strncpy(target, szName, GUILDNAME_LENGTH - 1);
+			target[GUILDNAME_LENGTH - 1] = 0;
+		}
 
 		MSG_GuildInfo sm2;
 		memset(&sm2, 0, sizeof(MSG_GuildInfo));
@@ -248,8 +247,6 @@ void Exec_MSG_MessageWhisper(int conn, char *pMsg)
 		GuildCounter++;
 
 		CReadFiles::WriteGuild();
-
-		BASE_InitializeGuildName();
 
 		sprintf(temp, g_pMessageStringTable[_SN_CREATEGUILD], szName);
 		SendClientMessage(conn, temp);

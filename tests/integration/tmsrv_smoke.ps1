@@ -46,15 +46,18 @@ function New-FixtureTree {
         }
     }
 
-    foreach ($name in @("SancRate.txt", "QuestsRate.txt", "CompRate.txt", "MobMerc.txt", "CastleQuest.txt")) {
-        Set-Content -Path (Join-Path $CommonDir ("Settings\" + $name)) -Value "" -Encoding ascii
-    }
-
-    Copy-Item -Path (Join-Path $PSScriptRoot "..\..\Code\ItemEffect.h") -Destination (Join-Path $CommonDir "ItemEffect.h") -Force
-
-    foreach ($name in @("itemlist.csv", "extraitem.csv", "InitItem.csv", "SkillData.csv", "Guilds.txt")) {
+    foreach ($name in @("itemlist.csv", "extraitem.csv", "SkillData.csv")) {
         Set-Content -Path (Join-Path $CommonDir $name) -Value "" -Encoding ascii
     }
+
+    # Generate the content pack from the shared fixture. The legacy files the
+    # pack replaces are deliberately absent from the runtime tree.
+    $packRoot = Join-Path $CommonDir "content"
+    Remove-Item $packRoot -Recurse -Force -ErrorAction SilentlyContinue
+    & (Join-Path $ExeDir "content-pack.exe") migrate `
+        --source (Join-Path $PSScriptRoot "..\fixtures\content\legacy") `
+        --output $packRoot | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
 }
 
 function Write-Settings([int]$PartyBonus = 100, [string]$LocalIp = "127.0.0.1", [bool]$IncludeLocalIp = $true) {
@@ -152,6 +155,28 @@ $check = Start-Process -FilePath $exe -ArgumentList "--check-settings" `
     -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden -Wait
 $results += [pscustomobject]@{ Test = "check-settings"; Passed = ($check.ExitCode -eq 0);
     Detail = "exit=$($check.ExitCode)" }
+
+$checkContent = Start-Process -FilePath $exe -ArgumentList "--check-content" `
+    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden -Wait
+$results += [pscustomobject]@{ Test = "check-content"; Passed = ($checkContent.ExitCode -eq 0);
+    Detail = "exit=$($checkContent.ExitCode)" }
+
+$manifest = Join-Path $CommonDir "content\manifest.toml"
+$hiddenManifest = "$manifest.hidden"
+Move-Item $manifest $hiddenManifest -Force
+$invalidOut = Join-Path $ExeDir "content-invalid.out"
+$invalidErr = Join-Path $ExeDir "content-invalid.err"
+$invalid = Start-Process -FilePath $exe -ArgumentList "--check-content" `
+    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden `
+    -RedirectStandardOutput $invalidOut -RedirectStandardError $invalidErr -Wait
+$invalidText = if (Test-Path $invalidErr) { Get-Content $invalidErr -Raw } else { "" }
+$invalidOk = ($invalid.ExitCode -ne 0) -and ($invalidText -match "manifest")
+$results += [pscustomobject]@{ Test = "check-content rejects a missing manifest"; Passed = $invalidOk;
+    Detail = "exit=$($invalid.ExitCode)" }
+Move-Item $hiddenManifest $manifest -Force
+$noRuntime = -not (Test-Path (Join-Path $ExeDir "runtime.toml"))
+$results += [pscustomobject]@{ Test = "check-content writes no runtime file"; Passed = $noRuntime;
+    Detail = "runtime.toml absent=$noRuntime" }
 
 # --- 2. Headless run with a stub DB link ----------------------------------
 

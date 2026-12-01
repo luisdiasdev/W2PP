@@ -28,6 +28,8 @@
 #include "ItemEffect.h"
 #include "AbiGuards.h"
 #include "config/Settings.h"
+#include "content/ContentRuntime.h"
+#include "content/LegacyApply.h"
 #include "platform/Path.h"
 
 
@@ -2559,10 +2561,7 @@ int BASE_InitializeBaseDef()
 	int tret = 0;
 
 	BASE_InitializeSkill();
-	BASE_InitializeEffectName();
 	BASE_InitializeItemList();
-	BASE_InitializeInitItem();
-	BASE_InitializeGuildName();
 	BASE_InitializeAttribute();
 
 	return ret;
@@ -5124,83 +5123,8 @@ int BASE_ReadItemListFile(char *filename, int Build)
 
 void BASE_InitializeEffectName()
 {
-	for(int i = 0; i < MAX_EFFECTINDEX; i++)
-		EffectNameTable[i][0] = 0;
-
-	FILE *fp = NULL;
-
-	fp = fopen("../../Common/ItemEffect.h", "rb");
-
-	if(fp == NULL)
-		fp = fopen("../../TMSRV/Run/ItemEffect.h", "rb");
-
-	if(fp == NULL)
-	{
-		platform::ReportFatal("There is no file", "ItemEffect");
-
-		return;
-	}
-
-	char temp[256];
-
-	char str5[256];
-	char str4[256];
-	char str3[256];
-	char str2[256];
-	char str1[256];
-
-	while(1)
-	{
-		char *ret = fgets(temp, 255, fp);
-
-		if(ret == NULL)
-			break;
-
-		if(temp[0] == '\r')
-			continue;
-
-		str1[0] = 0;
-
-		sscanf(temp, "%s", str1);
-
-		if(strcmp(str1, "#include") == 0)
-		{
-			sscanf(temp, "%s %s", str1, str2);
-
-			str2[1 + strlen(str2)] = 0;
-
-			BASE_InitializeEffectName();
-
-			continue;
-		}
-
-		else if(strcmp(str1, "#define") != 0)
-			continue;
-
-		sscanf(temp, "%s %s %s %s %s", str1, str2, str3, str4, str5);
-
-		int val = atoi(str3);
-
-		if(val < 0 || val > MAX_EFFECTINDEX)
-		{
-			platform::ReportWarning(temp, "Effect.hÀÇ Define Value°¡ ¼ýÀÚ°¡ ¾Æ´Ï°Å³ª 0ÀÌÇÏ ¶Ç´Â MAX_EFFECTINDEXÀÌ»óÀÌ´Ù");
-
-			continue;
-		}
-
-		if(EffectNameTable[val][0] != 0)
-		{
-			platform::ReportWarning(temp, EffectNameTable[val]);
-
-			continue;
-		}
-		
-		memcpy(EffectNameTable[val], str2, 24);
-
-		continue;
-	}
-
-	fclose(fp);
+	// Effects come from the content pack and are applied once at startup.
+	// Keeping this entry point avoids touching unrelated callers.
 }
 
 void BASE_InitializeHitRate()
@@ -5897,56 +5821,8 @@ int BASE_ReadInitItem()
 
 void BASE_InitializeInitItem()
 {
-	FILE *fp = NULL;
-
-	fp = fopen("../../Common/InitItem.csv", "rb");
-
-	if(fp == NULL)
-		fp = fopen("../../TMSRV/Run/InitItem.csv", "rb");
-
-	if(fp == NULL)
-	{
-		platform::ReportFatal("There is no file", "InitItem.csv");
-
-		return;
-	}
-	
-	char str[1024];
-
-	g_dwInitItem = 0;
-
-	while(1)
-	{
-		char *ret = fgets(str, 1024, fp);
-
-		if(ret == 0)
-			break;
-
-		for(int i = 0; i < 1024; i++)
-		{
-			if(str[i] == ',')
-				str[i] = ' ';
-		}
-
-		int Index = -1;
-		int PosX = 0;
-		int PosY = 0;
-		int Rotate = 0;
-
-		sscanf(str, "%d %d %d %d", &Index, &PosX, &PosY, &Rotate);
-
-		if(Index == -1)
-			continue;
-
-		g_pInitItem[g_dwInitItem].PosX = PosX;
-		g_pInitItem[g_dwInitItem].PosY = PosY;
-		g_pInitItem[g_dwInitItem].ItemIndex = Index;
-		g_pInitItem[g_dwInitItem].Rotate = Rotate;
-
-		g_dwInitItem++;
-	}
-
-	fclose(fp);
+	// Initial ground items come from the content pack and are applied once at
+	// startup.
 }
 
 void BASE_InitializeSkill()
@@ -6052,134 +5928,18 @@ int IsClearString3(char *str, int nTarget)
 
 void BASE_InitializeClientGuildName(int group)
 {
-	FILE *fp = NULL;
-
-	fp = fopen("../../Common/Guilds.txt", "rb");
-
-	if(fp == NULL)
-		fp = fopen("./Guilds.txt", "rb");
-
-	if(fp == NULL)
-		fp = fopen("../../TMSRV/Run/Guilds.txt", "rb");
-
-	if(fp == NULL)
+	if (!content::Loaded())
 		return;
 
-	memset(g_pClientGuildName, 0, sizeof(g_pClientGuildName));
-
-	while(1)
-	{
-		int Group = -1;
-		int Server = -1;
-		int Guild = -1;
-
-		char szGuild[4][4096];
-		char str[1024];
-
-
-		char *ret = fgets((char*)str, 1024, fp);
-
-		if(ret == NULL)
-			break;
-
-		sscanf(str, "%d %d %d %s %s %s %s", &Group, &Server, &Guild, szGuild[0], szGuild[1], szGuild[2], szGuild[3]);
-
-		if((Group < 0 || Group >= MAX_SERVERGROUP || Server < 0 || Server >= 16) || (Guild < 0 || Guild >= MAX_GUILD) || szGuild[0][0] == 0)
-		{
-			platform::ReportWarning(str, "Can`t parse string in Guilds.txt");
-			continue;
-		}
-
-		if(Group != group)
-			continue;
-
-		for(int i = 0; i < 4; i++)
-		{
-			int len = strlen(szGuild[i]);
-
-			if(len > 11)
-			{
-				szGuild[i][11] = 0;
-				len = 11;
-			}
-			else if(len > 0)
-			{
-				if(!IsClearString3(szGuild[i], len - 1))
-					szGuild[i][len - 1] = 0;
-			}
-
-			strcpy(g_pClientGuildName[Server][Guild][i], szGuild[i]);
-		}
-	}
-
-	fclose(fp);
-
-	CurrentClientGuild = group;
+	content::ApplyClientGuilds(content::Current(), group, nullptr);
 }
 
 void BASE_InitializeGuildName()
 {
-	FILE *fp = fopen("../../Common/Guilds.txt", "rb");
-
-	if(fp == NULL)
-		fp = fopen("./Guilds.txt", "rb");
-
-	if(fp == NULL)
-		fp = fopen("../../TMSRV/Run/Guilds.txt", "rb");
-
-	if(fp == NULL)
-	{
-		platform::ReportFatal("can't find guilds.txt", "error");
-		memset(g_pGuildName, 0, sizeof(g_pGuildName));
-
+	if (!content::Loaded())
 		return;
-	}
 
-	int nSize = sizeof(g_pGuildName);
-
-	memset(g_pGuildName, 0, nSize);
-
-	char str[1024];
-
-	while(1)
-	{
-		int Group = -1;
-		int Server = -1;
-		int Guild = -1;
-		char szGuild[256] = {0,};
-
-		char *ret = fgets(str, 1024, fp);
-
-		if(ret == NULL)
-			break;
-
-		sscanf(str, "%d %d %d %s", &Group, &Server, &Guild, szGuild);
-
-		if((Group < 0 || Group >= MAX_SERVERGROUP) || (Server < 0 || Server >= 16) || (Guild < 0 || Guild >= MAX_GUILD) || szGuild[0] == 0)
-		{
-			platform::ReportWarning(str, "Can't parse string in Guilds.txt");
-
-			break;
-		}
-
-		int len = strlen(szGuild);
-
-		if(len > GUILDNAME_LENGTH-1)
-		{
-			szGuild[GUILDNAME_LENGTH-1] = 0;
-			len = GUILDNAME_LENGTH-1;
-		}
-
-		if(len > 0)
-		{
-			if(!IsClearString3(szGuild, len - 1))
-				ret[3 + len] = 0;
-		}
-
-		strncpy(g_pGuildName[Group][Server][Guild], szGuild, GUILDNAME_LENGTH);
-	};
-
-	fclose(fp);
+	content::ApplyGuilds(content::Current(), nullptr);
 }
 
 int BASE_ApplyServerList(const config::ServerListSettings &list)

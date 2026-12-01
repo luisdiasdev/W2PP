@@ -21,6 +21,7 @@
 #include "../storage/StorageConfig.h"
 #include "../config/RuntimeSettings.h"
 #include "../config/Settings.h"
+#include "../content/ContentRuntime.h"
 
 #include <asio.hpp>
 
@@ -69,6 +70,29 @@ int CheckSettings()
 	}
 
 	std::printf("settings.toml: valid\n");
+	return EXIT_SUCCESS;
+}
+
+int CheckContent()
+{
+	const config::LoadResult loaded = config::Load("settings.toml",
+		config::ProcessEnvironment(), config::ProcessKind::DbServer);
+
+	if (!loaded.ok)
+	{
+		std::fprintf(stderr, "%s\n", loaded.error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	std::string error;
+
+	if (!content::Load(loaded.settings, content::Process::DbServer, &error))
+	{
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	std::printf("content: valid (%s)\n", content::VersionText().c_str());
 	return EXIT_SUCCESS;
 }
 
@@ -531,6 +555,9 @@ int main(int argc, char **argv)
 	if (HasFlag(argc, argv, "--check-settings"))
 		return CheckSettings();
 
+	if (HasFlag(argc, argv, "--check-content"))
+		return CheckContent();
+
 	BASE_InitializeBaseDef();
 
 	if (!LoadBaseMobSet())
@@ -558,6 +585,19 @@ int main(int argc, char **argv)
 	}
 
 	BASE_ApplyServerList(g_settings.server_list);
+
+	{
+		std::string contentError;
+
+		if (!content::Load(g_settings, content::Process::DbServer, &contentError)
+			|| !content::Apply(&contentError))
+		{
+			platform::ReportFatal(contentError.c_str(), "CONTENT ERROR");
+			return EXIT_FAILURE;
+		}
+
+		Log(("sys," + content::VersionText()).c_str(), "-system", 0);
+	}
 
 	{
 		config::RuntimeLoadResult runtime = config::LoadRuntime("runtime.toml");

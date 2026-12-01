@@ -164,6 +164,26 @@ add_executable(dbimport
 target_link_libraries(dbimport PRIVATE w2pp_storage w2pp_core)
 
 # ---------------------------------------------------------------------------
+# TOML parser: header-only toml++ with the project ABI.
+#
+# The vcpkg port ships a static library built with the plain i386 System V ABI,
+# while every project target is compiled with -malign-double to match Win32 x86.
+# Linking that library mixes two different layouts of toml++'s own value/table
+# types, and toml++ then misreads parsed values (for example every integer is
+# returned as 0). Use the header-only mode instead, which keeps the parser and
+# its callers in the same translation unit and therefore on the same ABI. Do not
+# link tomlplusplus::tomlplusplus: its INTERFACE options force
+# -DTOML_HEADER_ONLY=0.
+# ---------------------------------------------------------------------------
+
+add_library(w2pp_toml INTERFACE)
+
+get_target_property(W2PP_TOML_INCLUDE_DIRS tomlplusplus::tomlplusplus
+  INTERFACE_INCLUDE_DIRECTORIES)
+target_include_directories(w2pp_toml SYSTEM INTERFACE ${W2PP_TOML_INCLUDE_DIRS})
+target_compile_definitions(w2pp_toml INTERFACE TOML_HEADER_ONLY=1)
+
+# ---------------------------------------------------------------------------
 # Settings: one validated TOML document shared by both servers.
 #
 # Kept separate from Basedef and the legacy ABI headers so parser/validation
@@ -182,20 +202,7 @@ target_include_directories(w2pp_config PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/Code
 )
 
-# toml++ must be compiled from its headers with the project's ABI flags.
-#
-# The vcpkg port ships a static library built with the plain i386 System V ABI,
-# while every project target is compiled with -malign-double to match Win32 x86.
-# Linking that library mixes two different layouts of toml++'s own value/table
-# types, and toml++ then misreads parsed values (for example every integer is
-# returned as 0). Use the header-only mode instead, which keeps the parser and
-# its callers in the same translation unit and therefore on the same ABI. Do not
-# link tomlplusplus::tomlplusplus: its INTERFACE options force
-# -DTOML_HEADER_ONLY=0.
-get_target_property(W2PP_TOML_INCLUDE_DIRS tomlplusplus::tomlplusplus
-  INTERFACE_INCLUDE_DIRECTORIES)
-target_include_directories(w2pp_config SYSTEM PUBLIC ${W2PP_TOML_INCLUDE_DIRS})
-target_compile_definitions(w2pp_config PUBLIC TOML_HEADER_ONLY=1)
+target_link_libraries(w2pp_config PUBLIC w2pp_toml)
 
 # One-time conversion of a legacy runtime tree into settings.toml/runtime.toml.
 add_executable(settings-migrate
@@ -205,12 +212,53 @@ add_executable(settings-migrate
 target_link_libraries(settings-migrate PRIVATE w2pp_config)
 
 # ---------------------------------------------------------------------------
+# Content packs: manifest, typed tables, validation and conversion.
+#
+# The model deliberately does not include Basedef.h. LegacyApply.cpp, which
+# copies a validated snapshot into the legacy globals, lives in w2pp_core.
+# ---------------------------------------------------------------------------
+
+add_library(w2pp_content STATIC
+  Code/content/Types.cpp
+  Code/content/Types.h
+  Code/content/Sha256.cpp
+  Code/content/Sha256.h
+  Code/content/Toml.h
+  Code/content/Manifest.cpp
+  Code/content/Manifest.h
+  Code/content/Packs.cpp
+  Code/content/Packs.h
+  Code/content/Serialize.cpp
+  Code/content/Serialize.h
+  Code/content/Loader.cpp
+  Code/content/Loader.h
+  Code/content/Convert.cpp
+  Code/content/Convert.h
+)
+
+target_include_directories(w2pp_content PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/Code
+)
+
+target_link_libraries(w2pp_content PUBLIC w2pp_toml)
+
+add_executable(content-pack
+  Code/tools/content_pack.cpp
+)
+
+target_link_libraries(content-pack PRIVATE w2pp_content)
+
+# ---------------------------------------------------------------------------
 # Shared core: code compiled into both servers.
 # ---------------------------------------------------------------------------
 
 add_library(w2pp_core STATIC
   Code/Basedef.cpp
   Code/AbiGuards.h
+  Code/content/ContentRuntime.cpp
+  Code/content/ContentRuntime.h
+  Code/content/LegacyApply.cpp
+  Code/content/LegacyApply.h
   Code/net/FrameCodec.cpp
   Code/net/FrameCodec.h
   Code/net/Protocol.h
@@ -246,7 +294,7 @@ target_include_directories(w2pp_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/Code
 )
 
-target_link_libraries(w2pp_core PUBLIC asio::asio Threads::Threads w2pp_config)
+target_link_libraries(w2pp_core PUBLIC asio::asio Threads::Threads w2pp_config w2pp_content)
 
 # ---------------------------------------------------------------------------
 # TMSrv (game server)
@@ -258,6 +306,7 @@ set(TMSRV_SOURCES
   Code/TMSrv/CItem.cpp
   Code/TMSrv/CMob.cpp
   Code/TMSrv/CNPCGene.cpp
+  Code/TMSrv/ContentApply.cpp
   Code/TMSrv/CReadFiles.cpp
   Code/TMSrv/CUser.cpp
   Code/TMSrv/CWarTower.cpp
@@ -452,6 +501,10 @@ if(BUILD_TESTING)
     tests/platform/PlatformTests.cpp
     tests/config/SettingsTests.cpp
     tests/config/MigrationTests.cpp
+    tests/content/ContentTests.cpp
+    tests/content/PackTests.cpp
+    tests/content/ApplyTests.cpp
+    tests/content/FidelityTests.cpp
     tests/net/TransportTests.cpp
     tests/net/RetryLadderTests.cpp
     tests/net/BillingTests.cpp

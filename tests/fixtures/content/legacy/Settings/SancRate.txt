@@ -1,0 +1,6 @@
+PO 0 90
+PO 3 55
+PL 0 80
+PO_A 2
+PL_E 4
+ÂMAGO 0 70

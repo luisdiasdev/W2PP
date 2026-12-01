@@ -60,6 +60,14 @@ struct ServerListSettings
 	std::vector<ServerGroup> groups;
 };
 
+struct ContentSettings
+{
+	// Resolved relative to the executable directory, like settings.toml.
+	std::string root = "../../Common";
+	std::string manifest = "content/manifest.toml";
+	bool verify_hashes = false;
+};
+
 struct RedirectSettings
 {
 	bool enabled = false;
@@ -165,6 +173,7 @@ struct Settings
 {
 	std::int32_t config_version = kConfigVersion;
 	ServerListSettings server_list;
+	ContentSettings content;
 	DbSettings dbsrv;
 	TmsrvSettings tmsrv;
 };

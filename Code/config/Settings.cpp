@@ -39,6 +39,14 @@ const KeySpec kKeys[] =
 	{ "server_list.groups[].game_servers", ValueKind::StringArray, false, "", 0, 0,
 		0, kMaxGameServersPerGroup, nullptr, "0-10 IPv4 addresses" },
 
+	{ "content", ValueKind::Table, false, "", 0, 0, 0, 0, nullptr, "" },
+	{ "content.root", ValueKind::String, false, "../../Common", 0, 0, 0, 0,
+		nullptr, "a directory path" },
+	{ "content.manifest", ValueKind::String, false, "content/manifest.toml",
+		0, 0, 0, 0, nullptr, "a manifest path below the content root" },
+	{ "content.verify_hashes", ValueKind::Boolean, false, "false", 0, 0, 0, 0,
+		nullptr, "true or false" },
+
 	{ "dbsrv", ValueKind::Table, true, "", 0, 0, 0, 0, nullptr, "" },
 	{ "dbsrv.host", ValueKind::String, false, "127.0.0.1", 0, 0, 0, 0, nullptr, "a host name or address" },
 	{ "dbsrv.port", ValueKind::Integer, false, "5432", 1, 65535, 0, 0, nullptr, "1-65535" },
@@ -807,6 +815,16 @@ void Populate(const toml::table &root, Settings *settings)
 				settings->server_list.groups.push_back(std::move(entry));
 			}
 		}
+	}
+
+	if (const toml::table *content = SubTable(root, "content"))
+	{
+		settings->content.root = StringOr(*content, "root",
+			settings->content.root);
+		settings->content.manifest = StringOr(*content, "manifest",
+			settings->content.manifest);
+		settings->content.verify_hashes = BoolOr(*content, "verify_hashes",
+			settings->content.verify_hashes);
 	}
 
 	if (const toml::table *db = SubTable(root, "dbsrv"))
@@ -1616,6 +1634,12 @@ std::string Serialize(const Settings &settings)
 	out << "host = " << Quote(db.redirect.host) << "\n";
 	out << "port = " << db.redirect.port << "\n";
 	out << "client_id = " << Quote(db.redirect.client_id) << "\n\n";
+
+	out << "[content]\n";
+	out << "root = " << Quote(settings.content.root) << "\n";
+	out << "manifest = " << Quote(settings.content.manifest) << "\n";
+	out << "verify_hashes = "
+		<< (settings.content.verify_hashes ? "true" : "false") << "\n\n";
 
 	const TmsrvSettings &tm = settings.tmsrv;
 	const GameSettings &game = tm.game;
