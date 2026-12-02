@@ -91,9 +91,10 @@ legacy files.
 `content/manifest.toml` lists each pack with its file name, record count and
 SHA-256. Both servers require `effects`, `guilds`, `init_items`, `items` and
 `skills`; TMSrv additionally requires `rates`, `level_items`, `castle_quests`,
-`messages` and `mob_names`. A manifest may list packs for the other process;
-each process loads only its required set and reports the content version and
-manifest path in the startup log and `status` snapshot.
+`messages`, `mob_names`, `mobs`, `summons` and `spawns`, and DBSrv additionally
+requires `base_mobs`. A manifest may list packs for the other process; each
+process loads only its required set and reports the content version and manifest
+path in the startup log and `status` snapshot.
 
 Validate the pack before starting either server:
 
@@ -120,7 +121,8 @@ content-pack build --client --content <content root> --output <client dir>
 
 The legacy root contains `ItemEffect.h`, `Guilds.txt`, `InitItem.csv`,
 `LevelItem.txt`, `itemlist.csv`, `extraitem.csv`, `SkillData.csv`,
-`Language.txt`, `MobName.txt` and
+`Language.txt`, `MobName.txt`, `NPCGener.txt`, the `npc/`, `Boss/`/`boss/`,
+`BaseSummon/` and `BaseMob/` directories and
 `Settings/{SancRate,QuestsRate,CompRate,CastleQuest}.txt`. `migrate` reports
 every record as `mapped`, `defaulted` or `rejected`, reports every
 `extraitem.csv` override, exits non-zero when any record is rejected, and
@@ -130,6 +132,27 @@ reports the first mismatch; `lint` checks ranges and referential rules across
 the pack set. Legacy item aliases that the effects header may omit are resolved
 to their canonical entries: `EF_MONTH` is `EF_WDAY` (106) and `EF_MINUTE` is
 `EF_MIN` (108).
+
+Mobs are written to `mobs.toml` under the `npc` and `boss` namespaces.
+`Boss/` and `boss/` collapse into one `boss` namespace: identical duplicates
+are merged and a file pair with different bytes is reported as a collision and
+rejected. `BaseSummon/` becomes `summons.toml` (slots 0-49),
+`BaseMob/{TK,FM,BM,HT}` becomes `base_mobs.toml` (classes 0-3) and
+`NPCGener.txt` becomes `spawns.toml`. Spawn generators keep their legacy
+indices, reference mobs by `npc` name and leave the optional fight/flee/die
+actions empty until an operator fills them in.
+
+Three legacy mob layouts are accepted: the current 816-byte `STRUCT_MOB`, the
+756-byte 2023-era `STRUCT_MOB_OLD`, and a 920-byte variant that appends 164
+bytes of client-only data to the old layout. The converter maps the effective
+fields and ignores the appended block; any other record size is rejected with
+the accepted sizes. Stale data is normalized while migrating and reported as
+`defaulted`: equipment or carry item indexes outside the item table are
+dropped, negative experience values are cleared, and `NPCGener.txt` names are
+matched to the exact pack key (Windows ignores trailing dots and case), so a
+reference such as `Cap.Explor.` resolves to `Cap.Explor`. Legacy sentinel
+values in spawn timing and segment coordinates (for example `-1`) are
+preserved.
 
 `migrate` also writes `client.toml`, which records the `item.salt` and
 `skill.salt` values it captured from an existing `ItemList.bin`/`SkillData.bin`
@@ -149,13 +172,15 @@ item or skill pack change and deploy the result with the client.
 
 ### Reload rules
 
-Only the guild names pack is reloadable. `readguildname` rebuilds the guild
-tables from the current manifest and swaps them only when the new pack
-validates; a failed reload keeps the previous names. `effects`, `rates`,
-`init_items`, `level_items`, `castle_quests`, `items`, `skills`, `messages` and
-`mob_names` are boot-only: a reload request is rejected with a diagnostic and
-the current tables remain in use. Rollback is the previous binary plus the
-untouched legacy tree.
+`readguildname` rebuilds the guild tables from the current manifest,
+`reloadmob` reloads the spawns pack and `readmobbase` reloads the base-mob pack.
+Each one validates the new pack and swaps the live tables only when it loads;
+a failed reload keeps the previous data. Live mobs keep the `STRUCT_MOB` copies
+they were spawned with, so a spawn change affects subsequent spawns.
+`effects`, `rates`, `init_items`, `level_items`, `castle_quests`, `items`,
+`skills`, `messages`, `mob_names`, `mobs` and `summons` are boot-only: a reload
+request is rejected with a diagnostic and the current tables remain in use.
+Rollback is the previous binary plus the untouched legacy tree.
 
 ## Credential hashing policy
 
@@ -281,7 +306,6 @@ existing layout is preserved:
   settings.toml         # operator-owned (template: settings.sample.toml)
   runtime.toml         # server-owned overrides; created on first change
   Admin.txt            # optional whitelist
-  BaseMob/TK FM BM HT  # 816-byte base character records
   AttributeMap.dat     # 1 MiB attribute grid
   Import/Item/         # import drop directories
   Import/User/
@@ -296,20 +320,21 @@ existing layout is preserved:
     init_items.toml
     items.toml
     skills.toml
+    base_mobs.toml    # classes 0-3
     client.toml       # client artifact salts
 ```
 
-The legacy `ItemEffect.h`, `InitItem.csv`, `Guilds.txt`, `itemlist.csv`,
-`extraitem.csv` and `SkillData.csv` are not read at runtime; they are only
-inputs to `content-pack migrate` (or kept for rollback to the previous
-binary).
+The legacy `BaseMob/` directory and the other legacy content files
+(`ItemEffect.h`, `InitItem.csv`, `Guilds.txt`, `itemlist.csv`, `extraitem.csv`
+and `SkillData.csv`) are not read at runtime; they are only inputs to
+`content-pack migrate` (or kept for rollback to the previous binary).
 
 Paths use the platform separator. Linux uses forward slashes and case-sensitive
 file names; Windows keeps its case-insensitive lookup. Log, day-log, chat-log
 and item-log files are created under `./Log`, `./DayLog`, `./chat_log` and
 `./item_log` on both platforms.
 
-A missing base-set file, `settings.toml` or `AttributeMap.dat` is fatal: the
+A missing `base_mobs` pack, `settings.toml` or `AttributeMap.dat` is fatal: the
 server writes a diagnostic and exits non-zero. A missing `runtime.toml` is
 normal; it is created on the first runtime change.
 
@@ -343,7 +368,7 @@ FIFO in scripted runs.
 | Command | Action |
 |---|---|
 | `status` | Prints the current group, local IP, game-server slots/open state and admin slots. |
-| `readmobbase` | Reloads the four base character files (the old menu action). |
+| `readmobbase` | Reloads the `base_mobs` pack for subsequent character creation; a failed reload keeps the previous base set. |
 | `quit` | Graceful shutdown. |
 
 The former window menu has no replacement for window painting; status is text.
@@ -403,9 +428,7 @@ existing layout is preserved:
   tmsrv.exe             # tmsrv on Linux
   settings.toml         # operator-owned (template: settings.sample.toml)
   runtime.toml          # server-owned overrides; created on first change
-  NPCGener.txt
   heightmap.dat
-  BaseMob/TK FM BM HT
   Admin.txt             # optional
   Log/
 ../../Common/           # relative to <exe dir>
@@ -421,6 +444,9 @@ existing layout is preserved:
     skills.toml
     messages.toml
     mob_names.toml
+    mobs.toml           # npc and boss archetypes
+    summons.toml        # slots 0-49
+    spawns.toml         # generator indices, segments and references
     client.toml         # client artifact salts
   AttributeMap.dat
   Settings/MobMerc.txt  # untouched; no caller loads it
@@ -428,10 +454,10 @@ existing layout is preserved:
 
 The legacy `ItemEffect.h`, `Guilds.txt`, `InitItem.csv`, `LevelItem.txt`,
 `itemlist.csv`, `extraitem.csv`, `SkillData.csv`, `Language.txt`, `MobName.txt`,
-`Settings/SancRate.txt`, `Settings/QuestsRate.txt`,
-`Settings/CompRate.txt` and `Settings/CastleQuest.txt` are not read at runtime.
-They are only inputs to `content-pack migrate` and remain available for rollback
-to the previous binary.
+`NPCGener.txt`, the `npc/`, `Boss/`, `boss/`, `BaseSummon/` and `BaseMob/`
+directories and `Settings/{SancRate,QuestsRate,CompRate,CastleQuest}.txt` are
+not read at runtime. They are only inputs to `content-pack migrate` and remain
+available for rollback to the previous binary.
 
 `settings.toml` is required: a missing or invalid document, a missing
 `[tmsrv]`/`local_ip`, an address that is not in `[server_list]`, a listener
@@ -460,11 +486,12 @@ cd <exe dir>
 ```
 
 Startup order is preserved from the former `WinMain`: configuration, content
-and base-set reads, `Reboot`, local address/server group selection, DB link,
-billing link, guild report and the game listener. The DB connect is
-asynchronous: the first attempt runs immediately, the second one 200 ms later
-when the first fails, and the event loop keeps running between them. If both
-fail the process performs a graceful shutdown and exits non-zero during boot.
+load and apply (mobs, summons, spawns, rates, level items and castle quests),
+`Reboot`, local address/server group selection, DB link, billing link, guild
+report and the game listener. The DB connect is asynchronous: the first attempt
+runs immediately, the second one 200 ms later when the first fails, and the
+event loop keeps running between them. If both fail the process performs a
+graceful shutdown and exits non-zero during boot.
 
 ## Console commands
 
@@ -479,7 +506,7 @@ FIFO.
 | `readguild` | Re-reads guild data. |
 | `readguildname` | Rebuilds the guild name tables from the guilds pack; a failed reload keeps the previous names. |
 | `readgameconfig` | Re-reads `settings.toml` and refreshes the status snapshot (runtime overrides apply at boot only). |
-| `reloadmob` | Re-reads `NPCGener.txt`. |
+| `reloadmob` | Reloads the spawns pack and replaces the generator table for subsequent spawns; live mobs keep their copies, and a failed reload keeps the previous generators. |
 | `status` | Prints the group/index/local address, user count, billing and server-down state plus the game configuration. |
 | `quit` | Graceful shutdown. |
 
