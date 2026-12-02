@@ -28,8 +28,6 @@
 #include <memory>
 #include <string>
 
-int  ReadTrandGuildInfo(); // Last updated 15/01/2013
-int  WriteTransGuildInfo(); // Last update 15/01/2013
 void ConvertGuildNumber(int group, struct STRUCT_ITEM *sour); // Last updated 15/01/2013
  
 int  SendAdminSignal(int svr, unsigned short id, unsigned short signal); // Last updated 15/01/2013

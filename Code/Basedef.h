@@ -1041,12 +1041,72 @@ struct		 MSG_MessageDBRecord
 	char Record[256];
 };
 
-const short _MSG_GuildZoneReport			= (13 | FLAG_GAME2DB);
-struct		 MSG_GuildZoneReport
+const short _MSG_GuildStateSnapshot			= (40 | FLAG_DB2GAME);
+struct		 MSG_GuildStateSnapshot
 {
 	_MSG;
-	int	Guild[MAX_GUILDZONE];
+	int Group;
+	int Server;
+	long long Revision;
+	int GuildCounter;
+	int ChargeGuild[MAX_GUILDZONE];
+	int ChallengeGuild[MAX_GUILDZONE];
+	int CityTax[MAX_GUILDZONE];
+	int Clan[MAX_GUILDZONE];
+	int Victory[MAX_GUILDZONE];
+	int ChallengeMoney[MAX_GUILDZONE];
+	int ChargedGuildList[MAX_SERVER][MAX_GUILDZONE];
 };
+
+const short _MSG_GuildStateReady				= (41 | FLAG_DB2GAME);
+struct		 MSG_GuildStateReady
+{
+	_MSG;
+	int Group;
+	int Server;
+	long long Revision;
+	int Result; // 0 = applied snapshot complete, 1 = unavailable
+};
+
+const short _MSG_GuildStateAck				= (44 | FLAG_DB2GAME);
+struct		 MSG_GuildStateAck
+{
+	_MSG;
+	int Group;
+	int Server;
+	long long Revision;
+	long long StoredRevision;
+	int Result; // 0 accepted, 1 write failed, 2 stale revision
+};
+
+const short _MSG_GuildName					= (45 | FLAG_DB2GAME | FLAG_GAME2DB);
+struct		 MSG_GuildName
+{
+	_MSG;
+	int Group;
+	int Server;
+	int Guild;
+	char Name[GUILDNAME_LENGTH];
+};
+
+const short _MSG_GuildStateUpdate			= (40 | FLAG_GAME2DB);
+struct		 MSG_GuildStateUpdate
+{
+	_MSG;
+	int Group;
+	int Server;
+	long long Revision;
+	int GuildCounter;
+	int ChargeGuild[MAX_GUILDZONE];
+	int ChallengeGuild[MAX_GUILDZONE];
+	int CityTax[MAX_GUILDZONE];
+	int Clan[MAX_GUILDZONE];
+	int Victory[MAX_GUILDZONE];
+	int ChallengeMoney[MAX_GUILDZONE];
+	int ChargedGuildList[MAX_SERVER][MAX_GUILDZONE];
+};
+
+const short _MSG_GuildStateResync			= (46 | FLAG_GAME2DB);
 
 const short _MSG_DBCNFArchCharacterSucess	= (14 | FLAG_DB2GAME);
 const short _MSG_DBCNFArchCharacterFail		= (15 | FLAG_DB2GAME);
@@ -1149,13 +1209,6 @@ const short _MSG_DBSetIndex					= (35 | FLAG_DB2GAME);
 const short _MSG_DBAccountLoginFail_Block	= (36 | FLAG_DB2GAME);
 const short _MSG_DBAccountLoginFail_Disable = (37 | FLAG_DB2GAME);
 const short _MSG_DBOnlyOncePerDay			= (38 | FLAG_DB2GAME);
-
-const short _MSG_GuildReport				= (39 | FLAG_DB2GAME);
-struct		 MSG_GuildReport
-{
-	_MSG;
-	int ChargedGuildList[MAX_SERVER][MAX_GUILDZONE];
-};
 
 
 

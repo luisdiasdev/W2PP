@@ -29,6 +29,7 @@
 #include "ProcessDBMessage.h"
 #include "CCastleZakum.h"
 #include "ContentApply.h"
+#include "GuildState.h"
 #include "../content/ContentRuntime.h"
 
 void SaveAll()
@@ -827,17 +828,20 @@ void ProcessImple(int conn, int level, char * str)
 			else
 				SendClientMessage(conn, const_cast<char *>(error.c_str()));
 		}
-		else if (!strcmp(cmd, "reloadguild"))
+		else if (!strcmp(cmd, "reloadguildstate"))
 		{
-			CReadFiles::ReadGuild();
-			SendClientMessage(conn, "RELOADGUILD");
+			guildstate::BeginResync();
+			SendClientMessage(conn, "RELOADGUILDSTATE");
 		}
 		else if (!strcmp(cmd, "readguildname"))
 		{
 			std::string error;
 
 			if (content::ReloadGuilds(&error))
+			{
+				guildstate::ReapplyNameOverrides();
 				SendClientMessage(conn, const_cast<char *>("READ GUILD NAME"));
+			}
 			else
 				SendClientMessage(conn, const_cast<char *>(error.c_str()));
 		}
@@ -1048,8 +1052,7 @@ void ProcessImple(int conn, int level, char * str)
 					sprintf(temp, "Set Champion Guild - Zone:%d Guild %d", ival2, ival3);
 					
 					SendClientMessage(conn, temp);
-					GuildZoneReport();
-					CReadFiles::WriteGuild();
+					guildstate::MarkDirty();
 				}
 			}
 			else if (!strcmp(sval1, "chall"))
@@ -1064,7 +1067,7 @@ void ProcessImple(int conn, int level, char * str)
 					sprintf(temp, "Set Challanger Guild - Zone:%d Guild %d", ival2, ival3);
 					
 					SendClientMessage(conn, temp);
-					CReadFiles::WriteGuild();
+					guildstate::MarkDirty();
 				}
 			}
 			else if (!strcmp(sval1, "drop"))

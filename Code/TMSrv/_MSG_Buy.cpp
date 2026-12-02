@@ -17,6 +17,7 @@
 *   Contact at:
 */
 #include "ProcessClientMessage.h"
+#include "GuildState.h"
 
 void Exec_MSG_Buy(int conn, char *pMsg)
 {
@@ -177,6 +178,12 @@ LABEL_BUY1:
 
 	if (itemIndex == 508 || itemIndex == 509 || itemIndex == 446 || itemIndex >= 526 && itemIndex <= 531)
 	{
+		if (!guildstate::Ready())
+		{
+			SendClientMessage(conn, "Guild state is synchronizing; try again shortly.");
+			return;
+		}
+
 		if (ServerIndex == -1)
 		{
 			Log("err,Buy Guild item, but, Server index undefined", pUser[conn].AccountName, pUser[conn].IP);
@@ -241,7 +248,7 @@ LABEL_BUY1:
 				GuildCounter = 2048;
 				Log("err,GuildCounter Restarted.", pUser[conn].AccountName, pUser[conn].IP);
 			}
-			CReadFiles::WriteGuild();
+			guildstate::MarkDirty();
 		}
 	}
 

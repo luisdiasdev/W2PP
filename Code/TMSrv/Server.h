@@ -68,7 +68,6 @@ extern STRUCT_BLOCKMAC pMac[MAX_MAC];
 void  ClearCrown(int conn);
 bool  AddCrackError(int conn, int val, int Type);
 bool  PutItem(int conn, STRUCT_ITEM *item);
-void  GuildZoneReport();
 void  ReadConfig();
 bool  LoadServerSettings();
 const config::Settings &ServerSettings();

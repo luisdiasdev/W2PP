@@ -44,8 +44,6 @@ const char* const CReadFiles::IMPORT_ITEM_ERROR_PATH = "../../Common/Error/%s";
 const char* const CReadFiles::IMPORT_USER_PATH = "../../Common/ImportUser/*";
 const char* const CReadFiles::IMPORT_USER2_PATH = "../../Common/ImportUser/%s";
 
-const char* const CReadFiles::GUILD_INFO_PATH = "../../Common/GuildInfo";
-
 const char* const CReadFiles::IMPORT_DONATE_PATH = "../../Common/ImportDonate/*";
 const char* const CReadFiles::IMPORT_DONATE2_PATH = "../../Common/ImportDonate/%s";
 const char* const CReadFiles::IMPORT_DONATE_ERROR_PATH = "../../Common/ImportDonateError/%s";
@@ -571,36 +569,6 @@ void CReadFiles::ImportUser()
 		continue;
 	}
 
-}
-
-void CReadFiles::ReadGuildInfo()
-{
-	platform::File guildFile;
-
-	if (!guildFile.OpenRead(GUILD_INFO_PATH))
-	{
-		platform::ReportWarning("no GuildInfo file", "BOOTING ERROR");
-
-		return;
-	}
-
-	guildFile.Read(GuildInfo, sizeof(GuildInfo));
-	guildFile.Close();
-}
-
-void CReadFiles::WriteGuildInfo()
-{
-	platform::File guildFile;
-
-	if (!guildFile.OpenReadWrite(GUILD_INFO_PATH))
-	{
-		platform::ReportWarning("no GuildInfo file", "BOOTING ERROR");
-
-		return;
-	}
-
-	guildFile.Write(GuildInfo, sizeof(GuildInfo));
-	guildFile.Close();
 }
 
 void CReadFiles::ImportDonate()

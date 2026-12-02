@@ -16,6 +16,7 @@
 *
 */
 #include "ProcessClientMessage.h"
+#include "GuildState.h"
 
 void Exec_MSG_MessageWhisper(int conn, char *pMsg)
 {
@@ -157,6 +158,12 @@ void Exec_MSG_MessageWhisper(int conn, char *pMsg)
 		if (m->String[0] == 0)
 			return;
 
+		if (!guildstate::Ready())
+		{
+			SendClientMessage(conn, "Guild state is synchronizing; try again shortly.");
+			return;
+		}
+
 		if (pMob[conn].MOB.Coin < 100000000)
 		{
 			sprintf(temp, g_pMessageStringTable[_DN_D_Cost], 100000000);
@@ -206,20 +213,11 @@ void Exec_MSG_MessageWhisper(int conn, char *pMsg)
 
 		strncpy(szName, m->String, GUILDNAME_LENGTH);
 
-		int Group = ServerGroup;
-		int Server = pMob[conn].MOB.Guild / MAX_GUILD;
 		int usGuild = pMob[conn].MOB.Guild;
 
-		// Guild names are pack-owned. Apply the new name to the live table; it
-		// persists through the database/account data, not the legacy file.
-		if (Group >= 0 && Group < MAX_SERVERGROUP && Server >= 0 && Server < 16
-			&& (usGuild & (MAX_GUILD - 1)) >= 0
-			&& (usGuild & (MAX_GUILD - 1)) < MAX_GUILD)
-		{
-			char *target = g_pGuildName[Group][Server][usGuild & (MAX_GUILD - 1)];
-			strncpy(target, szName, GUILDNAME_LENGTH - 1);
-			target[GUILDNAME_LENGTH - 1] = 0;
-		}
+		// The pack stays the default; the new runtime name is a database
+		// override that survives restarts and name refreshes.
+		guildstate::RememberGuildName(usGuild, szName);
 
 		MSG_GuildInfo sm2;
 		memset(&sm2, 0, sizeof(MSG_GuildInfo));
@@ -246,7 +244,7 @@ void Exec_MSG_MessageWhisper(int conn, char *pMsg)
 
 		GuildCounter++;
 
-		CReadFiles::WriteGuild();
+		guildstate::MarkDirty();
 
 		sprintf(temp, g_pMessageStringTable[_SN_CREATEGUILD], szName);
 		SendClientMessage(conn, temp);
