@@ -249,11 +249,9 @@ void ProcessImple(int conn, int level, char * str)
 
 			else if(!strcmp(sval1, "reloadfile"))
 			{
-				BASE_InitializeBaseDef();
-				BASE_InitializeMessage("Language.txt");
-
 				std::string contentError;
-				content::RejectReload("effects, rates, level_items, castle_quests",
+				content::RejectReload("effects, rates, items, skills, "
+					"messages, mob_names, level_items, castle_quests",
 					&contentError);
 				SendClientMessage(conn, const_cast<char *>(contentError.c_str()));
 

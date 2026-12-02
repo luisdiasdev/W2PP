@@ -79,6 +79,27 @@ TEST_CASE("the golden legacy tree converts with the documented quirks",
 	REQUIRE(snapshot.init_items.size() == 2);
 	REQUIRE(snapshot.level_items.size() == 2);
 	REQUIRE(snapshot.castle_quests.size() == 2);
+	REQUIRE(snapshot.items.size() == 8);
+	REQUIRE(snapshot.skills.size() == 2);
+	REQUIRE(snapshot.messages.size() == 2);
+	REQUIRE(snapshot.mob_names.size() == 2);
+
+	REQUIRE(snapshot.items[1].index == 101);
+	REQUIRE(snapshot.items[1].name == "DaggerPlus");
+	REQUIRE(snapshot.items[1].effects[0].effect == 2);
+	REQUIRE(snapshot.items[1].effects[0].value == 4);
+	REQUIRE(snapshot.items[2].index == 290);
+	REQUIRE(snapshot.items[2].pos == -32768);
+	REQUIRE(snapshot.items[2].effects[0].value == 307);
+	REQUIRE(snapshot.items[7].index == 5026);
+	REQUIRE(snapshot.items[7].name == "Flash");
+	REQUIRE(snapshot.items[7].mesh == -1);
+	REQUIRE(snapshot.items[7].texture == 26);
+	REQUIRE(snapshot.skills[0].index == 1);
+	REQUIRE(snapshot.skills[0].affect_time == 2);
+	REQUIRE(snapshot.skills[1].action[5] == 4);
+	REQUIRE(snapshot.messages[0].text == "Hello");
+	REQUIRE(snapshot.mob_names[1].display == "Goblin");
 
 	// The CP949-mangled mage keyword is the last writer for the PO table.
 	REQUIRE(snapshot.rates.po[0] == 70);
@@ -167,7 +188,8 @@ TEST_CASE("two migrations of the same tree are byte-identical",
 
 	for (const char *name : { "manifest.toml", "effects.toml", "rates.toml",
 			"guilds.toml", "init_items.toml", "level_items.toml",
-			"castle_quests.toml" })
+			"castle_quests.toml", "items.toml", "skills.toml",
+			"messages.toml", "mob_names.toml" })
 	{
 		INFO(name);
 		REQUIRE(ReadFile(first.path / name) == ReadFile(second.path / name));
@@ -190,6 +212,165 @@ TEST_CASE("migration refuses to overwrite operator output",
 	REQUIRE(error.find("refusing to overwrite") != std::string::npos);
 	REQUIRE(content::WritePackSet(result.snapshot, out.path.string(), true,
 		&error));
+}
+
+TEST_CASE("the item converter reports overrides and keeps base-only rows",
+	"[content][convert][items]")
+{
+	content::ConvertResult result;
+	REQUIRE(content::ConvertLegacy(Fixture(), &result));
+
+	bool overrideReported = false;
+
+	for (const content::RecordReport &report : result.reports)
+	{
+		if (report.file == "extraitem.csv"
+			&& report.status == "defaulted"
+			&& report.message.find("overrides") != std::string::npos)
+			overrideReported = true;
+	}
+
+	REQUIRE(overrideReported);
+
+	bool baseOnly = false;
+
+	for (const content::ItemEntry &item : result.snapshot.items)
+	{
+		if (item.index == 100 && item.name == "Sword")
+			baseOnly = true;
+	}
+
+	REQUIRE(baseOnly);
+}
+
+TEST_CASE("the item converter rejects an unknown effect name",
+	"[content][convert][items]")
+{
+	TempDir source;
+
+	for (const char *name : { "ItemEffect.h", "Guilds.txt", "InitItem.csv",
+			"LevelItem.txt", "SkillData.csv", "Language.txt", "MobName.txt",
+			"Settings" })
+	{
+		std::filesystem::copy(Fixture() + "/" + name,
+			source.path / name,
+			std::filesystem::copy_options::recursive
+				| std::filesystem::copy_options::overwrite_existing);
+	}
+
+	WriteFile(source.path / "itemlist.csv",
+		"100 Sword 1.2 0.0.0.0.0 0 10 0 0 1 EF_MISSING 1\n");
+
+	content::ConvertResult result;
+	REQUIRE_FALSE(content::ConvertLegacy(source.path.string(), &result));
+	REQUIRE(result.rejected > 0);
+
+	bool named = false;
+
+	for (const content::RecordReport &report : result.reports)
+	{
+		if (report.status == "rejected"
+			&& report.message.find("EF_MISSING") != std::string::npos)
+			named = true;
+	}
+
+	REQUIRE(named);
+}
+
+TEST_CASE("legacy effect aliases resolve to the working client ids",
+	"[content][convert][items]")
+{
+	TempDir source;
+
+	for (const char *name : { "ItemEffect.h", "Guilds.txt", "InitItem.csv",
+			"LevelItem.txt", "SkillData.csv", "Language.txt", "MobName.txt",
+			"Settings" })
+	{
+		std::filesystem::copy(Fixture() + "/" + name,
+			source.path / name,
+			std::filesystem::copy_options::recursive
+				| std::filesystem::copy_options::overwrite_existing);
+	}
+
+	std::string effects = ReadFile(source.path / "ItemEffect.h");
+	effects += "#define EF_CLASS 18\n"
+		"#define EF_GRID 33\n"
+		"#define EF_WDAY 106\n"
+		"#define EF_HOUR 107\n"
+		"#define EF_MIN 108\n"
+		"#define EF_MOBTYPE 112\n";
+	WriteFile(source.path / "ItemEffect.h", effects);
+
+	WriteFile(source.path / "itemlist.csv",
+		"3911,Fada_Verde(7dias),2773.0,0.0.0.0.0,0,50000,8192,0,19,"
+		"EF_CLASS,255,EF_GRID,0,EF_MONTH,7,EF_HOUR,0,EF_MINUTE,0\n");
+
+	content::ConvertResult result;
+	REQUIRE(content::ConvertLegacy(source.path.string(), &result));
+	REQUIRE(result.rejected == 0);
+	REQUIRE(result.snapshot.items.size() == 1);
+
+	const content::ItemEntry &item = result.snapshot.items[0];
+	REQUIRE(item.index == 3911);
+
+	// The working client table stores EF_WDAY (106) and EF_MIN (108) here.
+	REQUIRE(item.effects[0].effect == 18);
+	REQUIRE(item.effects[1].effect == 33);
+	REQUIRE(item.effects[2].effect == 106);
+	REQUIRE(item.effects[2].value == 7);
+	REQUIRE(item.effects[3].effect == 107);
+	REQUIRE(item.effects[4].effect == 108);
+}
+
+TEST_CASE("verify reports a corrupted item effect and price",
+	"[content][verify][items]")
+{
+	TempDir out;
+	content::ConvertResult result;
+	REQUIRE(content::ConvertLegacy(Fixture(), &result));
+
+	std::string error;
+	REQUIRE(content::WritePackSet(result.snapshot, out.path.string(), false,
+		&error));
+
+	std::string items = ReadFile(out.path / "items.toml");
+	REQUIRE(items.find("effects = [[2, 4]]") != std::string::npos);
+	const std::size_t effect = items.find("[[2, 4]]");
+	REQUIRE(effect != std::string::npos);
+	items.replace(effect, 8, "[[2, 5]]");
+	WriteFile(out.path / "items.toml", items);
+
+	REQUIRE_FALSE(content::VerifyPackSet(Fixture(), out.path.string(), &error));
+	REQUIRE(error.find("items") != std::string::npos);
+
+	REQUIRE(content::WritePackSet(result.snapshot, out.path.string(), true,
+		&error));
+	items = ReadFile(out.path / "items.toml");
+	REQUIRE(items.find("price = 60") != std::string::npos);
+	items.replace(items.find("price = 60"), 10, "price = 61");
+	WriteFile(out.path / "items.toml", items);
+
+	REQUIRE_FALSE(content::VerifyPackSet(Fixture(), out.path.string(), &error));
+	REQUIRE(error.find("items") != std::string::npos);
+}
+
+TEST_CASE("verify reports a corrupted message text", "[content][verify][text]")
+{
+	TempDir out;
+	content::ConvertResult result;
+	REQUIRE(content::ConvertLegacy(Fixture(), &result));
+
+	std::string error;
+	REQUIRE(content::WritePackSet(result.snapshot, out.path.string(), false,
+		&error));
+
+	std::string messages = ReadFile(out.path / "messages.toml");
+	REQUIRE(messages.find("Hello") != std::string::npos);
+	messages.replace(messages.find("Hello"), 5, "Jello");
+	WriteFile(out.path / "messages.toml", messages);
+
+	REQUIRE_FALSE(content::VerifyPackSet(Fixture(), out.path.string(), &error));
+	REQUIRE(error.find("messages") != std::string::npos);
 }
 
 TEST_CASE("verify reports a corrupted effect name", "[content][verify]")

@@ -76,6 +76,26 @@ void MergePack(PackId id, Snapshot *target, Snapshot *parsed)
 		target->has_castle_quests = true;
 		break;
 
+	case PackId::Items:
+		target->items = std::move(parsed->items);
+		target->has_items = true;
+		break;
+
+	case PackId::Skills:
+		target->skills = std::move(parsed->skills);
+		target->has_skills = true;
+		break;
+
+	case PackId::Messages:
+		target->messages = std::move(parsed->messages);
+		target->has_messages = true;
+		break;
+
+	case PackId::MobNames:
+		target->mob_names = std::move(parsed->mob_names);
+		target->has_mob_names = true;
+		break;
+
 	case PackId::Unknown:
 		break;
 	}
@@ -174,7 +194,7 @@ bool LoadRequired(const std::string &root, Process process, bool verifyHashes,
 			return false;
 	}
 
-	return true;
+	return ValidateReferences(*snapshot, diagnostic);
 }
 
 bool LoadAll(const std::string &root, bool verifyHashes, Snapshot *snapshot,
@@ -186,7 +206,7 @@ bool LoadAll(const std::string &root, bool verifyHashes, Snapshot *snapshot,
 			return false;
 	}
 
-	return true;
+	return ValidateReferences(*snapshot, diagnostic);
 }
 
 } // namespace

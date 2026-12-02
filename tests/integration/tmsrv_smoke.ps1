@@ -32,9 +32,7 @@ function New-FixtureTree {
         (Join-Path $ExeDir "BaseMob"), `
         (Join-Path $CommonDir "Settings") | Out-Null
 
-    foreach ($name in @("LevelItem.txt", "NPCGener.txt", "MobName.txt", "Language.txt")) {
-        Set-Content -Path (Join-Path $ExeDir $name) -Value "" -Encoding ascii
-    }
+    Set-Content -Path (Join-Path $ExeDir "NPCGener.txt") -Value "" -Encoding ascii
 
     [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "heightmap.dat"), (New-Object byte[] 16))
     [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "AttributeMap.dat"), (New-Object byte[] (1024 * 1024)))
@@ -46,10 +44,6 @@ function New-FixtureTree {
         }
     }
 
-    foreach ($name in @("itemlist.csv", "extraitem.csv", "SkillData.csv")) {
-        Set-Content -Path (Join-Path $CommonDir $name) -Value "" -Encoding ascii
-    }
-
     # Generate the content pack from the shared fixture. The legacy files the
     # pack replaces are deliberately absent from the runtime tree.
     $packRoot = Join-Path $CommonDir "content"
@@ -58,6 +52,10 @@ function New-FixtureTree {
         --source (Join-Path $PSScriptRoot "..\fixtures\content\legacy") `
         --output $packRoot | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
+
+    & (Join-Path $ExeDir "content-pack.exe") build --client `
+        --content $packRoot --output (Join-Path $CommonDir "client") | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "content-pack build --client failed" }
 }
 
 function Write-Settings([int]$PartyBonus = 100, [string]$LocalIp = "127.0.0.1", [bool]$IncludeLocalIp = $true) {

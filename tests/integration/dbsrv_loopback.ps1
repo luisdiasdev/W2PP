@@ -83,16 +83,16 @@ foreach ($name in @("TK", "FM", "BM", "HT")) {
     [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "BaseMob\$name"), (New-Object byte[] 816))
 }
 
-foreach ($name in @("itemlist.csv", "extraitem.csv", "SkillData.csv")) {
-    Set-Content -Path (Join-Path $CommonDir $name) -Value "" -Encoding ascii
-}
-
 $packRoot = Join-Path $CommonDir "content"
 Remove-Item $packRoot -Recurse -Force -ErrorAction SilentlyContinue
 & (Join-Path $ExeDir "content-pack.exe") migrate `
     --source (Join-Path $PSScriptRoot "..\fixtures\content\legacy") `
     --output $packRoot | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
+
+& (Join-Path $ExeDir "content-pack.exe") build --client `
+    --content $packRoot --output (Join-Path $CommonDir "client") | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "content-pack build --client failed" }
 
 [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "AttributeMap.dat"), (New-Object byte[] (1024 * 1024)))
 

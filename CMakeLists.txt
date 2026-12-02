@@ -221,6 +221,8 @@ target_link_libraries(settings-migrate PRIVATE w2pp_config)
 add_library(w2pp_content STATIC
   Code/content/Types.cpp
   Code/content/Types.h
+  Code/content/ByteText.cpp
+  Code/content/ByteText.h
   Code/content/Sha256.cpp
   Code/content/Sha256.h
   Code/content/Toml.h
@@ -234,6 +236,8 @@ add_library(w2pp_content STATIC
   Code/content/Loader.h
   Code/content/Convert.cpp
   Code/content/Convert.h
+  Code/content/ClientSalts.cpp
+  Code/content/ClientSalts.h
 )
 
 target_include_directories(w2pp_content PUBLIC
@@ -246,7 +250,7 @@ add_executable(content-pack
   Code/tools/content_pack.cpp
 )
 
-target_link_libraries(content-pack PRIVATE w2pp_content)
+target_link_libraries(content-pack PRIVATE w2pp_content w2pp_core)
 
 # ---------------------------------------------------------------------------
 # Shared core: code compiled into both servers.
@@ -259,6 +263,8 @@ add_library(w2pp_core STATIC
   Code/content/ContentRuntime.h
   Code/content/LegacyApply.cpp
   Code/content/LegacyApply.h
+  Code/content/ClientArtifacts.cpp
+  Code/content/ClientArtifacts.h
   Code/net/FrameCodec.cpp
   Code/net/FrameCodec.h
   Code/net/Protocol.h
@@ -501,8 +507,10 @@ if(BUILD_TESTING)
     tests/platform/PlatformTests.cpp
     tests/config/SettingsTests.cpp
     tests/config/MigrationTests.cpp
+    tests/content/ByteTextTests.cpp
     tests/content/ContentTests.cpp
     tests/content/PackTests.cpp
+    tests/content/ArtifactTests.cpp
     tests/content/ApplyTests.cpp
     tests/content/FidelityTests.cpp
     tests/net/TransportTests.cpp

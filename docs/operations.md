@@ -71,7 +71,7 @@ exits `0` when valid or non-zero with the startup diagnostic when invalid.
 
 ## Content packs
 
-Gameplay content is read from a versioned pack, never from the six legacy files
+Gameplay content is read from a versioned pack, never from the legacy files
 at runtime. The `[content]` section names the content root, the manifest path
 relative to that root and whether integrity hashes are verified:
 
@@ -89,10 +89,11 @@ failure with the resolved path in the diagnostic. There is no fallback to the
 legacy files.
 
 `content/manifest.toml` lists each pack with its file name, record count and
-SHA-256. DBSrv requires `effects`, `guilds` and `init_items`; TMSrv additionally
-requires `rates`, `level_items` and `castle_quests`. A manifest may list packs
-for the other process; each process loads only its required set and reports the
-content version and manifest path in the startup log and `status` snapshot.
+SHA-256. Both servers require `effects`, `guilds`, `init_items`, `items` and
+`skills`; TMSrv additionally requires `rates`, `level_items`, `castle_quests`,
+`messages` and `mob_names`. A manifest may list packs for the other process;
+each process loads only its required set and reports the content version and
+manifest path in the startup log and `status` snapshot.
 
 Validate the pack before starting either server:
 
@@ -114,24 +115,47 @@ content-pack migrate --source <legacy root> --output <content root> --dry-run
 content-pack migrate --source <legacy root> --output <content root>
 content-pack verify  --source <legacy root> --content <content root>
 content-pack lint    --content <content root>
+content-pack build --client --content <content root> --output <client dir>
 ```
 
 The legacy root contains `ItemEffect.h`, `Guilds.txt`, `InitItem.csv`,
-`LevelItem.txt` and `Settings/{SancRate,QuestsRate,CompRate,CastleQuest}.txt`.
-`migrate` reports every record as `mapped`, `defaulted` or `rejected`, exits
-non-zero when any record is rejected, and refuses to overwrite existing pack
-files. Two migrations of the same input are byte-identical. `verify` compares
-the effective legacy values with the pack and reports the first mismatch;
-`lint` checks ranges and referential rules across the pack set.
+`LevelItem.txt`, `itemlist.csv`, `extraitem.csv`, `SkillData.csv`,
+`Language.txt`, `MobName.txt` and
+`Settings/{SancRate,QuestsRate,CompRate,CastleQuest}.txt`. `migrate` reports
+every record as `mapped`, `defaulted` or `rejected`, reports every
+`extraitem.csv` override, exits non-zero when any record is rejected, and
+refuses to overwrite existing pack files. Two migrations of the same input are
+byte-identical. `verify` compares the effective legacy values with the pack and
+reports the first mismatch; `lint` checks ranges and referential rules across
+the pack set. Legacy item aliases that the effects header may omit are resolved
+to their canonical entries: `EF_MONTH` is `EF_WDAY` (106) and `EF_MINUTE` is
+`EF_MIN` (108).
+
+`migrate` also writes `client.toml`, which records the `item.salt` and
+`skill.salt` values it captured from an existing `ItemList.bin`/`SkillData.bin`
+or the fixed default `0` when those files are absent. `build --client` loads
+the pack, applies the merged item table (base plus extra overrides) and the
+skill table, and writes the client files to `--output`:
+
+```
+ItemList.bin   # 6500 x STRUCT_ITEMLIST, XOR 0x5A, trailing salt
+SkillData.bin  # 250 x STRUCT_SPELL, XOR 0x5A, trailing salt
+ItemCSum.h     # #define ITEM_CHECKSUM <9-period checksum>
+SkillCSum.h    # #define SKILL_CHECKSUM <9-period checksum>
+```
+
+The servers never create or rewrite these files. Regenerate them after any
+item or skill pack change and deploy the result with the client.
 
 ### Reload rules
 
 Only the guild names pack is reloadable. `readguildname` rebuilds the guild
 tables from the current manifest and swaps them only when the new pack
 validates; a failed reload keeps the previous names. `effects`, `rates`,
-`level_items`, `castle_quests` and `init_items` are boot-only: a reload request
-is rejected with a diagnostic and the current tables remain in use. Rollback is
-the previous binary plus the untouched legacy tree.
+`init_items`, `level_items`, `castle_quests`, `items`, `skills`, `messages` and
+`mob_names` are boot-only: a reload request is rejected with a diagnostic and
+the current tables remain in use. Rollback is the previous binary plus the
+untouched legacy tree.
 
 ## Credential hashing policy
 
@@ -270,14 +294,15 @@ existing layout is preserved:
     effects.toml
     guilds.toml
     init_items.toml
-  itemlist.csv
-  extraitem.csv
-  SkillData.csv
+    items.toml
+    skills.toml
+    client.toml       # client artifact salts
 ```
 
-The legacy `ItemEffect.h`, `InitItem.csv` and `Guilds.txt` are not read at
-runtime; they are only inputs to `content-pack migrate` (or kept for rollback to
-the previous binary).
+The legacy `ItemEffect.h`, `InitItem.csv`, `Guilds.txt`, `itemlist.csv`,
+`extraitem.csv` and `SkillData.csv` are not read at runtime; they are only
+inputs to `content-pack migrate` (or kept for rollback to the previous
+binary).
 
 Paths use the platform separator. Linux uses forward slashes and case-sensitive
 file names; Windows keeps its case-insensitive lookup. Log, day-log, chat-log
@@ -379,8 +404,6 @@ existing layout is preserved:
   settings.toml         # operator-owned (template: settings.sample.toml)
   runtime.toml          # server-owned overrides; created on first change
   NPCGener.txt
-  MobName.txt
-  Language.txt
   heightmap.dat
   BaseMob/TK FM BM HT
   Admin.txt             # optional
@@ -394,14 +417,17 @@ existing layout is preserved:
     init_items.toml
     level_items.toml
     castle_quests.toml
-  itemlist.csv
-  extraitem.csv
-  SkillData.csv
+    items.toml
+    skills.toml
+    messages.toml
+    mob_names.toml
+    client.toml         # client artifact salts
   AttributeMap.dat
   Settings/MobMerc.txt  # untouched; no caller loads it
 ```
 
 The legacy `ItemEffect.h`, `Guilds.txt`, `InitItem.csv`, `LevelItem.txt`,
+`itemlist.csv`, `extraitem.csv`, `SkillData.csv`, `Language.txt`, `MobName.txt`,
 `Settings/SancRate.txt`, `Settings/QuestsRate.txt`,
 `Settings/CompRate.txt` and `Settings/CastleQuest.txt` are not read at runtime.
 They are only inputs to `content-pack migrate` and remain available for rollback

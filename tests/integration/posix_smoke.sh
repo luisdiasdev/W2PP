@@ -118,13 +118,12 @@ printf '0 127 0 0 1\n' > "$RUN_DIR/Admin.txt"
 	--output "$COMMON_DIR/content" > "$ROOT/content-migrate.log" 2>&1 ||
 	fail "content-pack migrate failed (see $ROOT/content-migrate.log)"
 
-for name in NPCGener.txt MobName.txt Language.txt; do
-	: > "$RUN_DIR/$name"
-done
+: > "$RUN_DIR/NPCGener.txt"
 
-for name in itemlist.csv extraitem.csv SkillData.csv; do
-	: > "$COMMON_DIR/$name"
-done
+"$EXE_DIR/content-pack" build --client \
+	--content "$COMMON_DIR/content" \
+	--output "$COMMON_DIR/client" > "$ROOT/content-build.log" 2>&1 ||
+	fail "content-pack build --client failed (see $ROOT/content-build.log)"
 
 # The servers chdir to their own executable's directory, so run the copies in
 # RUN_DIR to make them read the settings.toml written above.

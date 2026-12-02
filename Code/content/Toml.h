@@ -5,6 +5,7 @@
 #ifndef W2PP_CONTENT_TOML_H
 #define W2PP_CONTENT_TOML_H
 
+#include "ByteText.h"
 #include "Types.h"
 
 #include <toml++/toml.hpp>
@@ -140,6 +141,32 @@ inline bool GetString(const toml::table &table, const char *name,
 	}
 
 	*out = *value;
+	return true;
+}
+
+// Reads a string and decodes it from the byte-preserving representation.
+// Codepoints above U+00FF and malformed UTF-8 are diagnostics naming the field.
+inline bool GetByteString(const toml::table &table, const char *name,
+	bool required, std::string *out, const std::string &pack,
+	const std::string &file, const std::string &record,
+	Diagnostic *diagnostic)
+{
+	std::string encoded;
+
+	if (!GetString(table, name, required, &encoded, pack, file, record,
+			diagnostic))
+		return false;
+
+	if (table.get(name) == nullptr)
+		return true;
+
+	std::string decoded;
+	std::string error;
+
+	if (!DecodeByteString(encoded, &decoded, &error))
+		return Fail(diagnostic, pack, file, record, name, error);
+
+	*out = std::move(decoded);
 	return true;
 }
 

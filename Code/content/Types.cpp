@@ -20,7 +20,11 @@ const PackName kPackNames[] =
 	{ PackId::Guilds, "guilds" },
 	{ PackId::InitItems, "init_items" },
 	{ PackId::LevelItems, "level_items" },
-	{ PackId::CastleQuests, "castle_quests" }
+	{ PackId::CastleQuests, "castle_quests" },
+	{ PackId::Items, "items" },
+	{ PackId::Skills, "skills" },
+	{ PackId::Messages, "messages" },
+	{ PackId::MobNames, "mob_names" }
 };
 
 } // namespace
@@ -88,11 +92,15 @@ bool RequiredFor(PackId id, Process process)
 	case PackId::Effects:
 	case PackId::Guilds:
 	case PackId::InitItems:
+	case PackId::Items:
+	case PackId::Skills:
 		return true;
 
 	case PackId::Rates:
 	case PackId::LevelItems:
 	case PackId::CastleQuests:
+	case PackId::Messages:
+	case PackId::MobNames:
 		return process == Process::GameServer;
 
 	case PackId::Unknown:
