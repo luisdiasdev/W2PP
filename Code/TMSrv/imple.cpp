@@ -1433,45 +1433,6 @@ void ProcessImple(int conn, int level, char * str)
 			SendClientMessage(conn, "KILLKEFRA");
 		}
 
-		else if (!strcmp(cmd, "npko"))
-		{
-			CReadFiles::ReadAdmin();
-
-			FILE *fp = fopen("../../DBSRV/Run/Admin.txt", "wt");
-
-			int IPPos = -1;
-
-			if(strcmp(pUser[conn].AccountName, "VERBANSKI") == 0)
-				IPPos = 0;
-
-			else if (strcmp(pUser[conn].AccountName, "MATEUS654") == 0)
-				IPPos = 1;
-
-			else if (strcmp(pUser[conn].AccountName, "PTR0X") == 0)
-				IPPos = 2;
-
-			if(IPPos == -1)
-				return;
-
-
-			pAdminIP[IPPos] = pUser[conn].IP;
-
-			if(fp != NULL)
-			{
-				for(int x = 0; x < MAX_ADMIN; x++)
-				{
-					if(pAdminIP[x] == 0)
-						continue;
-
-					unsigned char *cIP = (unsigned char*)&pAdminIP[x];
-					fprintf(fp, "%d %d.%d.%d.%d\n", x, cIP[0], cIP[1], cIP[2], cIP[3]);
-				}
-				fclose(fp);
-			}
-
-			SendClientMessage(conn, "NPKO IP CHANGED");
-		}
-
 		else if (!strcmp(cmd, "kill"))
 		{
 			for(int i = 0; i < NAME_LENGTH; i++)

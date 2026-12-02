@@ -66,6 +66,13 @@ config::Settings SampleSettings()
 	settings.tmsrv.game.treasure[0].index[0] = 11;
 	settings.tmsrv.game.treasure[0].rates[4] = 9;
 
+	config::MacBlockEntry blocked;
+	blocked.address = {1, 2, 3, 4};
+	settings.tmsrv.security.mac_block.push_back(blocked);
+
+	blocked.address = {255, 16, 0, 7};
+	settings.tmsrv.security.mac_block.push_back(blocked);
+
 	return settings;
 }
 
@@ -143,6 +150,9 @@ std::vector<std::string> DocumentedKeys()
 		"tmsrv.game.treasure[].effect2",
 		"tmsrv.game.treasure[].value2",
 		"tmsrv.game.treasure[].rates",
+		"tmsrv.security",
+		"tmsrv.security.mac_block",
+		"tmsrv.security.mac_block[].address",
 	};
 }
 
@@ -180,6 +190,11 @@ TEST_CASE("settings round-trip parse", "[settings][config]")
 	REQUIRE(settings.tmsrv.game.treasure[0].source == 100);
 	REQUIRE(settings.tmsrv.game.treasure[0].index[0] == 11);
 	REQUIRE(settings.tmsrv.game.treasure[0].rates[4] == 9);
+	REQUIRE(settings.tmsrv.security.mac_block.size() == 2);
+	REQUIRE(settings.tmsrv.security.mac_block[0].address
+		== std::array<std::int32_t, 4>{1, 2, 3, 4});
+	REQUIRE(settings.tmsrv.security.mac_block[1].address
+		== std::array<std::int32_t, 4>{255, 16, 0, 7});
 }
 
 TEST_CASE("settings key table is unique and covers the documented keys",
@@ -359,6 +374,168 @@ rates = [1, 2, 3, 4, 5]
 	INFO(result.error);
 	REQUIRE(result.error.find("tmsrv.game.treasure[0].index")
 		!= std::string::npos);
+}
+
+TEST_CASE("settings accepts the MAC block list and defaults to empty",
+	"[settings][security]")
+{
+	const config::LoadResult empty = LoadAs(kValidDocument,
+		config::ProcessKind::GameServer);
+
+	INFO(empty.error);
+	REQUIRE(empty.ok);
+	REQUIRE(empty.settings.tmsrv.security.mac_block.empty());
+
+	const std::string document = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+
+[[tmsrv.security.mac_block]]
+address = [1, 2, 3, 4]
+
+[[tmsrv.security.mac_block]]
+address = [0, 255, 16, 7]
+)";
+
+	const config::LoadResult result = LoadAs(document,
+		config::ProcessKind::GameServer);
+
+	INFO(result.error);
+	REQUIRE(result.ok);
+	REQUIRE(result.settings.tmsrv.security.mac_block.size() == 2);
+	REQUIRE(result.settings.tmsrv.security.mac_block[0].address
+		== std::array<std::int32_t, 4>{1, 2, 3, 4});
+	REQUIRE(result.settings.tmsrv.security.mac_block[1].address
+		== std::array<std::int32_t, 4>{0, 255, 16, 7});
+}
+
+TEST_CASE("settings rejects a MAC entry without exactly four octets",
+	"[settings][security][validation]")
+{
+	const std::string document = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+
+[[tmsrv.security.mac_block]]
+address = [1, 2, 3]
+)";
+
+	const config::LoadResult result = LoadAs(document,
+		config::ProcessKind::GameServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("tmsrv.security.mac_block[0].address")
+		!= std::string::npos);
+	REQUIRE(result.error.find("found 3 entries") != std::string::npos);
+	REQUIRE(result.error.find("4 values in 0-255") != std::string::npos);
+}
+
+TEST_CASE("settings rejects an out-of-range MAC octet",
+	"[settings][security][validation]")
+{
+	const std::string document = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+
+[[tmsrv.security.mac_block]]
+address = [1, 256, 3, 4]
+)";
+
+	const config::LoadResult result = LoadAs(document,
+		config::ProcessKind::GameServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("tmsrv.security.mac_block[0].address[1]")
+		!= std::string::npos);
+	REQUIRE(result.error.find("0-255") != std::string::npos);
+}
+
+TEST_CASE("settings rejects an unknown key inside a MAC entry",
+	"[settings][security][validation]")
+{
+	const std::string document = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+
+[[tmsrv.security.mac_block]]
+address = [1, 2, 3, 4]
+mask = [255, 255, 255, 255]
+)";
+
+	const config::LoadResult result = LoadAs(document,
+		config::ProcessKind::GameServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("unknown key") != std::string::npos);
+	REQUIRE(result.error.find("tmsrv.security.mac_block[0].mask")
+		!= std::string::npos);
+}
+
+TEST_CASE("settings rejects more than 200 MAC entries",
+	"[settings][security][validation]")
+{
+	std::string document = R"(config_version = 1
+[[server_list.groups]]
+address = "127.0.0.1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+)";
+
+	for (int i = 0; i < 201; ++i)
+	{
+		document += "\n[[tmsrv.security.mac_block]]\n";
+		document += "address = [0, 0, 0, " + std::to_string(i % 256)
+			+ "]\n";
+	}
+
+	const config::LoadResult result = LoadAs(document,
+		config::ProcessKind::GameServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("tmsrv.security.mac_block") != std::string::npos);
+	REQUIRE(result.error.find("found 201 entries") != std::string::npos);
+	REQUIRE(result.error.find("0-200 entries") != std::string::npos);
+}
+
+TEST_CASE("mac block list expands into the fixed legacy table",
+	"[settings][security]")
+{
+	config::SecuritySettings security;
+
+	config::MacBlockEntry first;
+	first.address = {1, 2, 3, 4};
+	security.mac_block.push_back(first);
+
+	config::MacBlockEntry second;
+	second.address = {255, 16, 0, 7};
+	security.mac_block.push_back(second);
+
+	const config::MacBlockTable table = config::BuildMacBlockTable(security);
+
+	REQUIRE(table.size() == static_cast<std::size_t>(
+		config::kMacBlockEntries));
+	REQUIRE(table[0] == std::array<std::int32_t, 4>{1, 2, 3, 4});
+	REQUIRE(table[1] == std::array<std::int32_t, 4>{255, 16, 0, 7});
+
+	for (std::size_t i = 2; i < table.size(); ++i)
+		REQUIRE(table[i] == std::array<std::int32_t, 4>{0, 0, 0, 0});
 }
 
 TEST_CASE("environment overrides win over the settings document",

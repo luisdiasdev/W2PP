@@ -113,9 +113,6 @@ lbl_PST1:
 
 	CurrentTime = platform::MonotonicMs();
 
-	if(SecCounter % 120)
-		CReadFiles::ReadMacblock();
-
 	if (BILLING != 0)
 		ProcessBillingRetry();
 	else

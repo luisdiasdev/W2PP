@@ -53,6 +53,8 @@ key, position and accepted range:
 - the server list accepts at most 10 groups and 10 game servers per group;
   entries beyond the limit fail startup instead of being truncated;
 - `[tmsrv.game.treasure]` entries accept exactly five item and rate values;
+- `[tmsrv.security.mac_block]` accepts at most 200 entries and each `address`
+  has exactly four octets in 0-255;
 - the PostgreSQL and redirect passwords are not accepted from the document.
 
 Values the servers change at runtime are stored in a server-owned
@@ -440,7 +442,6 @@ existing layout is preserved:
   settings.toml         # operator-owned (template: settings.sample.toml)
   runtime.toml          # server-owned overrides; created on first change
   heightmap.dat
-  Admin.txt             # optional
   Log/
 ../../Common/           # relative to <exe dir>
   content/
@@ -470,6 +471,11 @@ directories and `Settings/{SancRate,QuestsRate,CompRate,CastleQuest,MobMerc}.txt
 are not read at runtime. They are only inputs to `content-pack migrate` and
 remain available for rollback to the previous binary.
 
+TMSrv does not read or write `DBSRV/Run/Admin.txt` and does not read
+`DBSRV/Run/Mac.txt`. The admin allowlist belongs to DBSrv, which keeps its own
+`Admin.txt` next to `dbsrv.exe`; the MAC block list moved to
+`settings.toml` (see `tmsrv.security.mac_block` below).
+
 `settings.toml` is required: a missing or invalid document, a missing
 `[tmsrv]`/`local_ip`, an address that is not in `[server_list]`, a listener
 that cannot bind and a DB link that fails both startup attempts each log a
@@ -482,7 +488,24 @@ attempted.
 | `tmsrv.local_ip` | Address the game listener binds; matched against `[server_list]` game-server entries to derive the group and server index. |
 | `tmsrv.billing.enabled` / `host` / `port` | Optional billing target. |
 | `tmsrv.game.*` | Every gameplay rule formerly read from `gameconfig.txt`, with the legacy defaults (template: `settings.sample.toml`). |
+| `tmsrv.security.mac_block` | Optional MAC block list. Each entry has exactly four decimal octets in `0..255` (`address = [1, 2, 3, 4]`); at most 200 entries. A matching client is rejected after the account check. An invalid entry or an over-limit list fails startup with a diagnostic. |
 | (runtime) | Admin-tunable gameplay values are persisted to `runtime.toml` and overlaid on `[tmsrv.game]` at boot. |
+
+Convert a legacy `DBSRV/Run/Mac.txt` before removing the file:
+
+```text
+0 1.2.3.4
+```
+
+becomes
+
+```toml
+[[tmsrv.security.mac_block]]
+address = [1, 2, 3, 4]
+```
+
+The old file's leading index is not used: entries are applied in document
+order. A row of four zeroes is skipped, so the sample entry blocks nothing.
 
 ## Starting
 
@@ -517,6 +540,7 @@ FIFO.
 | `readguild` | Re-reads guild data. |
 | `readguildname` | Rebuilds the guild name tables from the guilds pack; a failed reload keeps the previous names. |
 | `readgameconfig` | Re-reads `settings.toml` and refreshes the status snapshot (runtime overrides apply at boot only). |
+| `reloadsecurity` | Re-reads and validates `settings.toml`, then replaces only the MAC block list. A failed reload logs the diagnostic and keeps the previous list; gameplay values are unchanged and no file is written. |
 | `reloadmob` | Reloads the spawns pack and replaces the generator table for subsequent spawns; live mobs keep their copies, and a failed reload keeps the previous generators. |
 | `reloadmobmerchant` | Reloads the merchants pack, resets stock from the pack and replaces the merchant table; a failed reload keeps the previous merchants. |
 | `status` | Prints the group/index/local address, user count, billing and server-down state plus the game configuration. |

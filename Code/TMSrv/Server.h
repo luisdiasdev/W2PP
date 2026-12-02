@@ -37,6 +37,7 @@ namespace config
 {
 struct Settings;
 struct GameSettings;
+struct SecuritySettings;
 }
 
 
@@ -72,6 +73,8 @@ void  ReadConfig();
 bool  LoadServerSettings();
 const config::Settings &ServerSettings();
 void  ApplyGameSettings(const config::GameSettings &game);
+void  ApplySecuritySettings(const config::SecuritySettings &security);
+bool  ReloadSecuritySettings();
 void  SaveRuntimeGameSettings();
 
 // Headless replacements for the former window hosts.
@@ -314,8 +317,6 @@ extern char pHeightGrid[MAX_GRIDY][MAX_GRIDX];
 extern unsigned char LocalIP[4];
 
 extern char FailAccount[16][16];
-
-extern unsigned int pAdminIP[MAX_ADMIN];
 
 extern char DBServerAddress[32];
 extern int DBServerPort;

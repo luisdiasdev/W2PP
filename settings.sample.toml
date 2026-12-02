@@ -120,3 +120,20 @@ value1 = [0, 0, 0, 0, 0]
 effect2 = [0, 0, 0, 0, 0]
 value2 = [0, 0, 0, 0, 0]
 rates = [0, 0, 0, 0, 0]
+
+# ---------------------------------------------------------------------------
+# TMSrv security: MAC address block list
+#
+# Each entry holds exactly four decimal octets in 0..255; at most 200 entries
+# are accepted. A client whose MAC matches an entry is rejected after the
+# account check. The list is applied at boot and `reloadsecurity` re-reads it
+# without restarting or changing gameplay values.
+#
+# TMSrv no longer reads DBSRV/Run/Mac.txt. Convert each legacy line
+# `0 1.2.3.4` into one entry with `address = [1, 2, 3, 4]`.
+# ---------------------------------------------------------------------------
+
+[tmsrv.security]
+
+[[tmsrv.security.mac_block]]
+address = [0, 0, 0, 0]
