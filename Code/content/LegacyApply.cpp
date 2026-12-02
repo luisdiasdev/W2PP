@@ -289,6 +289,20 @@ void CopyMobItem(const MobItem &source, STRUCT_ITEM *target)
 	}
 }
 
+void CopyItemSpec(const ItemSpec &source, STRUCT_ITEM *target)
+{
+	std::memset(target, 0, sizeof(*target));
+	target->sIndex = static_cast<short>(source.index);
+
+	for (int i = 0; i < 3; ++i)
+	{
+		target->stEffect[i].cEffect
+			= static_cast<unsigned char>(source.effects[i].effect);
+		target->stEffect[i].cValue
+			= static_cast<unsigned char>(source.effects[i].value);
+	}
+}
+
 } // namespace
 
 void ApplyMobSpec(const MobSpec &spec, STRUCT_MOB *mob)
@@ -346,6 +360,31 @@ void ApplyMobSpec(const MobSpec &spec, STRUCT_MOB *mob)
 
 	for (int i = 0; i < 4; ++i)
 		mob->Resist[i] = static_cast<char>(spec.resist[i]);
+}
+
+void ApplyMerchantSpec(const MerchantEntry &entry, STRUCT_MERC *merc)
+{
+	if (merc == nullptr)
+		return;
+
+	std::memset(merc, 0, sizeof(*merc));
+
+	merc->Active = 1;
+	merc->GenerateIndex = entry.generate_index;
+	std::strncpy(merc->MobName, entry.mob_name.c_str(), NAME_LENGTH - 1);
+	merc->MobName[NAME_LENGTH - 1] = 0;
+	merc->RenewTime = entry.renew_seconds;
+	merc->RebornTime = entry.reborn_seconds;
+
+	for (const MerchantItem &item : entry.items)
+	{
+		if (item.slot < 0 || item.slot >= MAX_CARRY)
+			continue;
+
+		CopyItemSpec(item.item, &merc->Carry[item.slot]);
+		merc->MaxStock[item.slot] = static_cast<short>(item.stock);
+		merc->Stock[item.slot] = static_cast<short>(item.stock);
+	}
 }
 
 bool ApplyShared(const Snapshot &snapshot, std::string *error)

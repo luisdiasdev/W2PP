@@ -38,6 +38,7 @@ bool ReloadGuilds(std::string *error);
 // applies the committed snapshot to its legacy globals.
 bool ReloadSpawns(std::string *error);
 bool ReloadBaseMobs(std::string *error);
+bool ReloadMerchants(std::string *error);
 
 // Boot-only packs reject a reload request with a diagnostic.
 bool RejectReload(const char *pack, std::string *error);

@@ -175,6 +175,17 @@ int main(int argc, char **argv)
 
 	WriteText(root / "NPCGener.txt", spawns);
 
+	const std::string merchants =
+		"// fixture mob merchants\n"
+		"#\t[   0]\n"
+		"MobName:\tLobo\n"
+		"GenerateIndex:\t0\n"
+		"RenewTime:\t86400\n"
+		"RebornTime:\t86400\n"
+		"Item_0:\t100 5 10 0 0 0 0 - 5\n";
+
+	WriteText(root / "Settings" / "MobMerc.txt", merchants);
+
 	std::printf("content fixture written to %s\n", root.string().c_str());
 	return 0;
 }

@@ -516,6 +516,7 @@ if(BUILD_TESTING)
     tests/content/ApplyTests.cpp
     tests/content/FidelityTests.cpp
     tests/content/MobPackTests.cpp
+    tests/content/MerchantPackTests.cpp
     tests/net/TransportTests.cpp
     tests/net/RetryLadderTests.cpp
     tests/net/BillingTests.cpp

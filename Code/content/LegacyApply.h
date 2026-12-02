@@ -13,6 +13,7 @@
 #include <string>
 
 struct STRUCT_MOB;
+struct STRUCT_MERC;
 
 namespace content
 {
@@ -30,6 +31,10 @@ bool ApplyClientGuilds(const Snapshot &snapshot, int group, std::string *error);
 // Copies a validated mob record into a legacy STRUCT_MOB, zeroing the
 // destination first so padding and untouched slots stay deterministic.
 void ApplyMobSpec(const MobSpec &spec, STRUCT_MOB *mob);
+
+// Copies a validated merchant into a legacy STRUCT_MERC, zeroing the
+// destination and marking it active. Stock is reset from the pack.
+void ApplyMerchantSpec(const MerchantEntry &entry, STRUCT_MERC *merc);
 
 } // namespace content
 

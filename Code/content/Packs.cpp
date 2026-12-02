@@ -2221,6 +2221,239 @@ bool ParseSpawns(const toml::table &root, Snapshot *snapshot,
 	return true;
 }
 
+bool ParseMerchantItems(const toml::table &table, MerchantEntry *entry,
+	const std::string &pack, const std::string &file,
+	const std::string &record, Diagnostic *diagnostic)
+{
+	const toml::array *items = detail::GetArray(table, "item", false, pack, file,
+		record, diagnostic);
+
+	if (items == nullptr)
+	{
+		if (table.get("item") != nullptr)
+			return false;
+
+		return true;
+	}
+
+	std::set<std::int32_t> slots;
+
+	for (std::size_t i = 0; i < items->size(); ++i)
+	{
+		const toml::table *itemTable = (*items)[i].as_table();
+		const std::string itemRecord = record + ".item[" + std::to_string(i)
+			+ "]";
+
+		if (itemTable == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, itemRecord, "item",
+				"expected a table");
+		}
+
+		if (!detail::CheckKeys(*itemTable, { "slot", "item", "stock" }, pack,
+				file, itemRecord, diagnostic))
+			return false;
+
+		std::int64_t slot = 0;
+
+		if (!detail::GetInt(*itemTable, "slot", 0, kMaxCarrySlots - 1, true,
+				pack, file, itemRecord, &slot, diagnostic))
+			return false;
+
+		if (!slots.insert(static_cast<std::int32_t>(slot)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, itemRecord, "slot",
+				"duplicate item slot " + std::to_string(slot));
+		}
+
+		const toml::array *values = detail::GetArray(*itemTable, "item", true,
+			pack, file, itemRecord, diagnostic);
+
+		if (values == nullptr)
+			return false;
+
+		if (values->size() != static_cast<std::size_t>(kMobItemEffects * 2 + 1))
+		{
+			return detail::Fail(diagnostic, pack, file, itemRecord, "item",
+				"found " + std::to_string(values->size())
+					+ " values; expected " + std::to_string(kMobItemEffects * 2
+						+ 1),
+				"[index, e0, v0, e1, v1, e2, v2]");
+		}
+
+		std::int32_t parsed[7] = {};
+
+		for (std::size_t v = 0; v < values->size(); ++v)
+		{
+			const std::optional<std::int64_t> value
+				= (*values)[v].value<std::int64_t>();
+
+			if (!value)
+			{
+				return detail::Fail(diagnostic, pack, file, itemRecord,
+					"item[" + std::to_string(v) + "]", "expected an integer");
+			}
+
+			const std::int64_t maximum = v == 0
+				? kMaxItemIndex : 255;
+
+			if (*value < 0 || *value > maximum)
+			{
+				return detail::Fail(diagnostic, pack, file, itemRecord,
+					"item[" + std::to_string(v) + "]",
+					"value " + std::to_string(*value)
+						+ " is outside the accepted range",
+					"0-" + std::to_string(maximum));
+			}
+
+			parsed[v] = static_cast<std::int32_t>(*value);
+		}
+
+		std::int64_t stock = 0;
+
+		if (!detail::GetInt(*itemTable, "stock", 0, kMaxMerchantStock, true,
+				pack, file, itemRecord, &stock, diagnostic))
+			return false;
+
+		MerchantItem item;
+		item.slot = static_cast<std::int32_t>(slot);
+		item.item.index = parsed[0];
+
+		for (std::int32_t e = 0; e < kMobItemEffects; ++e)
+		{
+			item.item.effects[e].effect = parsed[1 + e * 2];
+			item.item.effects[e].value = parsed[2 + e * 2];
+		}
+
+		item.stock = static_cast<std::int32_t>(stock);
+		entry->items.push_back(std::move(item));
+	}
+
+	std::sort(entry->items.begin(), entry->items.end(),
+		[](const MerchantItem &left, const MerchantItem &right)
+		{
+			return left.slot < right.slot;
+		});
+
+	return true;
+}
+
+bool ParseMerchants(const toml::table &root, Snapshot *snapshot,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	const std::string pack = "merchants";
+
+	if (!detail::CheckKeys(root, { "merchant" }, pack, file, std::string(),
+			diagnostic))
+		return false;
+
+	const toml::array *records = detail::GetArray(root, "merchant", true, pack,
+		file, std::string(), diagnostic);
+
+	if (records == nullptr)
+		return false;
+
+	std::vector<MerchantEntry> parsed;
+	std::set<std::int32_t> slots;
+	std::set<std::int32_t> generators;
+
+	for (std::size_t i = 0; i < records->size(); ++i)
+	{
+		const toml::table *table = (*records)[i].as_table();
+		const std::string indexed = "merchant[" + std::to_string(i) + "]";
+
+		if (table == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, indexed, "merchant",
+				"expected a table");
+		}
+
+		std::int64_t slot = 0;
+
+		if (!detail::GetInt(*table, "slot", 0, kMaxMerchants - 1, true, pack,
+				file, indexed, &slot, diagnostic))
+			return false;
+
+		const std::string record = "merchant[" + std::to_string(slot) + "]";
+
+		if (!detail::CheckKeys(*table,
+				{ "slot", "mob_name", "generate_index", "renew_seconds",
+					"reborn_seconds", "item" },
+				pack, file, record, diagnostic))
+			return false;
+
+		if (!slots.insert(static_cast<std::int32_t>(slot)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "slot",
+				"duplicate merchant slot " + std::to_string(slot));
+		}
+
+		MerchantEntry entry;
+		entry.slot = static_cast<std::int32_t>(slot);
+
+		if (!detail::GetByteString(*table, "mob_name", true, &entry.mob_name,
+				pack, file, record, diagnostic))
+			return false;
+
+		if (entry.mob_name.empty())
+		{
+			return detail::Fail(diagnostic, pack, file, record, "mob_name",
+				"must not be empty");
+		}
+
+		if (static_cast<std::int32_t>(entry.mob_name.size()) >= kMobNameLength)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "mob_name",
+				"name is too long; the legacy field holds at most "
+					+ std::to_string(kMobNameLength - 1) + " bytes",
+				"up to " + std::to_string(kMobNameLength - 1) + " bytes");
+		}
+
+		std::int64_t generator = 0;
+
+		if (!detail::GetInt(*table, "generate_index", 0, kMaxSpawnIndex, true,
+				pack, file, record, &generator, diagnostic))
+			return false;
+
+		if (!generators.insert(static_cast<std::int32_t>(generator)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, record,
+				"generate_index", "duplicate generator "
+					+ std::to_string(generator));
+		}
+
+		entry.generate_index = static_cast<std::int32_t>(generator);
+
+		std::int64_t renew = 0;
+		std::int64_t reborn = 0;
+
+		if (!detail::GetInt(*table, "renew_seconds", 0, 2147483647, false,
+				pack, file, record, &renew, diagnostic)
+			|| !detail::GetInt(*table, "reborn_seconds", 0, 2147483647, false,
+				pack, file, record, &reborn, diagnostic))
+			return false;
+
+		entry.renew_seconds = static_cast<std::int32_t>(renew);
+		entry.reborn_seconds = static_cast<std::int32_t>(reborn);
+
+		if (!ParseMerchantItems(*table, &entry, pack, file, record,
+				diagnostic))
+			return false;
+
+		parsed.push_back(std::move(entry));
+	}
+
+	std::sort(parsed.begin(), parsed.end(),
+		[](const MerchantEntry &left, const MerchantEntry &right)
+		{
+			return left.slot < right.slot;
+		});
+
+	snapshot->merchants = std::move(parsed);
+	snapshot->has_merchants = true;
+	return true;
+}
+
 } // namespace
 
 bool ValidateReferences(const Snapshot &snapshot, Diagnostic *diagnostic)
@@ -2337,6 +2570,22 @@ bool ValidateReferences(const Snapshot &snapshot, Diagnostic *diagnostic)
 		}
 	}
 
+	if (snapshot.has_merchants && snapshot.has_spawns)
+	{
+		for (const MerchantEntry &merchant : snapshot.merchants)
+		{
+			if (FindSpawn(snapshot, merchant.generate_index) != nullptr)
+				continue;
+
+			return detail::Fail(diagnostic, "merchants", std::string(),
+				"merchant[" + std::to_string(merchant.slot) + "]",
+				"generate_index",
+				"spawn generator "
+					+ std::to_string(merchant.generate_index)
+					+ " is absent from the spawns pack");
+		}
+	}
+
 	return true;
 }
 
@@ -2400,6 +2649,9 @@ bool ParsePackText(PackId id, const std::string &text,
 	case PackId::Spawns:
 		return ParseSpawns(root, snapshot, file, diagnostic);
 
+	case PackId::Merchants:
+		return ParseMerchants(root, snapshot, file, diagnostic);
+
 	case PackId::Unknown:
 		break;
 	}
@@ -2455,6 +2707,9 @@ std::int32_t RecordCount(PackId id, const Snapshot &snapshot)
 	case PackId::Spawns:
 		return static_cast<std::int32_t>(snapshot.spawns.size());
 
+	case PackId::Merchants:
+		return static_cast<std::int32_t>(snapshot.merchants.size());
+
 	case PackId::Unknown:
 		break;
 	}
@@ -2490,6 +2745,17 @@ const BaseMobEntry *FindBaseMob(const Snapshot &snapshot, std::int32_t cls)
 	for (const BaseMobEntry &entry : snapshot.base_mobs)
 	{
 		if (entry.cls == cls)
+			return &entry;
+	}
+
+	return nullptr;
+}
+
+const SpawnEntry *FindSpawn(const Snapshot &snapshot, std::int32_t index)
+{
+	for (const SpawnEntry &entry : snapshot.spawns)
+	{
+		if (entry.index == index)
 			return &entry;
 	}
 

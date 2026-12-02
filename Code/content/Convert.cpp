@@ -169,6 +169,7 @@ struct ConvertContext
 	bool summons = false;
 	bool base_mobs = false;
 	bool spawns = false;
+	bool merchants = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -2511,6 +2512,307 @@ void ConvertSpawns(const std::string &sourceRoot, ConvertContext *context)
 }
 
 // ---------------------------------------------------------------------------
+// Settings/MobMerc.txt
+// ---------------------------------------------------------------------------
+
+void ConvertMerchants(const std::string &sourceRoot, ConvertContext *context)
+{
+	const std::string file = "Settings/MobMerc.txt";
+	const std::string path = ResolvePath(sourceRoot, file);
+	std::string text;
+
+	if (!ReadText(path, &text))
+	{
+		Add(context->result, file, std::string(), "defaulted",
+			"legacy merchant file is absent; the pack has no merchants");
+		context->result->snapshot.has_merchants = true;
+		context->merchants = true;
+		return;
+	}
+
+	std::vector<MerchantEntry> merchants;
+	MerchantEntry current;
+	std::set<std::int32_t> itemSlots;
+	bool active = false;
+	bool bad = false;
+	bool hasData = false;
+	bool hasName = false;
+	bool hasGenerator = false;
+	int section = -1;
+
+	auto report = [&](const std::string &status, const std::string &message)
+	{
+		Add(context->result, file,
+			"merchant[" + std::to_string(section) + "]", status, message);
+	};
+
+	auto finish = [&]()
+	{
+		if (!active)
+			return;
+
+		if (!bad)
+		{
+			if (!hasData)
+			{
+				report("defaulted", "empty merchant section skipped");
+			}
+			else if (!hasName)
+			{
+				report("rejected", "merchant section has no MobName");
+			}
+			else if (!hasGenerator)
+			{
+				report("rejected", "merchant section has no GenerateIndex");
+			}
+			else
+			{
+				report("mapped", "generator "
+					+ std::to_string(current.generate_index));
+				merchants.push_back(current);
+			}
+		}
+
+		active = false;
+	};
+
+	for (const std::string &line : Lines(text))
+	{
+		if (line.empty())
+			continue;
+
+		if (line[0] == '/')
+			continue;
+
+		if (line[0] == '#')
+		{
+			finish();
+
+			if (section + 1 >= kMaxMerchants)
+			{
+				Add(context->result, file, line, "rejected",
+					"more than " + std::to_string(kMaxMerchants)
+						+ " merchant sections");
+				break;
+			}
+
+			++section;
+			current = MerchantEntry();
+			current.slot = section;
+			itemSlots.clear();
+			bad = false;
+			hasData = false;
+			hasName = false;
+			hasGenerator = false;
+			active = true;
+			continue;
+		}
+
+		if (!active)
+		{
+			Add(context->result, file, line, "rejected",
+				"merchant data appears before the first section");
+			continue;
+		}
+
+		if (bad)
+			continue;
+
+		const std::vector<std::string> tokens = Tokens(line);
+
+		if (tokens.empty())
+			continue;
+
+		std::string field = Upper(tokens[0]);
+
+		if (!field.empty() && field.back() == ':')
+			field.pop_back();
+
+		if (field == "MOBNAME")
+		{
+			if (tokens.size() < 2)
+			{
+				report("rejected", "MobName has no value");
+				bad = true;
+				continue;
+			}
+
+			if (static_cast<std::int32_t>(tokens[1].size()) >= kMobNameLength)
+			{
+				report("rejected", "mob name is longer than "
+					+ std::to_string(kMobNameLength - 1) + " bytes");
+				bad = true;
+				continue;
+			}
+
+			current.mob_name = tokens[1];
+			hasName = true;
+			hasData = true;
+		}
+		else if (field == "GENERATEINDEX")
+		{
+			std::int64_t value = 0;
+
+			if (tokens.size() < 2 || !ParseInt(tokens[1], &value)
+				|| value < 0 || value > kMaxSpawnIndex)
+			{
+				report("rejected", "GenerateIndex must be 0-"
+					+ std::to_string(kMaxSpawnIndex));
+				bad = true;
+				continue;
+			}
+
+			current.generate_index = static_cast<std::int32_t>(value);
+			hasGenerator = true;
+			hasData = true;
+		}
+		else if (field == "RENEWTIME" || field == "REBORNTIME")
+		{
+			std::int64_t value = 0;
+
+			if (tokens.size() < 2 || !ParseInt(tokens[1], &value)
+				|| value < 0 || value > 2147483647)
+			{
+				report("rejected", field + " must be 0-2147483647");
+				bad = true;
+				continue;
+			}
+
+			if (field == "RENEWTIME")
+				current.renew_seconds = static_cast<std::int32_t>(value);
+			else
+				current.reborn_seconds = static_cast<std::int32_t>(value);
+
+			hasData = true;
+		}
+		else if (field.size() > 4 && field.compare(0, 5, "ITEM_") == 0)
+		{
+			std::int64_t slot = 0;
+
+			if (!ParseInt(field.substr(5), &slot) || slot < 0
+				|| slot >= kMaxCarrySlots)
+			{
+				report("rejected", "item slot must be 0-"
+					+ std::to_string(kMaxCarrySlots - 1));
+				bad = true;
+				continue;
+			}
+
+			if (tokens.size() != 10 || tokens[8] != "-")
+			{
+				report("rejected",
+					"item line must be: index e0 v0 e1 v1 e2 v2 - stock");
+				bad = true;
+				continue;
+			}
+
+			std::int64_t values[7] = {};
+			std::int64_t stock = 0;
+
+			for (int v = 0; v < 7; ++v)
+			{
+				if (!ParseInt(tokens[static_cast<std::size_t>(v) + 1],
+						&values[v]))
+				{
+					report("rejected", "item line has a non-numeric value");
+					bad = true;
+					break;
+				}
+			}
+
+			if (bad)
+				continue;
+
+			if (!ParseInt(tokens[9], &stock))
+			{
+				report("rejected", "item stock is not numeric");
+				bad = true;
+				continue;
+			}
+
+			if (values[0] < 0 || values[0] > kMaxItemIndex)
+			{
+				report("rejected", "item index must be 0-"
+					+ std::to_string(kMaxItemIndex));
+				bad = true;
+				continue;
+			}
+
+			bool effectsOk = true;
+
+			for (int v = 1; v <= 6; ++v)
+			{
+				if (values[v] < 0 || values[v] > 255)
+					effectsOk = false;
+			}
+
+			if (!effectsOk)
+			{
+				report("rejected", "item effects must be 0-255");
+				bad = true;
+				continue;
+			}
+
+			if (stock < 0 || stock > kMaxMerchantStock)
+			{
+				report("rejected", "stock must be 0-"
+					+ std::to_string(kMaxMerchantStock));
+				bad = true;
+				continue;
+			}
+
+			if (!itemSlots.insert(static_cast<std::int32_t>(slot)).second)
+			{
+				report("rejected", "duplicate item slot "
+					+ std::to_string(slot));
+				bad = true;
+				continue;
+			}
+
+			MerchantItem item;
+			item.slot = static_cast<std::int32_t>(slot);
+			item.item.index = static_cast<std::int32_t>(values[0]);
+
+			for (int e = 0; e < 3; ++e)
+			{
+				item.item.effects[e].effect
+					= static_cast<std::int32_t>(values[1 + e * 2]);
+				item.item.effects[e].value
+					= static_cast<std::int32_t>(values[2 + e * 2]);
+			}
+
+			item.stock = static_cast<std::int32_t>(stock);
+			current.items.push_back(std::move(item));
+			hasData = true;
+		}
+	}
+
+	finish();
+
+	for (MerchantEntry &merchant : merchants)
+	{
+		std::sort(merchant.items.begin(), merchant.items.end(),
+			[](const MerchantItem &left, const MerchantItem &right)
+			{
+				return left.slot < right.slot;
+			});
+	}
+
+	std::sort(merchants.begin(), merchants.end(),
+		[](const MerchantEntry &left, const MerchantEntry &right)
+		{
+			return left.slot < right.slot;
+		});
+
+	Add(context->result, file, std::string(), "mapped",
+		"merchant timers are literal seconds; the legacy loader doubled them");
+
+	context->result->snapshot.merchants = std::move(merchants);
+	context->result->snapshot.has_merchants = true;
+	context->merchants = true;
+}
+
+// ---------------------------------------------------------------------------
 // Verification helpers
 // ---------------------------------------------------------------------------
 
@@ -3269,6 +3571,70 @@ bool CompareSnapshots(const Snapshot &legacy, const Snapshot &pack,
 			return false;
 	}
 
+	if (legacy.merchants.size() != pack.merchants.size())
+	{
+		return Mismatch(error, "merchants", "records",
+			std::to_string(legacy.merchants.size()),
+			std::to_string(pack.merchants.size()));
+	}
+
+	for (std::size_t i = 0; i < legacy.merchants.size(); ++i)
+	{
+		const MerchantEntry &left = legacy.merchants[i];
+		const MerchantEntry &right = pack.merchants[i];
+		const std::string record = "slot " + std::to_string(left.slot);
+
+		if (left.slot != right.slot)
+			return Mismatch(error, "merchants", record + ".slot",
+				std::to_string(left.slot), std::to_string(right.slot));
+
+		if (left.mob_name != right.mob_name)
+			return Mismatch(error, "merchants", record + ".mob_name",
+				left.mob_name, right.mob_name);
+
+		if (left.generate_index != right.generate_index)
+			return Mismatch(error, "merchants", record + ".generate_index",
+				std::to_string(left.generate_index),
+				std::to_string(right.generate_index));
+
+		if (left.renew_seconds != right.renew_seconds)
+			return Mismatch(error, "merchants", record + ".renew_seconds",
+				std::to_string(left.renew_seconds),
+				std::to_string(right.renew_seconds));
+
+		if (left.reborn_seconds != right.reborn_seconds)
+			return Mismatch(error, "merchants", record + ".reborn_seconds",
+				std::to_string(left.reborn_seconds),
+				std::to_string(right.reborn_seconds));
+
+		if (left.items.size() != right.items.size())
+			return Mismatch(error, "merchants", record + ".items",
+				std::to_string(left.items.size()),
+				std::to_string(right.items.size()));
+
+		for (std::size_t s = 0; s < left.items.size(); ++s)
+		{
+			const MerchantItem &expected = left.items[s];
+			const MerchantItem &actual = right.items[s];
+			const std::string itemRecord = record + ".item["
+				+ std::to_string(expected.slot) + "]";
+
+			if (expected.slot != actual.slot)
+				return Mismatch(error, "merchants", itemRecord + ".slot",
+					std::to_string(expected.slot),
+					std::to_string(actual.slot));
+
+			if (expected.stock != actual.stock)
+				return Mismatch(error, "merchants", itemRecord + ".stock",
+					std::to_string(expected.stock),
+					std::to_string(actual.stock));
+
+			if (!CompareItem(error, "merchants", itemRecord + ".item",
+					expected.item, actual.item))
+				return false;
+		}
+	}
+
 	return true;
 }
 
@@ -3319,7 +3685,8 @@ const PackFile kPackFiles[] =
 	{ PackId::Mobs, "mobs.toml" },
 	{ PackId::Summons, "summons.toml" },
 	{ PackId::BaseMobs, "base_mobs.toml" },
-	{ PackId::Spawns, "spawns.toml" }
+	{ PackId::Spawns, "spawns.toml" },
+	{ PackId::Merchants, "merchants.toml" }
 };
 
 bool Present(const Snapshot &snapshot, PackId id)
@@ -3340,6 +3707,7 @@ bool Present(const Snapshot &snapshot, PackId id)
 	case PackId::Summons: return snapshot.has_summons;
 	case PackId::BaseMobs: return snapshot.has_base_mobs;
 	case PackId::Spawns: return snapshot.has_spawns;
+	case PackId::Merchants: return snapshot.has_merchants;
 	case PackId::Unknown: break;
 	}
 
@@ -3354,7 +3722,7 @@ std::vector<std::string> Consumers(PackId id)
 		return { "dbsrv", "tmsrv" };
 
 	if (id == PackId::Mobs || id == PackId::Summons
-		|| id == PackId::Spawns)
+		|| id == PackId::Spawns || id == PackId::Merchants)
 		return { "tmsrv" };
 
 	if (id == PackId::BaseMobs)
@@ -3388,6 +3756,7 @@ bool ConvertLegacy(const std::string &sourceRoot, ConvertResult *result)
 	ConvertSummons(sourceRoot, &context);
 	ConvertBaseMobs(sourceRoot, &context);
 	ConvertSpawns(sourceRoot, &context);
+	ConvertMerchants(sourceRoot, &context);
 
 	result->snapshot.manifest_path = ResolvePath(sourceRoot, "content");
 	result->ok = result->rejected == 0;
@@ -3518,7 +3887,8 @@ bool VerifyPackSet(const std::string &sourceRoot, const std::string &packRoot,
 	return CompareSnapshots(legacy.snapshot, pack, error);
 }
 
-bool LintPackSet(const std::string &packRoot, std::string *error)
+bool LintPackSet(const std::string &packRoot, std::string *error,
+	std::vector<std::string> *warnings)
 {
 	Snapshot pack;
 	Diagnostic diagnostic;
@@ -3559,6 +3929,32 @@ bool LintPackSet(const std::string &packRoot, std::string *error)
 			}
 
 			return false;
+		}
+	}
+
+	for (const MerchantEntry &merchant : pack.merchants)
+	{
+		if (pack.has_spawns
+			&& FindSpawn(pack, merchant.generate_index) == nullptr)
+		{
+			if (error != nullptr)
+			{
+				*error = "merchants: merchant["
+					+ std::to_string(merchant.slot) + "] names spawn generator "
+					+ std::to_string(merchant.generate_index)
+					+ ", which is absent from the spawns pack";
+			}
+
+			return false;
+		}
+
+		if (FindMob(pack, "npc", merchant.mob_name) == nullptr
+			&& warnings != nullptr)
+		{
+			warnings->push_back("merchants: merchant["
+				+ std::to_string(merchant.slot) + "].mob_name \""
+				+ merchant.mob_name
+				+ "\" is absent from the npc mobs pack");
 		}
 	}
 

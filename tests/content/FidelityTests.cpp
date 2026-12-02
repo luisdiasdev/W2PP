@@ -190,7 +190,7 @@ TEST_CASE("two migrations of the same tree are byte-identical",
 			"guilds.toml", "init_items.toml", "level_items.toml",
 			"castle_quests.toml", "items.toml", "skills.toml",
 			"messages.toml", "mob_names.toml", "mobs.toml", "summons.toml",
-			"base_mobs.toml", "spawns.toml" })
+			"base_mobs.toml", "spawns.toml", "merchants.toml" })
 	{
 		INFO(name);
 		REQUIRE(ReadFile(first.path / name) == ReadFile(second.path / name));

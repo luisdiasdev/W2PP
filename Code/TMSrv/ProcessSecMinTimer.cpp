@@ -1283,13 +1283,15 @@ lbl_PST1:
 
 	for (int k = 0; k < MAX_MOB_MERC; k++)
 	{
-		if (pMobMerc[k].RenewTime == 0 || pMobMerc[k].RebornTime == 0 || pMobMerc[k].GenerateIndex == 0)
+		if (!pMobMerc[k].Active)
 			continue;
 
-		if (SecCounter % pMobMerc[k].RenewTime == 0)
+		if (pMobMerc[k].RenewTime > 0
+			&& SecCounter % pMobMerc[k].RenewTime == 0)
 			memcpy(pMobMerc[k].Stock, pMobMerc[k].MaxStock, sizeof(pMobMerc[k].Stock));
 
-		if (SecCounter % pMobMerc[k].RebornTime == 0)
+		if (pMobMerc[k].RebornTime > 0
+			&& SecCounter % pMobMerc[k].RebornTime == 0)
 			GenerateMob(pMobMerc[k].GenerateIndex, 0, 0);
 	}
 

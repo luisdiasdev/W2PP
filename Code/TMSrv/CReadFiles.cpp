@@ -28,7 +28,6 @@
 #include "Server.h"
 #include "Language.h"
 
-const char* const CReadFiles::MOB_MERC_PATH = "../../Common/Settings/MobMerc.txt";
 const char* const CReadFiles::ADMIN_PATH = "../../DBSRV/Run/Admin.txt";
 const char* const CReadFiles::MAC_BLOCK_PATH = "../../DBSRV/Run/Mac.txt";
 const char* const CReadFiles::CHALL_PATH = "../../Common/Chall_%2.2d_%2.2d.txt";
@@ -58,55 +57,6 @@ int CReadFiles::QuestLevel[5][4] =
 
 CReadFiles::CReadFiles()
 {
-}
-
-void CReadFiles::ReadMobMerc()
-{
-	FILE *fs = fopen(MOB_MERC_PATH, "rt");
-
-	if (fs == NULL)
-	{
-		platform::ReportFatal("MobMerc.txt não foi encontrado.", MOB_MERC_PATH);
-
-		return;
-	}
-
-	int Num = -1;
-
-	char tp[1024];
-
-	memset(tp, 0, 1023);
-
-	while (1)
-	{
-		char *getret = fgets(tp, 1024, fs);
-
-		if (getret == NULL)
-			break;
-
-
-		if (tp[0] == 47) //'\ '
-			continue;
-
-		else if (tp[0] == '#')
-		{
-			if (Num >= MAX_MOB_MERC)
-				break;
-
-			Num++;
-
-			memset(&pMobMerc[Num], 0, sizeof(STRUCT_MERC));
-		}
-
-		else if (tp[0] != 13)
-		{
-			int pars = ParseMobMercString(Num, tp);
-
-			if (pars == 0)
-				continue;
-		}
-	}
-	fclose(fs);
 }
 
 void CReadFiles::ReadAdmin()

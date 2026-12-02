@@ -221,4 +221,9 @@ bool ReloadBaseMobs(std::string *error)
 	return ReloadPack(PackId::BaseMobs, error);
 }
 
+bool ReloadMerchants(std::string *error)
+{
+	return ReloadPack(PackId::Merchants, error);
+}
+
 } // namespace content
