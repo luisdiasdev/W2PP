@@ -15,6 +15,7 @@
 #include "content/Packs.h"
 
 #include <cstring>
+#include <vector>
 
 namespace
 {
@@ -203,6 +204,45 @@ bool ApplySpawns(const content::Snapshot &snapshot, std::string *error)
 	return true;
 }
 
+bool ApplyMerchants(const content::Snapshot &snapshot, std::string *error)
+{
+	if (!snapshot.has_merchants)
+	{
+		if (error != nullptr)
+			*error = "content snapshot has no merchants pack";
+
+		return false;
+	}
+
+	// Build the table off to the side so a failed validation or reload leaves
+	// the live merchant table untouched.
+	std::vector<STRUCT_MERC> table(MAX_MOB_MERC);
+
+	for (const content::MerchantEntry &merchant : snapshot.merchants)
+	{
+		if (merchant.slot < 0 || merchant.slot >= MAX_MOB_MERC)
+			continue;
+
+		if (content::FindSpawn(snapshot, merchant.generate_index) == nullptr)
+		{
+			if (error != nullptr)
+			{
+				*error = "merchant[" + std::to_string(merchant.slot)
+					+ "] names spawn generator "
+					+ std::to_string(merchant.generate_index)
+					+ ", which is absent from the spawns pack";
+			}
+
+			return false;
+		}
+
+		content::ApplyMerchantSpec(merchant, &table[merchant.slot]);
+	}
+
+	std::memcpy(pMobMerc, table.data(), sizeof(pMobMerc));
+	return true;
+}
+
 } // namespace
 
 bool ApplyTmsrvContent(const content::Snapshot &snapshot, std::string *error)
@@ -211,7 +251,7 @@ bool ApplyTmsrvContent(const content::Snapshot &snapshot, std::string *error)
 		error->clear();
 
 	if (!snapshot.has_level_items || !snapshot.has_castle_quests
-		|| !snapshot.has_rates)
+		|| !snapshot.has_rates || !snapshot.has_merchants)
 	{
 		if (error != nullptr)
 			*error = "TMSrv content snapshot is missing a required pack";
@@ -220,7 +260,7 @@ bool ApplyTmsrvContent(const content::Snapshot &snapshot, std::string *error)
 	}
 
 	if (!ApplyMobs(snapshot, error) || !ApplySummons(snapshot, error)
-		|| !ApplySpawns(snapshot, error))
+		|| !ApplySpawns(snapshot, error) || !ApplyMerchants(snapshot, error))
 		return false;
 
 	for (int rank = 0; rank < 5; ++rank)
@@ -285,4 +325,12 @@ bool ReloadTmsrvSpawns(std::string *error)
 		return false;
 
 	return ApplySpawns(content::Current(), error);
+}
+
+bool ReloadTmsrvMerchants(std::string *error)
+{
+	if (!content::ReloadMerchants(error))
+		return false;
+
+	return ApplyMerchants(content::Current(), error);
 }

@@ -2660,7 +2660,7 @@ void GenerateMob(int index, int PosX, int PosY)
 
 	for (int i = 0; i < MAX_MOB_MERC; i++)
 	{
-		if (index != pMobMerc[i].GenerateIndex || index == 0)
+		if (!pMobMerc[i].Active || index != pMobMerc[i].GenerateIndex)
 			continue;
 
 		memcpy(mNPCGen.pList[index].Leader.Carry, pMobMerc[i].Carry, sizeof(mNPCGen.pList[index].Leader.Carry));
@@ -8177,98 +8177,6 @@ void ItemLog(char *str1, char *str2, unsigned int ip)
 
 	if (fItemLogFile)
 		fprintf(fItemLogFile, LogTemp);
-}
-
-int  ParseMobMercString(int Num, char *str)
-{
-	char str1[128];
-	str1[0] = 0;
-
-	char str2[128];
-	str2[0] = 0;
-
-	char str3[128];
-	str3[0] = 0;
-
-	int  value = 0;
-	int secondvalue = 0;
-
-	sscanf(str, "%s %s %s", str1, str2, str3);
-
-	if (str[0] == 47)
-		return false;
-
-	if (str[0] == 0)
-		return false;
-
-	STRUCT_ITEM Item;
-	memset(&Item, 0, sizeof(STRUCT_ITEM));
-
-	char item_str1[256];
-	char item_str2[256];
-	char item_str3[256];
-	char item_str4[256];
-	char item_str5[256];
-	char item_str6[256];
-	char item_str7[256];
-	char item_str8[256];
-
-	int item_value[8] = { 0, 0, 0, 0, 0, 0, 0 , 0};
-
-	sscanf(str2, "%s %s %s %s %s %s %s - %s", item_str1, item_str2, item_str3, item_str4, item_str5, item_str6, item_str7, item_str8);
-	item_value[0] = atoi(item_str1);
-	item_value[1] = atoi(item_str2);
-	item_value[2] = atoi(item_str3);
-	item_value[3] = atoi(item_str4);
-	item_value[4] = atoi(item_str5);
-	item_value[5] = atoi(item_str6);
-	item_value[6] = atoi(item_str7);
-	item_value[7] = atoi(item_str8);
-
-	value = atoi(str2);
-	secondvalue = atoi(str3);
-
-	if (strlen(str2) > 80)
-		return false;
-
-	UpcaseString(str1);
-
-	if (!strcmp(str1, "MOBNAME:"))
-		strncpy(pMobMerc[Num].MobName, str2, NAME_LENGTH);
-
-	else if (!strcmp(str1, "GENERATEINDEX:"))
-		pMobMerc[Num].GenerateIndex = value;
-
-	else if (!strcmp(str1, "RENEWTIME:"))
-		pMobMerc[Num].RenewTime = value * 2;
-
-	else if (!strcmp(str1, "REBORNTIME:"))
-		pMobMerc[Num].RebornTime = value * 2;
-
-	else
-	{
-		for (int i = 0; i < MAX_CARRY; i++)
-		{
-			sprintf(temp, "ITEM_%d:", i);
-
-			if (!strcmp(str1, temp))
-			{
-				pMobMerc[Num].Carry[i].sIndex = item_value[0];
-				pMobMerc[Num].Carry[i].stEffect[0].cEffect = item_value[1];
-				pMobMerc[Num].Carry[i].stEffect[0].cValue = item_value[2];
-				pMobMerc[Num].Carry[i].stEffect[1].cEffect = item_value[3];
-				pMobMerc[Num].Carry[i].stEffect[1].cValue = item_value[4];
-				pMobMerc[Num].Carry[i].stEffect[2].cEffect = item_value[5];
-				pMobMerc[Num].Carry[i].stEffect[2].cValue = item_value[6];
-
-				pMobMerc[Num].MaxStock[i] = item_value[7];
-				pMobMerc[Num].Stock[i] = item_value[7];
-
-				return true;
-			}
-		}
-	}
-	return true;
 }
 
 void DeleteGenerateMob(int generate)

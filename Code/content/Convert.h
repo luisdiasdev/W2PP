@@ -47,7 +47,10 @@ bool VerifyPackSet(const std::string &sourceRoot, const std::string &packRoot,
 	std::string *error);
 
 // Loads the pack set with range, duplicate and referential checks.
-bool LintPackSet(const std::string &packRoot, std::string *error);
+// Non-fatal findings, such as a merchant mob name absent from the mobs pack,
+// are appended to `warnings` when it is not null.
+bool LintPackSet(const std::string &packRoot, std::string *error,
+	std::vector<std::string> *warnings = nullptr);
 
 } // namespace content
 

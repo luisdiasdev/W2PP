@@ -18,4 +18,8 @@ bool ApplyTmsrvContent(const content::Snapshot &snapshot, std::string *error);
 // A failed reload keeps the previous generators in use.
 bool ReloadTmsrvSpawns(std::string *error);
 
+// Reloads the merchants pack, validates it against the current spawns and
+// replaces the merchant table only on success. Stock resets from the pack.
+bool ReloadTmsrvMerchants(std::string *error);
+
 #endif

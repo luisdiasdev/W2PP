@@ -251,14 +251,14 @@ LABEL_BUY1:
 		for (x = 0; x < MAX_MOB_MERC; x++)
 		{
 			//Verifica se o vendedor é um mob mercador especial.
-			if (pMob[TargetID].GenerateIndex == pMobMerc[x].GenerateIndex)
+			if (pMobMerc[x].Active && pMob[TargetID].GenerateIndex == pMobMerc[x].GenerateIndex)
 				break;
 		}
 
 		if (x != MAX_MOB_MERC)
 		{//O Vendedor é um mob mercador especial, portanto ele verifica se ainda possui unidades daquele item 
 		 //se tiver ele diminui do stock caso contrário ele avisa que não tem.
-			if (pMobMerc[x].Stock[TargetInvenPos] == 0)
+			if (pMobMerc[x].Stock[TargetInvenPos] <= 0)
 			{
 				SendClientMessage(conn, g_pMessageStringTable[_NN_NOSTOCK]);
 				return;

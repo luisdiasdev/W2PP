@@ -54,6 +54,8 @@ constexpr std::int32_t kMaxSpawnSegments = 5;        // MAX_SEGMENT
 constexpr std::int32_t kSpawnActions = 4;            // Fight/Flee/Die arrays
 constexpr std::int32_t kSpawnActionLength = 80;      // char[80]
 constexpr std::int32_t kMaxGridCoordinate = 4095;    // MAX_GRIDX - 1
+constexpr std::int32_t kMaxMerchants = 128;          // MAX_MOB_MERC
+constexpr std::int32_t kMaxMerchantStock = 32767;    // short MaxStock
 
 constexpr std::int32_t kSancSlots = 12;
 constexpr std::int32_t kSancGrades = 5;
@@ -84,6 +86,7 @@ enum class PackId
 	Summons,
 	BaseMobs,
 	Spawns,
+	Merchants,
 	Unknown
 };
 
@@ -118,7 +121,8 @@ constexpr PackId kPackOrder[] =
 	PackId::Mobs,
 	PackId::Summons,
 	PackId::BaseMobs,
-	PackId::Spawns
+	PackId::Spawns,
+	PackId::Merchants
 };
 
 bool RequiredFor(PackId id, Process process);
@@ -387,6 +391,25 @@ struct SpawnEntry
 	std::array<std::string, kSpawnActions> die_action{};
 };
 
+// One stocked merchant carry slot. `stock` mirrors STRUCT_MERC::MaxStock.
+struct MerchantItem
+{
+	std::int32_t slot = 0;
+	ItemSpec item;
+	std::int32_t stock = 0;
+};
+
+// One mob merchant. `slot` is the STRUCT_MERC table slot, not the generator.
+struct MerchantEntry
+{
+	std::int32_t slot = 0;
+	std::string mob_name;
+	std::int32_t generate_index = 0;
+	std::int32_t renew_seconds = 0;
+	std::int32_t reborn_seconds = 0;
+	std::vector<MerchantItem> items;
+};
+
 struct ManifestEntry
 {
 	PackId id = PackId::Unknown;
@@ -416,6 +439,7 @@ struct Snapshot
 	bool has_summons = false;
 	bool has_base_mobs = false;
 	bool has_spawns = false;
+	bool has_merchants = false;
 
 	std::vector<EffectEntry> effects;
 	RatesData rates;
@@ -431,6 +455,7 @@ struct Snapshot
 	std::vector<SummonEntry> summons;
 	std::vector<BaseMobEntry> base_mobs;
 	std::vector<SpawnEntry> spawns;
+	std::vector<MerchantEntry> merchants;
 };
 
 // Salts recorded in client.toml. `present` is false when the migration could

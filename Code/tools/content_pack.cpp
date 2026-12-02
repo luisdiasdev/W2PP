@@ -44,7 +44,7 @@ void Usage()
 		"LevelItem.txt, itemlist.csv, extraitem.csv, SkillData.csv,\n"
 		"Language.txt, MobName.txt, NPCGener.txt, npc/, Boss/, boss/,\n"
 		"BaseSummon/, BaseMob/ and Settings/{SancRate,QuestsRate,CompRate,\n"
-		"CastleQuest}.txt.\n");
+		"CastleQuest,MobMerc}.txt.\n");
 }
 
 bool ParseArguments(int argc, char **argv, Arguments *arguments)
@@ -245,12 +245,16 @@ int Lint(const Arguments &arguments)
 	}
 
 	std::string error;
+	std::vector<std::string> warnings;
 
-	if (!content::LintPackSet(arguments.content, &error))
+	if (!content::LintPackSet(arguments.content, &error, &warnings))
 	{
 		std::fprintf(stderr, "content-pack lint: %s\n", error.c_str());
 		return EXIT_FAILURE;
 	}
+
+	for (const std::string &warning : warnings)
+		std::printf("warning: %s\n", warning.c_str());
 
 	std::printf("content lint: ok\n");
 	return EXIT_SUCCESS;

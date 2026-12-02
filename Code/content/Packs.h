@@ -29,6 +29,7 @@ const MobEntry *FindMob(const Snapshot &snapshot, const std::string &ns,
 	const std::string &name);
 const SummonEntry *FindSummon(const Snapshot &snapshot, std::int32_t slot);
 const BaseMobEntry *FindBaseMob(const Snapshot &snapshot, std::int32_t cls);
+const SpawnEntry *FindSpawn(const Snapshot &snapshot, std::int32_t index);
 
 } // namespace content
 

@@ -699,6 +699,7 @@ struct STRUCT_CASTLEQUEST
 
 struct STRUCT_MERC
 {
+	int Active;
 	int GenerateIndex;
 	char MobName[NAME_LENGTH];
 

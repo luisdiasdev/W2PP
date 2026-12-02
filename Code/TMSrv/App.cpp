@@ -546,6 +546,18 @@ void ConsoleCommand(const std::string &command)
 			Log(const_cast<char *>(line.c_str()), "-system", 0);
 		}
 	}
+	else if (command == "reloadmobmerchant")
+	{
+		std::string error;
+
+		if (ReloadTmsrvMerchants(&error))
+			Log("mob merchants reloaded", "-system", 0);
+		else
+		{
+			std::string line = "err," + error;
+			Log(const_cast<char *>(line.c_str()), "-system", 0);
+		}
+	}
 	else if (command == "quit" || command == "exit")
 	{
 		g_runtime->RequestShutdown();
@@ -553,7 +565,7 @@ void ConsoleCommand(const std::string &command)
 	else
 	{
 		std::printf("commands: saveall, reboot, readguild, readguildname, "
-			"readgameconfig, reloadmob, status, quit\n");
+			"readgameconfig, reloadmob, reloadmobmerchant, status, quit\n");
 		std::fflush(stdout);
 	}
 }
@@ -735,7 +747,6 @@ int main(int argc, char **argv)
 	memset(g_pGuildAlly, 0, sizeof(g_pGuildAlly));
 	memset(GuildInfo, 0, sizeof(GuildInfo));
 	memset(pMac, 0, sizeof(pMac));
-	memset(pMobMerc, 0, sizeof(pMobMerc));
 
 	Reboot();
 

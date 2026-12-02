@@ -1,0 +1,7 @@
+// fixture mob merchants
+#	[   0]
+MobName:	Lobo
+GenerateIndex:	0
+RenewTime:	86400
+RebornTime:	86400
+Item_0:	100 5 10 0 0 0 0 - 5

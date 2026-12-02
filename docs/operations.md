@@ -91,10 +91,10 @@ legacy files.
 `content/manifest.toml` lists each pack with its file name, record count and
 SHA-256. Both servers require `effects`, `guilds`, `init_items`, `items` and
 `skills`; TMSrv additionally requires `rates`, `level_items`, `castle_quests`,
-`messages`, `mob_names`, `mobs`, `summons` and `spawns`, and DBSrv additionally
-requires `base_mobs`. A manifest may list packs for the other process; each
-process loads only its required set and reports the content version and manifest
-path in the startup log and `status` snapshot.
+`messages`, `mob_names`, `mobs`, `summons`, `spawns` and `merchants`, and DBSrv
+additionally requires `base_mobs`. A manifest may list packs for the other
+process; each process loads only its required set and reports the content
+version and manifest path in the startup log and `status` snapshot.
 
 Validate the pack before starting either server:
 
@@ -123,8 +123,8 @@ The legacy root contains `ItemEffect.h`, `Guilds.txt`, `InitItem.csv`,
 `LevelItem.txt`, `itemlist.csv`, `extraitem.csv`, `SkillData.csv`,
 `Language.txt`, `MobName.txt`, `NPCGener.txt`, the `npc/`, `Boss/`/`boss/`,
 `BaseSummon/` and `BaseMob/` directories and
-`Settings/{SancRate,QuestsRate,CompRate,CastleQuest}.txt`. `migrate` reports
-every record as `mapped`, `defaulted` or `rejected`, reports every
+`Settings/{SancRate,QuestsRate,CompRate,CastleQuest,MobMerc}.txt`. `migrate`
+reports every record as `mapped`, `defaulted` or `rejected`, reports every
 `extraitem.csv` override, exits non-zero when any record is rejected, and
 refuses to overwrite existing pack files. Two migrations of the same input are
 byte-identical. `verify` compares the effective legacy values with the pack and
@@ -141,6 +141,15 @@ rejected. `BaseSummon/` becomes `summons.toml` (slots 0-49),
 `NPCGener.txt` becomes `spawns.toml`. Spawn generators keep their legacy
 indices, reference mobs by `npc` name and leave the optional fight/flee/die
 actions empty until an operator fills them in.
+
+`Settings/MobMerc.txt` becomes `merchants.toml`. The converter numbers merchants
+by section order, reads the whole `Item_n: index e0 v0 e1 v1 e2 v2 - stock`
+line, keeps sparse item slots and rejects data before the first section,
+duplicate item slots and more than 128 sections. `renew_seconds` and
+`reborn_seconds` are stored as literal seconds: the legacy loader multiplied
+the file value by two, but `86400` now means one day. A merchant's generator is
+validated against the spawns pack, and `lint` warns when the mob name is absent
+from the `npc` mobs pack (the runtime links by generator, not by name).
 
 Three legacy mob layouts are accepted: the current 816-byte `STRUCT_MOB`, the
 756-byte 2023-era `STRUCT_MOB_OLD`, and a 920-byte variant that appends 164
@@ -173,14 +182,16 @@ item or skill pack change and deploy the result with the client.
 ### Reload rules
 
 `readguildname` rebuilds the guild tables from the current manifest,
-`reloadmob` reloads the spawns pack and `readmobbase` reloads the base-mob pack.
-Each one validates the new pack and swaps the live tables only when it loads;
-a failed reload keeps the previous data. Live mobs keep the `STRUCT_MOB` copies
-they were spawned with, so a spawn change affects subsequent spawns.
-`effects`, `rates`, `init_items`, `level_items`, `castle_quests`, `items`,
-`skills`, `messages`, `mob_names`, `mobs` and `summons` are boot-only: a reload
-request is rejected with a diagnostic and the current tables remain in use.
-Rollback is the previous binary plus the untouched legacy tree.
+`reloadmob` reloads the spawns pack, `reloadmobmerchant` reloads the merchants
+pack and `readmobbase` reloads the base-mob pack. Each one validates the new
+pack and swaps the live tables only when it loads; a failed reload keeps the
+previous data. Live mobs keep the `STRUCT_MOB` copies they were spawned with, so
+a spawn change affects subsequent spawns. A merchant reload resets stock from
+the pack, matching a boot load. `effects`, `rates`, `init_items`,
+`level_items`, `castle_quests`, `items`, `skills`, `messages`, `mob_names`,
+`mobs` and `summons` are boot-only: a reload request is rejected with a
+diagnostic and the current tables remain in use. Rollback is the previous
+binary plus the untouched legacy tree.
 
 ## Credential hashing policy
 
@@ -447,17 +458,17 @@ existing layout is preserved:
     mobs.toml           # npc and boss archetypes
     summons.toml        # slots 0-49
     spawns.toml         # generator indices, segments and references
+    merchants.toml      # slots 0-127, generators, timers and stock
     client.toml         # client artifact salts
   AttributeMap.dat
-  Settings/MobMerc.txt  # untouched; no caller loads it
 ```
 
 The legacy `ItemEffect.h`, `Guilds.txt`, `InitItem.csv`, `LevelItem.txt`,
 `itemlist.csv`, `extraitem.csv`, `SkillData.csv`, `Language.txt`, `MobName.txt`,
 `NPCGener.txt`, the `npc/`, `Boss/`, `boss/`, `BaseSummon/` and `BaseMob/`
-directories and `Settings/{SancRate,QuestsRate,CompRate,CastleQuest}.txt` are
-not read at runtime. They are only inputs to `content-pack migrate` and remain
-available for rollback to the previous binary.
+directories and `Settings/{SancRate,QuestsRate,CompRate,CastleQuest,MobMerc}.txt`
+are not read at runtime. They are only inputs to `content-pack migrate` and
+remain available for rollback to the previous binary.
 
 `settings.toml` is required: a missing or invalid document, a missing
 `[tmsrv]`/`local_ip`, an address that is not in `[server_list]`, a listener
@@ -486,9 +497,9 @@ cd <exe dir>
 ```
 
 Startup order is preserved from the former `WinMain`: configuration, content
-load and apply (mobs, summons, spawns, rates, level items and castle quests),
-`Reboot`, local address/server group selection, DB link, billing link, guild
-report and the game listener. The DB connect is asynchronous: the first attempt
+load and apply (mobs, summons, spawns, merchants, rates, level items and castle
+quests), `Reboot`, local address/server group selection, DB link, billing link,
+guild report and the game listener. The DB connect is asynchronous: the first attempt
 runs immediately, the second one 200 ms later when the first fails, and the
 event loop keeps running between them. If both fail the process performs a
 graceful shutdown and exits non-zero during boot.
@@ -507,6 +518,7 @@ FIFO.
 | `readguildname` | Rebuilds the guild name tables from the guilds pack; a failed reload keeps the previous names. |
 | `readgameconfig` | Re-reads `settings.toml` and refreshes the status snapshot (runtime overrides apply at boot only). |
 | `reloadmob` | Reloads the spawns pack and replaces the generator table for subsequent spawns; live mobs keep their copies, and a failed reload keeps the previous generators. |
+| `reloadmobmerchant` | Reloads the merchants pack, resets stock from the pack and replaces the merchant table; a failed reload keeps the previous merchants. |
 | `status` | Prints the group/index/local address, user count, billing and server-down state plus the game configuration. |
 | `quit` | Graceful shutdown. |
 

@@ -186,7 +186,6 @@ void  ChatLog(char *str1, char *str2, unsigned int ip);
 void  StartItemLog();
 void  ItemLog(char *str1, char *str2, unsigned int ip);
 int   ParseCastleString(int Num, char *str);
-int   ParseMobMercString(int Num, char *str);
 int   ParseCampString(int Num, char *str);
 void  DeleteGenerateMob(int generate);
 int   CreateTreasureBox(int x, int y, STRUCT_ITEM *item, int rotate, int State);
