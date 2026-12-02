@@ -1,9 +1,18 @@
+/*
+ * TMSrv-only content tables: mob archetypes, summon slots, spawn generators,
+ * level items and castle quests.
+ */
+
 #include "ContentApply.h"
 
 #include "Basedef.h"
 #include "CCastleZakum.h"
 #include "CReadFiles.h"
 #include "Server.h"
+
+#include "content/ContentRuntime.h"
+#include "content/LegacyApply.h"
+#include "content/Packs.h"
 
 #include <cstring>
 
@@ -24,6 +33,176 @@ void CopyItem(const content::ItemSpec &source, STRUCT_ITEM *target)
 	}
 }
 
+// Applies a mob record and then restores the preset name, matching ReadMob's
+// behaviour: the archetype name is the lookup key, translated through the
+// English table.
+void ApplyPresetMob(const content::MobSpec &spec, const char *preset,
+	STRUCT_MOB *target)
+{
+	char name[NAME_LENGTH];
+	std::strncpy(name, preset, NAME_LENGTH - 1);
+	name[NAME_LENGTH - 1] = 0;
+
+	content::ApplyMobSpec(spec, target);
+
+	std::strncpy(target->MobName, name, NAME_LENGTH - 1);
+	target->MobName[NAME_LENGTH - 1] = 0;
+
+	BASE_GetEnglish(target->MobName);
+
+	target->BaseScore = target->CurrentScore;
+}
+
+bool ApplyMobs(const content::Snapshot &snapshot, std::string *error)
+{
+	if (!snapshot.has_mobs)
+	{
+		if (error != nullptr)
+			*error = "content snapshot has no mobs pack";
+
+		return false;
+	}
+
+	return true;
+}
+
+bool ApplySummons(const content::Snapshot &snapshot, std::string *error)
+{
+	if (!snapshot.has_summons)
+	{
+		if (error != nullptr)
+			*error = "content snapshot has no summons pack";
+
+		return false;
+	}
+
+	std::memset(mSummon.Mob, 0, sizeof(mSummon.Mob));
+
+	for (const content::SummonEntry &entry : snapshot.summons)
+	{
+		if (entry.slot < 0 || entry.slot >= MAX_SUMMONLIST)
+			continue;
+
+		ApplyPresetMob(entry.mob, entry.mob.name.c_str(),
+			&mSummon.Mob[entry.slot]);
+	}
+
+	return true;
+}
+
+bool ApplySpawns(const content::Snapshot &snapshot, std::string *error)
+{
+	if (!snapshot.has_spawns)
+	{
+		if (error != nullptr)
+			*error = "content snapshot has no spawns pack";
+
+		return false;
+	}
+
+	// Resolve every reference before touching the live table so a bad reload
+	// leaves the previous generators in place.
+	for (const content::SpawnEntry &spawn : snapshot.spawns)
+	{
+		if (!spawn.leader.empty()
+			&& content::FindMob(snapshot, "npc", spawn.leader) == nullptr)
+		{
+			if (error != nullptr)
+				*error = "spawn " + std::to_string(spawn.index)
+					+ " names missing npc mob \"" + spawn.leader + "\"";
+
+			return false;
+		}
+
+		if (!spawn.follower.empty()
+			&& content::FindMob(snapshot, "npc", spawn.follower) == nullptr)
+		{
+			if (error != nullptr)
+				*error = "spawn " + std::to_string(spawn.index)
+					+ " names missing npc mob \"" + spawn.follower + "\"";
+
+			return false;
+		}
+	}
+
+	std::memset(mNPCGen.pList, 0, sizeof(mNPCGen.pList));
+	std::memset(mNPCGen.NumOld, 0, sizeof(mNPCGen.NumOld));
+	mNPCGen.NumList = 0;
+
+	int maxIndex = -1;
+
+	for (const content::SpawnEntry &spawn : snapshot.spawns)
+	{
+		if (spawn.index < 0 || spawn.index >= MAX_NPCGENERATOR)
+			continue;
+
+		NPCGENLIST &generator = mNPCGen.pList[spawn.index];
+		generator.MinuteGenerate = spawn.minute_generate;
+		generator.MaxNumMob = spawn.max_mobs;
+		generator.MinGroup = spawn.min_group;
+		generator.MaxGroup = spawn.max_group;
+		generator.RouteType = spawn.route_type;
+		generator.Formation = spawn.formation;
+		generator.CurrentNumMob = 0;
+		generator.Offset = 0;
+
+		for (std::size_t segment = 0;
+			segment < static_cast<std::size_t>(MAX_SEGMENT); ++segment)
+		{
+			if (segment >= spawn.segments.size())
+				continue;
+
+			const content::SpawnSegment &source = spawn.segments[segment];
+			generator.SegmentListX[segment] = source.x;
+			generator.SegmentListY[segment] = source.y;
+			generator.SegmentRange[segment] = source.range;
+			generator.SegmentWait[segment] = source.wait;
+			std::strncpy(generator.SegmentAction[segment],
+				source.action.c_str(),
+				sizeof(generator.SegmentAction[segment]) - 1);
+		}
+
+		for (std::size_t action = 0;
+			action < static_cast<std::size_t>(content::kSpawnActions);
+			++action)
+		{
+			std::strncpy(generator.FightAction[action],
+				spawn.fight_action[action].c_str(),
+				sizeof(generator.FightAction[action]) - 1);
+			std::strncpy(generator.FleeAction[action],
+				spawn.flee_action[action].c_str(),
+				sizeof(generator.FleeAction[action]) - 1);
+			std::strncpy(generator.DieAction[action],
+				spawn.die_action[action].c_str(),
+				sizeof(generator.DieAction[action]) - 1);
+		}
+
+		if (!spawn.leader.empty())
+		{
+			const content::MobEntry *entry
+				= content::FindMob(snapshot, "npc", spawn.leader);
+			ApplyPresetMob(entry->mob, spawn.leader.c_str(),
+				&generator.Leader);
+			generator.Mode = MOB_USE;
+		}
+
+		if (!spawn.follower.empty())
+		{
+			const content::MobEntry *entry
+				= content::FindMob(snapshot, "npc", spawn.follower);
+			ApplyPresetMob(entry->mob, spawn.follower.c_str(),
+				&generator.Follower);
+			generator.Mode = MOB_USE;
+		}
+
+		if (spawn.index > maxIndex)
+			maxIndex = spawn.index;
+	}
+
+	mNPCGen.NumList = maxIndex + 1;
+	return true;
+}
+
 } // namespace
 
 bool ApplyTmsrvContent(const content::Snapshot &snapshot, std::string *error)
@@ -39,6 +218,10 @@ bool ApplyTmsrvContent(const content::Snapshot &snapshot, std::string *error)
 
 		return false;
 	}
+
+	if (!ApplyMobs(snapshot, error) || !ApplySummons(snapshot, error)
+		|| !ApplySpawns(snapshot, error))
+		return false;
 
 	for (int rank = 0; rank < 5; ++rank)
 	{
@@ -94,4 +277,12 @@ bool ApplyTmsrvContent(const content::Snapshot &snapshot, std::string *error)
 	}
 
 	return true;
+}
+
+bool ReloadTmsrvSpawns(std::string *error)
+{
+	if (!content::ReloadSpawns(error))
+		return false;
+
+	return ApplySpawns(content::Current(), error);
 }

@@ -225,6 +225,8 @@ add_library(w2pp_content STATIC
   Code/content/ByteText.h
   Code/content/Sha256.cpp
   Code/content/Sha256.h
+  Code/content/MobFile.cpp
+  Code/content/MobFile.h
   Code/content/Toml.h
   Code/content/Manifest.cpp
   Code/content/Manifest.h
@@ -513,6 +515,7 @@ if(BUILD_TESTING)
     tests/content/ArtifactTests.cpp
     tests/content/ApplyTests.cpp
     tests/content/FidelityTests.cpp
+    tests/content/MobPackTests.cpp
     tests/net/TransportTests.cpp
     tests/net/RetryLadderTests.cpp
     tests/net/BillingTests.cpp
@@ -683,6 +686,13 @@ if(BUILD_TESTING)
     tests/tools/legacy_fixture.cpp
   )
   target_link_libraries(legacy_fixture PRIVATE w2pp_core)
+
+  # Writes the deterministic legacy mob/spawn fixture used by the content
+  # tests and the server smoke trees.
+  add_executable(content_fixture
+    tests/tools/content_fixture.cpp
+  )
+  target_link_libraries(content_fixture PRIVATE w2pp_content)
 
   # Database integration: one CTest entry that owns the Compose lifecycle.
   find_program(W2PP_DOCKER docker)

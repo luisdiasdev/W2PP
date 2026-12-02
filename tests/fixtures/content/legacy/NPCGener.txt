@@ -1,0 +1,38 @@
+// fixture spawn generators
+#	[   0]
+MinuteGenerate:	5
+MaxNumMob:	3
+MinGroup:	1
+MaxGroup:	2
+Leader:	Lobo
+Follower:	Goblin
+RouteType:	0
+Formation:	0
+StartX:	100
+StartY:	200
+StartRange:	5
+StartWait:	10
+StartAction:	hello_start
+Segment1X:	110
+Segment1Y:	210
+Segment1Range:	3
+Segment1Wait:	4
+Segment1Action:	segment_one
+DestX:	120
+DestY:	220
+DestRange:	1
+DestWait:	2
+#	[   1]
+MinuteGenerate:	7
+MaxNumMob:	1
+MinGroup:	1
+MaxGroup:	1
+Leader:	0
+Follower:	0
+#	[   2]
+MinuteGenerate:	9
+MaxNumMob:	4
+MinGroup:	2
+MaxGroup:	3
+Leader:	Kefra
+Follower:	0

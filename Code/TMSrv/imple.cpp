@@ -28,6 +28,7 @@
 #include "ProcessClientMessage.h"
 #include "ProcessDBMessage.h"
 #include "CCastleZakum.h"
+#include "ContentApply.h"
 #include "../content/ContentRuntime.h"
 
 void SaveAll()
@@ -251,7 +252,8 @@ void ProcessImple(int conn, int level, char * str)
 			{
 				std::string contentError;
 				content::RejectReload("effects, rates, items, skills, "
-					"messages, mob_names, level_items, castle_quests",
+					"messages, mob_names, level_items, castle_quests, "
+					"mobs, summons",
 					&contentError);
 				SendClientMessage(conn, const_cast<char *>(contentError.c_str()));
 
@@ -504,40 +506,21 @@ void ProcessImple(int conn, int level, char * str)
 		}
 		else if (!strcmp(cmd, "save") && conn != 0)
 		{
-			strcpy(temp, "./npc/");
-
-			pMob[conn].GetCurrentScore(conn);
-
-			strcat(temp, sval1);
-
-			platform::File file;
-			bool opened = file.OpenReadWrite(temp);
-			if (!opened)
-			{
-				SendClientMessage(conn, "fail - save file");
-				return;
-			}
-			file.Write((void*)&pMob[conn].MOB, sizeof(pMob[conn].MOB));
-			file.Close();
-			sprintf(temp, "npc: %s saved", sval1);
-			SendClientMessage(conn, temp);
+			// Mob archetypes are content-pack data now; a live edit cannot be
+			// written back to the legacy directory.
+			SendClientMessage(conn,
+				"npc save removed - edit the mobs pack instead");
 		}
 		else if (!strcmp(cmd, "read") && conn != 0)
 		{
-			strcpy(temp, "./npc/");
+			strncpy(pMob[conn].MOB.MobName, sval1, NAME_LENGTH - 1);
+			pMob[conn].MOB.MobName[NAME_LENGTH - 1] = 0;
 
-			strcat(temp, sval1);
-
-			platform::File file;
-			bool opened = file.OpenRead(temp);
-			if (!opened)
+			if (!ReadMob(&pMob[conn].MOB, const_cast<char *>("npc")))
 			{
 				SendClientMessage(conn, "fail - open file");
 				return;
 			}
-
-			file.Read(&pMob[conn].MOB, sizeof(pMob[conn].MOB));
-			file.Close();
 
 			sprintf(temp, "npc: %s read.", sval1);
 			SendClientMessage(conn, temp);
@@ -837,8 +820,12 @@ void ProcessImple(int conn, int level, char * str)
 		}
 		else if (!strcmp(cmd, "reloadnpc"))
 		{
-			mNPCGen.ReadNPCGenerator();
-			SendClientMessage(conn, "RELOADNPC");
+			std::string error;
+
+			if (ReloadTmsrvSpawns(&error))
+				SendClientMessage(conn, "RELOADNPC");
+			else
+				SendClientMessage(conn, const_cast<char *>(error.c_str()));
 		}
 		else if (!strcmp(cmd, "reloadguild"))
 		{
@@ -1197,109 +1184,25 @@ void ProcessImple(int conn, int level, char * str)
 			int sala = ival1;
 			int xp = ival2;
 
-			if(sala == 0)//Water N
+			if (sala == 0) // Water N
 			{
-				for(int i = WATER_N_INITIAL; i <= WATER_N_INITIAL + 8; i++)
-				{
-					char tt[256];
-					strcpy(tt, "./npc/");
-
-					char name[NAME_LENGTH];
-
-					sprintf(name, "%s", mNPCGen.pList[i].Leader.MobName);
-
-					for(int j = 0; j < NAME_LENGTH; j++)
-					{
-						if(name[j] == ' ')
-							name[j] = '_';
-					}
-
-					strcat(tt, name);
-
-					platform::File file;
-					bool opened = file.OpenReadWrite(tt);
-					if (!opened)
-					{
-						Log("-system", "fail - save npc", 0);
-						return;
-					}
-
-					mNPCGen.pList[i].Leader.Exp = xp * mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
-
-					file.Write((void*)&mNPCGen.pList[i].Leader, sizeof(STRUCT_MOB));
-					file.Close();
-				}
+				for (int i = WATER_N_INITIAL; i <= WATER_N_INITIAL + 8; i++)
+					mNPCGen.pList[i].Leader.Exp = xp
+						* mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
+			}
+			else if (sala == 1) // Water M
+			{
+				for (int i = WATER_M_INITIAL; i <= WATER_N_INITIAL + 8; i++)
+					mNPCGen.pList[i].Leader.Exp = xp
+						* mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
+			}
+			else // Water A
+			{
+				for (int i = WATER_A_INITIAL; i <= WATER_A_INITIAL + 8; i++)
+					mNPCGen.pList[i].Leader.Exp = xp
+						* mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
 			}
 
-			else if(sala == 1)//Water M
-			{
-				for(int i = WATER_M_INITIAL; i <= WATER_N_INITIAL + 8; i++)
-				{
-					char tt[256];
-					strcpy(tt, "./npc/");
-
-					char name[NAME_LENGTH];
-
-					sprintf(name, "%s", mNPCGen.pList[i].Leader.MobName);
-
-					for(int j = 0; j < NAME_LENGTH; j++)
-					{
-						if(name[j] == ' ')
-							name[j] = '_';
-					}
-
-					strcat(tt, name);
-
-					platform::File file;
-					bool opened = file.OpenReadWrite(tt);
-					if (!opened)
-					{
-						Log("-system", "fail - save npc", 0);
-						return;
-					}
-
-					mNPCGen.pList[i].Leader.Exp = xp * mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
-
-					file.Write((void*)&mNPCGen.pList[i].Leader, sizeof(STRUCT_MOB));
-					file.Close();
-				}
-			}
-
-			else //Water A
-			{
-				for(int i = WATER_A_INITIAL; i <= WATER_A_INITIAL + 8; i++)
-				{
-					char tt[256];
-					strcpy(tt, "./npc/");
-
-					char name[NAME_LENGTH];
-
-					sprintf(name, "%s", mNPCGen.pList[i].Leader.MobName);
-
-					for(int j = 0; j < NAME_LENGTH; j++)
-					{
-						if(name[j] == ' ')
-							name[j] = '_';
-					}
-
-					strcat(tt, name);
-
-					platform::File file;
-					bool opened = file.OpenReadWrite(tt);
-					if (!opened)
-					{
-						Log("-system", "fail - save npc", 0);
-						return;
-					}
-
-					mNPCGen.pList[i].Leader.Exp = xp * mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
-
-					file.Write((void*)&mNPCGen.pList[i].Leader, sizeof(STRUCT_MOB));
-					file.Close();
-				}
-			}
-
-			mNPCGen.ReadNPCGenerator();
 			SendClientMessage(conn, "WATER EXP CHANGED");
 		}
 
@@ -1320,63 +1223,15 @@ void ProcessImple(int conn, int level, char * str)
 			int lv = ival1;
 			int xp = ival2;
 
-			for (int i = 1; i <  mNPCGen.NumList; i++)
+			for (int i = 1; i < mNPCGen.NumList; i++)
 			{
-				char tt[256];
-				strcpy(tt, "./npc/");
-
-				char name[NAME_LENGTH];
-
-				strcpy(name, mNPCGen.pList[i].Leader.MobName);
-
-				for (int j = 0; j < NAME_LENGTH; j++)
-				{
-					if (name[j] == ' ')
-						name[j] = '_';
-				}
-
-				strcat(tt, name);
-
-				platform::File file;
-				bool opened = file.OpenReadWrite(tt);
-				if (!opened)
-				{
-					Log("-system", "fail - save npc", 0);
-					return;
-				}
-
-				mNPCGen.pList[i].Leader.Exp = mNPCGen.pList[i].Leader.BaseScore.Level < lv ? xp : xp * mNPCGen.pList[i].Leader.BaseScore.Level / lv;
-
-				file.Write((void*)&mNPCGen.pList[i].Leader, sizeof(STRUCT_MOB));
-				file.Close();
-
-				strcpy(tt, "./npc/");
-
-				strcpy(name, mNPCGen.pList[i].Follower.MobName);
-
-				for (int j = 0; j < NAME_LENGTH; j++)
-				{
-					if (name[j] == ' ')
-						name[j] = '_';
-				}
-
-				strcat(tt, name);
-
-				opened = file.OpenReadWrite(tt);
-				if (!opened)
-				{
-					Log("-system", "fail - save npc", 0);
-					return;
-				}
-
-				mNPCGen.pList[i].Follower.Exp = xp * mNPCGen.pList[i].Follower.BaseScore.Level / lv;
-
-				file.Write((void*)&mNPCGen.pList[i].Follower, sizeof(STRUCT_MOB));
-				file.Close();
+				mNPCGen.pList[i].Leader.Exp
+					= mNPCGen.pList[i].Leader.BaseScore.Level < lv ? xp
+						: xp * mNPCGen.pList[i].Leader.BaseScore.Level / lv;
+				mNPCGen.pList[i].Follower.Exp
+					= xp * mNPCGen.pList[i].Follower.BaseScore.Level / lv;
 			}
-			
 
-			mNPCGen.ReadNPCGenerator();
 			SendClientMessage(conn, "EXP CHANGED");
 		}
 
@@ -1385,109 +1240,25 @@ void ProcessImple(int conn, int level, char * str)
 			int sala = ival1;
 			int xp = ival2;
 
-			if(sala == 0)//Nightmare N
+			if (sala == 0) // Nightmare N
 			{
-				for(int i = NIGHTMARE_N_INITIAL; i <= NIGHTMARE_N_END; i++)
-				{
-					char tt[256];
-					strcpy(tt, "./npc/");
-
-					char name[NAME_LENGTH];
-
-					sprintf(name, "%s", mNPCGen.pList[i].Leader.MobName);
-
-					for(int j = 0; j < NAME_LENGTH; j++)
-					{
-						if(name[j] == ' ')
-							name[j] = '_';
-					}
-
-					strcat(tt, name);
-
-					platform::File file;
-					bool opened = file.OpenReadWrite(tt);
-					if (!opened)
-					{
-						Log("-system", "fail - save npc", 0);
-						return;
-					}
-
-					mNPCGen.pList[i].Leader.Exp = xp * mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
-
-					file.Write((void*)&mNPCGen.pList[i].Leader, sizeof(STRUCT_MOB));
-					file.Close();
-				}
+				for (int i = NIGHTMARE_N_INITIAL; i <= NIGHTMARE_N_END; i++)
+					mNPCGen.pList[i].Leader.Exp = xp
+						* mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
+			}
+			else if (sala == 1) // Nightmare M
+			{
+				for (int i = NIGHTMARE_M_INITIAL; i <= NIGHTMARE_M_END; i++)
+					mNPCGen.pList[i].Leader.Exp = xp
+						* mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
+			}
+			else // Nightmare A
+			{
+				for (int i = NIGHTMARE_A_INITIAL; i <= NIGHTMARE_A_END; i++)
+					mNPCGen.pList[i].Leader.Exp = xp
+						* mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
 			}
 
-			else if(sala == 1)//Nightmare M
-			{
-				for(int i = NIGHTMARE_M_INITIAL; i <= NIGHTMARE_M_END; i++)
-				{
-					char tt[256];
-					strcpy(tt, "./npc/");
-
-					char name[NAME_LENGTH];
-
-					sprintf(name, "%s", mNPCGen.pList[i].Leader.MobName);
-
-					for(int j = 0; j < NAME_LENGTH; j++)
-					{
-						if(name[j] == ' ')
-							name[j] = '_';
-					}
-
-					strcat(tt, name);
-
-					platform::File file;
-					bool opened = file.OpenReadWrite(tt);
-					if (!opened)
-					{
-						Log("-system", "fail - save npc", 0);
-						return;
-					}
-
-					mNPCGen.pList[i].Leader.Exp = xp * mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
-
-					file.Write((void*)&mNPCGen.pList[i].Leader, sizeof(STRUCT_MOB));
-					file.Close();
-				}
-			}
-
-			else //Nightmare A
-			{
-				for(int i = NIGHTMARE_A_INITIAL; i <= NIGHTMARE_A_END; i++)
-				{
-					char tt[256];
-					strcpy(tt, "./npc/");
-
-					char name[NAME_LENGTH];
-
-					sprintf(name, "%s", mNPCGen.pList[i].Leader.MobName);
-
-					for(int j = 0; j < NAME_LENGTH; j++)
-					{
-						if(name[j] == ' ')
-							name[j] = '_';
-					}
-
-					strcat(tt, name);
-
-					platform::File file;
-					bool opened = file.OpenReadWrite(tt);
-					if (!opened)
-					{
-						Log("-system", "fail - save npc", 0);
-						return;
-					}
-
-					mNPCGen.pList[i].Leader.Exp = xp * mNPCGen.pList[i].Leader.BaseScore.Level / FREEEXP;
-
-					file.Write((void*)&mNPCGen.pList[i].Leader, sizeof(STRUCT_MOB));
-					file.Close();
-				}
-			}
-
-			mNPCGen.ReadNPCGenerator();
 			SendClientMessage(conn, "NIGHTMARE EXP CHANGED");
 		}
 		else if (!strcmp(cmd, "chiefnotice"))

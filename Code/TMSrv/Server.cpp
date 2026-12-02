@@ -36,6 +36,8 @@
 #include "../config/RuntimeSettings.h"
 #include "../config/Settings.h"
 #include "../content/ContentRuntime.h"
+#include "../content/LegacyApply.h"
+#include "../content/Packs.h"
 
 
 int FREEEXP = 35;
@@ -5939,33 +5941,51 @@ int  GetLength(int x, int y)
 
 int  ReadMob(STRUCT_MOB *mob, char *dir)
 {
-	sprintf(temp, "./%s/%s", dir, mob->MobName);
+	if (mob == nullptr || dir == nullptr)
+		return false;
 
-	platform::File mobFile;
+	char folder[16];
+	strncpy(folder, dir, sizeof(folder) - 1);
+	folder[sizeof(folder) - 1] = 0;
 
-	if (!mobFile.OpenRead(temp))
+	for (char *c = folder; *c != 0; ++c)
 	{
-		if (mobFile.LastError() == platform::FileError::NotFound)
-			sprintf(temp, "err,ReadMob ENOENTN %s", mob->MobName);
-		else
-			sprintf(temp, "err,ReadMob UNKNOW %s", mob->MobName);
+		if (*c >= 'A' && *c <= 'Z')
+			*c = static_cast<char>(*c - 'A' + 'a');
+	}
 
+	const char *ns = nullptr;
+
+	if (!strcmp(folder, "npc"))
+		ns = "npc";
+	else if (!strcmp(folder, "boss"))
+		ns = "boss";
+
+	if (ns == nullptr)
+	{
+		sprintf(temp, "err,ReadMob UNKNOW %s/%s", folder, mob->MobName);
 		Log(temp, "-system", 0);
 		return false;
 	}
 
-	strncpy(temp, mob->MobName, NAME_LENGTH);
+	char preset[NAME_LENGTH];
+	strncpy(preset, mob->MobName, NAME_LENGTH - 1);
+	preset[NAME_LENGTH - 1] = 0;
 
-	if (!mobFile.Read(mob, sizeof(STRUCT_MOB)))
+	const content::MobEntry *entry
+		= content::FindMob(content::Current(), ns, preset);
+
+	if (entry == nullptr)
 	{
-		mobFile.Close();
-
+		sprintf(temp, "err,ReadMob ENOENTN %s/%s", ns, preset);
+		Log(temp, "-system", 0);
 		return false;
 	}
 
-	mobFile.Close();
+	content::ApplyMobSpec(entry->mob, mob);
 
-	strncpy(mob->MobName, temp, NAME_LENGTH);
+	strncpy(mob->MobName, preset, NAME_LENGTH - 1);
+	mob->MobName[NAME_LENGTH - 1] = 0;
 
 	BASE_GetEnglish(mob->MobName);
 
@@ -6096,8 +6116,6 @@ void Reboot()
 	for (int i = 0; i < 3; i++)
 		LiveTower[i] = 0;
 
-	mNPCGen.ReadNPCGenerator();
-
 	platform::File heightFile;
 
 	if (!heightFile.OpenRead("./heightmap.dat"))
@@ -6112,8 +6130,6 @@ void Reboot()
 
 	BASE_InitializeBaseDef();
 	BASE_ApplyAttribute((char*)pHeightGrid, MAX_GRIDX);
-
-	mSummon.Initialize();
 
 	Log("sys,start server", "-system", 0);
 

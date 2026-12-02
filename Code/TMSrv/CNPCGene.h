@@ -67,9 +67,8 @@ public:
 
 public:
 
-	CNPCSummon(); 
+	CNPCSummon();
 	~CNPCSummon();
-	void Initialize();	
 };
 
 class CNPCGenerator 
@@ -85,17 +84,13 @@ public:
 
 public:
 
-	CNPCGenerator();  
+	CNPCGenerator();
 	~CNPCGenerator();
 
-	int  ReadNPCGenerator();
-	int  ParseString(int i, char *str);
 	void ReadRegion();
 	void DropList();
 	void LevelList();
 };
-
-void SetAct(char *dest, char *act);
 
 
 #endif

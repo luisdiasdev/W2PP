@@ -44,6 +44,16 @@ constexpr std::int32_t kMaxMessageIndex = 2000;      // MAX_STRING
 constexpr std::int32_t kMessageLength = 128;
 constexpr std::int32_t kMaxMobNames = 600;           // MAX_ENGLISH
 constexpr std::int32_t kMobNameLength = 16;          // NAME_LENGTH
+constexpr std::int32_t kMaxEquipSlots = 16;          // MAX_EQUIP
+constexpr std::int32_t kMaxCarrySlots = 64;          // MAX_CARRY
+constexpr std::int32_t kMobItemEffects = 3;          // STRUCT_ITEM::stEffect
+constexpr std::int32_t kMaxSummonSlots = 50;         // MAX_SUMMONLIST
+constexpr std::int32_t kMaxBaseMobs = 4;             // MAX_CLASS
+constexpr std::int32_t kMaxSpawnIndex = 8191;        // MAX_NPCGENERATOR - 1
+constexpr std::int32_t kMaxSpawnSegments = 5;        // MAX_SEGMENT
+constexpr std::int32_t kSpawnActions = 4;            // Fight/Flee/Die arrays
+constexpr std::int32_t kSpawnActionLength = 80;      // char[80]
+constexpr std::int32_t kMaxGridCoordinate = 4095;    // MAX_GRIDX - 1
 
 constexpr std::int32_t kSancSlots = 12;
 constexpr std::int32_t kSancGrades = 5;
@@ -70,6 +80,10 @@ enum class PackId
 	Skills,
 	Messages,
 	MobNames,
+	Mobs,
+	Summons,
+	BaseMobs,
+	Spawns,
 	Unknown
 };
 
@@ -100,7 +114,11 @@ constexpr PackId kPackOrder[] =
 	PackId::Items,
 	PackId::Skills,
 	PackId::Messages,
-	PackId::MobNames
+	PackId::MobNames,
+	PackId::Mobs,
+	PackId::Summons,
+	PackId::BaseMobs,
+	PackId::Spawns
 };
 
 bool RequiredFor(PackId id, Process process);
@@ -261,6 +279,114 @@ struct MobNameEntry
 	std::string display;
 };
 
+// STRUCT_SCORE fields, widened to int32 for validation. Byte and short fields
+// are range-checked by the parser before the applier narrows them.
+struct MobScore
+{
+	std::int32_t level = 0;
+	std::int32_t ac = 0;
+	std::int32_t damage = 0;
+	std::int32_t merchant = 0;
+	std::int32_t attack_run = 0;
+	std::int32_t direction = 0;
+	std::int32_t chaos_rate = 0;
+	std::int32_t max_hp = 0;
+	std::int32_t max_mp = 0;
+	std::int32_t hp = 0;
+	std::int32_t mp = 0;
+	std::int32_t str = 0;
+	std::int32_t int_ = 0;
+	std::int32_t dex = 0;
+	std::int32_t con = 0;
+	std::array<std::int32_t, 4> special{};
+};
+
+// One sparse STRUCT_ITEM slot. `effects` mirrors stEffect[3].
+struct MobItem
+{
+	std::int32_t slot = 0;
+	std::int32_t index = 0;
+	std::array<ItemEffect, kMobItemEffects> effects{};
+};
+
+// The effective STRUCT_MOB record shared by the mobs, summons and base_mobs
+// packs. `name` is the lookup/preset name; `mob_name` is the MobName bytes and
+// defaults to `name` when empty.
+struct MobSpec
+{
+	std::string name;
+	std::string mob_name;
+	std::int32_t clan = 0;
+	std::int32_t merchant = 0;
+	std::int32_t guild = 0;
+	std::int32_t mob_class = 0;
+	std::int32_t rsv = 0;
+	std::int32_t quest = 0;
+	std::int32_t coin = 0;
+	std::int64_t exp = 0;
+	std::int32_t spx = 0;
+	std::int32_t spy = 0;
+	MobScore score;
+	std::vector<MobItem> equip;
+	std::vector<MobItem> carry;
+	std::uint32_t learned_skill = 0;
+	std::uint32_t magic = 0;
+	std::int32_t score_bonus = 0;
+	std::int32_t special_bonus = 0;
+	std::int32_t skill_bonus = 0;
+	std::int32_t critical = 0;
+	std::int32_t save_mana = 0;
+	std::array<std::int32_t, 4> skill_bar{};
+	std::int32_t guild_level = 0;
+	std::int32_t regen_hp = 0;
+	std::int32_t regen_mp = 0;
+	std::array<std::int32_t, 4> resist{};
+};
+
+struct MobEntry
+{
+	std::string ns;
+	MobSpec mob;
+};
+
+struct SummonEntry
+{
+	std::int32_t slot = 0;
+	MobSpec mob;
+};
+
+struct BaseMobEntry
+{
+	std::int32_t cls = 0;
+	MobSpec mob;
+};
+
+struct SpawnSegment
+{
+	std::int32_t x = 0;
+	std::int32_t y = 0;
+	std::int32_t range = 0;
+	std::int32_t wait = 0;
+	std::string action;
+};
+
+struct SpawnEntry
+{
+	std::int32_t index = 0;
+	std::int32_t minute_generate = 0;
+	std::int32_t max_mobs = 0;
+	std::int32_t min_group = 0;
+	std::int32_t max_group = 0;
+	std::int32_t route_type = 0;
+	std::int32_t formation = 0;
+	std::string leader;
+	std::string follower;
+	std::vector<SpawnSegment> segments;
+	std::array<std::string, kSpawnActions> fight_action{};
+	std::array<std::string, kSpawnActions> flee_action{};
+	std::array<std::string, kSpawnActions> die_action{};
+};
+
 struct ManifestEntry
 {
 	PackId id = PackId::Unknown;
@@ -286,6 +412,10 @@ struct Snapshot
 	bool has_skills = false;
 	bool has_messages = false;
 	bool has_mob_names = false;
+	bool has_mobs = false;
+	bool has_summons = false;
+	bool has_base_mobs = false;
+	bool has_spawns = false;
 
 	std::vector<EffectEntry> effects;
 	RatesData rates;
@@ -297,6 +427,10 @@ struct Snapshot
 	std::vector<SkillEntry> skills;
 	std::vector<MessageEntry> messages;
 	std::vector<MobNameEntry> mob_names;
+	std::vector<MobEntry> mobs;
+	std::vector<SummonEntry> summons;
+	std::vector<BaseMobEntry> base_mobs;
+	std::vector<SpawnEntry> spawns;
 };
 
 // Salts recorded in client.toml. `present` is false when the migration could

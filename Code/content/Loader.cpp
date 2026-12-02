@@ -96,6 +96,26 @@ void MergePack(PackId id, Snapshot *target, Snapshot *parsed)
 		target->has_mob_names = true;
 		break;
 
+	case PackId::Mobs:
+		target->mobs = std::move(parsed->mobs);
+		target->has_mobs = true;
+		break;
+
+	case PackId::Summons:
+		target->summons = std::move(parsed->summons);
+		target->has_summons = true;
+		break;
+
+	case PackId::BaseMobs:
+		target->base_mobs = std::move(parsed->base_mobs);
+		target->has_base_mobs = true;
+		break;
+
+	case PackId::Spawns:
+		target->spawns = std::move(parsed->spawns);
+		target->has_spawns = true;
+		break;
+
 	case PackId::Unknown:
 		break;
 	}

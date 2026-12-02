@@ -3,6 +3,7 @@
 #include "LegacyApply.h"
 #include "Loader.h"
 #include "Manifest.h"
+#include "Packs.h"
 
 #include <filesystem>
 
@@ -26,6 +27,67 @@ const ManifestEntry *FindGuildEntry()
 	}
 
 	return nullptr;
+}
+
+const ManifestEntry *FindPackEntry(PackId id)
+{
+	for (const ManifestEntry &entry : g_snapshot.manifest)
+	{
+		if (entry.id == id)
+			return &entry;
+	}
+
+	return nullptr;
+}
+
+// Loads one pack into a copy of the snapshot and validates the result. The
+// committed snapshot changes only when loading succeeds.
+bool ReloadPack(PackId id, std::string *error)
+{
+	if (error != nullptr)
+		error->clear();
+
+	if (!g_loaded)
+	{
+		if (error != nullptr)
+			*error = "content has not been loaded";
+
+		return false;
+	}
+
+	const ManifestEntry *entry = FindPackEntry(id);
+
+	if (entry == nullptr)
+	{
+		if (error != nullptr)
+			*error = std::string("manifest has no ") + PackIdName(id)
+				+ " pack";
+
+		return false;
+	}
+
+	Snapshot next = g_snapshot;
+	Diagnostic diagnostic;
+
+	if (!LoadSinglePack(g_pack_root, *entry, g_content.verify_hashes, &next,
+			&diagnostic))
+	{
+		if (error != nullptr)
+			*error = diagnostic.Text();
+
+		return false;
+	}
+
+	if (!ValidateReferences(next, &diagnostic))
+	{
+		if (error != nullptr)
+			*error = diagnostic.Text();
+
+		return false;
+	}
+
+	g_snapshot = std::move(next);
+	return true;
 }
 
 } // namespace
@@ -147,6 +209,16 @@ bool RejectReload(const char *pack, std::string *error)
 	}
 
 	return false;
+}
+
+bool ReloadSpawns(std::string *error)
+{
+	return ReloadPack(PackId::Spawns, error);
+}
+
+bool ReloadBaseMobs(std::string *error)
+{
+	return ReloadPack(PackId::BaseMobs, error);
 }
 
 } // namespace content

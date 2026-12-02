@@ -33,6 +33,12 @@ const std::string &ManifestPath();
 // tables stay in use.
 bool ReloadGuilds(std::string *error);
 
+// Loads and validates one pack from the current manifest, then commits the
+// updated snapshot. On failure the previous snapshot stays in use. The caller
+// applies the committed snapshot to its legacy globals.
+bool ReloadSpawns(std::string *error);
+bool ReloadBaseMobs(std::string *error);
+
 // Boot-only packs reject a reload request with a diagnostic.
 bool RejectReload(const char *pack, std::string *error);
 

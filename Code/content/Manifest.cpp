@@ -53,8 +53,15 @@ bool ParsePackEntry(const toml::table &table, int index,
 
 	if (!ParsePackId(id.c_str(), &entry->id))
 	{
-		std::string accepted = "effects, rates, guilds, init_items, "
-			"level_items, castle_quests";
+		std::string accepted;
+
+		for (PackId candidate : kPackOrder)
+		{
+			if (!accepted.empty())
+				accepted += ", ";
+
+			accepted += PackIdName(candidate);
+		}
 
 		return detail::Fail(diagnostic, id, file, record, "id",
 			"unknown pack id \"" + id + "\"", accepted);

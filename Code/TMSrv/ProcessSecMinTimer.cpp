@@ -2020,29 +2020,8 @@ void ProcessMinTimer()
 		if(pMob[GuildImpostoID[i]].MOB.CurrentScore.Hp <= 0)
 			continue;
 
-		strcpy(temp, "./npc/");
-
-		char name[NAME_LENGTH];
-
-		sprintf(name, "%s", pMob[GuildImpostoID[i]].MOB.MobName);
-
-		for(int j = 0; j < NAME_LENGTH; j++)
-		{
-			if(name[j] == ' ')
-				name[j] = '_';
-		}
-
-		strcat(temp, name);
-
-		platform::File file;
-		bool opened = file.OpenReadWrite(temp);
-		if (!opened)
-		{
-			Log("-system", "fail - save npc imposto file", 0);
-			return;
-		}
-		file.Write((void*)&pMob[GuildImpostoID[i]].MOB, sizeof(pMob[GuildImpostoID[i]].MOB));
-		file.Close();
+		// Mob archetypes are content-pack data; the live guild tax counter is
+		// no longer persisted back to a legacy npc file.
 	}
 
 
