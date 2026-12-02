@@ -189,7 +189,8 @@ TEST_CASE("two migrations of the same tree are byte-identical",
 	for (const char *name : { "manifest.toml", "effects.toml", "rates.toml",
 			"guilds.toml", "init_items.toml", "level_items.toml",
 			"castle_quests.toml", "items.toml", "skills.toml",
-			"messages.toml", "mob_names.toml" })
+			"messages.toml", "mob_names.toml", "mobs.toml", "summons.toml",
+			"base_mobs.toml", "spawns.toml" })
 	{
 		INFO(name);
 		REQUIRE(ReadFile(first.path / name) == ReadFile(second.path / name));

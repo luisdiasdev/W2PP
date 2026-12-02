@@ -104,6 +104,28 @@ affect_resist = 0
 passive = 0
 )";
 
+const char *const kBaseMobsPack = R"([[base_mob]]
+class = 0
+[base_mob.mob]
+[base_mob.mob.score]
+level = 1
+[[base_mob]]
+class = 1
+[base_mob.mob]
+[base_mob.mob.score]
+level = 1
+[[base_mob]]
+class = 2
+[base_mob.mob]
+[base_mob.mob.score]
+level = 1
+[[base_mob]]
+class = 3
+[base_mob.mob]
+[base_mob.mob.score]
+level = 1
+)";
+
 std::string PackEntry(const std::string &packId, const std::string &file,
 	const std::string &text, int records)
 {
@@ -206,6 +228,7 @@ TEST_CASE("a valid manifest loads every required pack",
 	Write(temp.path / "init_items.toml", kInitPack);
 	Write(temp.path / "items.toml", kItemsPack);
 	Write(temp.path / "skills.toml", kSkillsPack);
+	Write(temp.path / "base_mobs.toml", kBaseMobsPack);
 
 	std::string manifest = "content_version = 1\n\n"
 		+ PackEntry("effects", "effects.toml", kEffectsPack, 1);
@@ -217,6 +240,8 @@ TEST_CASE("a valid manifest loads every required pack",
 	manifest += PackEntry("items", "items.toml", kItemsPack, 1);
 	manifest += "\n";
 	manifest += PackEntry("skills", "skills.toml", kSkillsPack, 1);
+	manifest += "\n";
+	manifest += PackEntry("base_mobs", "base_mobs.toml", kBaseMobsPack, 4);
 	Write(temp.path / "manifest.toml", manifest);
 
 	content::Snapshot snapshot;
@@ -230,9 +255,11 @@ TEST_CASE("a valid manifest loads every required pack",
 	REQUIRE(snapshot.has_init_items);
 	REQUIRE(snapshot.has_items);
 	REQUIRE(snapshot.has_skills);
+	REQUIRE(snapshot.has_base_mobs);
 	REQUIRE(snapshot.effects.size() == 1);
 	REQUIRE(snapshot.items.size() == 1);
 	REQUIRE(snapshot.skills.size() == 1);
+	REQUIRE(snapshot.base_mobs.size() == 4);
 }
 
 TEST_CASE("hash verification accepts the matching pack and rejects a change",
@@ -244,13 +271,15 @@ TEST_CASE("hash verification accepts the matching pack and rejects a change",
 	Write(temp.path / "init_items.toml", kInitPack);
 	Write(temp.path / "items.toml", kItemsPack);
 	Write(temp.path / "skills.toml", kSkillsPack);
+	Write(temp.path / "base_mobs.toml", kBaseMobsPack);
 
 	std::string manifest = "content_version = 1\n\n"
 		+ PackEntry("effects", "effects.toml", kEffectsPack, 1)
 		+ "\n" + PackEntry("guilds", "guilds.toml", kGuildsPack, 1)
 		+ "\n" + PackEntry("init_items", "init_items.toml", kInitPack, 1)
 		+ "\n" + PackEntry("items", "items.toml", kItemsPack, 1)
-		+ "\n" + PackEntry("skills", "skills.toml", kSkillsPack, 1);
+		+ "\n" + PackEntry("skills", "skills.toml", kSkillsPack, 1)
+		+ "\n" + PackEntry("base_mobs", "base_mobs.toml", kBaseMobsPack, 4);
 	Write(temp.path / "manifest.toml", manifest);
 
 	content::Snapshot snapshot;
@@ -337,6 +366,7 @@ TEST_CASE("a missing item reference names the record and the item",
 	Write(temp.path / "guilds.toml", kGuildsPack);
 	Write(temp.path / "items.toml", kItemsPack);
 	Write(temp.path / "skills.toml", kSkillsPack);
+	Write(temp.path / "base_mobs.toml", kBaseMobsPack);
 	Write(temp.path / "init_items.toml", R"([[item]]
 ordinal = 0
 index = 999
@@ -351,7 +381,8 @@ rotate = 0
 		+ "\n" + PackEntry("init_items", "init_items.toml", "[[item]]\n"
 			"ordinal = 0\nindex = 999\nx = 10\ny = 20\nrotate = 0\n", 1)
 		+ "\n" + PackEntry("items", "items.toml", kItemsPack, 1)
-		+ "\n" + PackEntry("skills", "skills.toml", kSkillsPack, 1);
+		+ "\n" + PackEntry("skills", "skills.toml", kSkillsPack, 1)
+		+ "\n" + PackEntry("base_mobs", "base_mobs.toml", kBaseMobsPack, 4);
 	Write(temp.path / "manifest.toml", manifest);
 
 	content::Snapshot snapshot;

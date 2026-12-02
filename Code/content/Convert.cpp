@@ -2,6 +2,7 @@
 
 #include "Loader.h"
 #include "Manifest.h"
+#include "MobFile.h"
 #include "Packs.h"
 #include "Serialize.h"
 #include "Sha256.h"
@@ -164,6 +165,10 @@ struct ConvertContext
 	bool skills = false;
 	bool messages = false;
 	bool mob_names = false;
+	bool mobs = false;
+	bool summons = false;
+	bool base_mobs = false;
+	bool spawns = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -1900,6 +1905,612 @@ void ConvertMobNames(const std::string &sourceRoot, ConvertContext *context)
 }
 
 // ---------------------------------------------------------------------------
+// Mob, summon, base-mob and spawn files
+// ---------------------------------------------------------------------------
+
+// Mirrors CNPCSummon::Initialize; slots 40-49 stay empty.
+const char *const kSummonOrder[kMaxSummonSlots] =
+{
+	"Condor", "Javali", "Lobo", "Urso", "Tigre", "Gorila", "Dragao_Negro",
+	"Succubus", "Porco", "Javali_", "Porco", "Javali", "Lobo",
+	"Dragao_menor", "Urso", "Dente_de_Sabre", "Sem_Sela_N", "Fantasma_N",
+	"Leve_N", "Equip_N", "Andaluz_N", "Sem_Sela_B", "Fantasma_B", "Leve_B",
+	"Equip_B", "Andaluz_B", "Fenrir", "Dragao", "FenrirSombra",
+	"Tigre_de_Fogo", "Dragao_Vermelho", "Unicornio", "Pegasus", "Unisus",
+	"Grifo", "Hipogrifo", "Grifo_Sangrento", "Svadilfire", "Sleipnir",
+	"Pantera_Negra", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+	nullptr, nullptr, nullptr, nullptr
+};
+
+bool ReadBinaryFile(const std::string &path, std::string *bytes)
+{
+	std::ifstream stream(path, std::ios::binary);
+
+	if (!stream)
+		return false;
+
+	std::ostringstream buffer;
+	buffer << stream.rdbuf();
+	*bytes = buffer.str();
+	return true;
+}
+
+bool ReadLegacyMob(const std::string &path, const std::string &name,
+	MobSpec *spec, std::string *sizeError)
+{
+	std::string bytes;
+
+	if (!ReadBinaryFile(path, &bytes))
+	{
+		*sizeError = "cannot read the mob record";
+		return false;
+	}
+
+	return ReadLegacyMobSpec(bytes, name, spec, sizeError);
+}
+
+std::string MobFileOf(const std::string &directory, const std::string &name)
+{
+	return directory + "/" + name;
+}
+
+bool ValidMobFileName(const std::string &name)
+{
+	return !name.empty()
+		&& static_cast<std::int32_t>(name.size()) < kMobNameLength;
+}
+
+struct ConvertedMob
+{
+	std::string bytes;
+	MobSpec spec;
+};
+
+void SanitizeMobItems(MobSpec *spec, ConvertContext *context,
+	const std::string &file, const std::string &record)
+{
+	if (spec->exp < 0)
+	{
+		Add(context->result, file, record, "defaulted",
+			"experience " + std::to_string(spec->exp)
+				+ " is negative and was cleared");
+		spec->exp = 0;
+	}
+
+	const std::pair<const char *, std::vector<MobItem> *> lists[] =
+	{
+		{ "equip", &spec->equip },
+		{ "carry", &spec->carry }
+	};
+
+	for (const auto &list : lists)
+	{
+		std::vector<MobItem> &items = *list.second;
+
+		for (auto item = items.begin(); item != items.end();)
+		{
+			if (item->index >= 0 && item->index <= kMaxItemIndex)
+			{
+				++item;
+				continue;
+			}
+
+			Add(context->result, file, record, "defaulted",
+				std::string(list.first) + " slot " + std::to_string(item->slot)
+					+ " item index " + std::to_string(item->index)
+					+ " is outside the item table and was cleared");
+			item = items.erase(item);
+		}
+	}
+}
+
+void ConvertMobDirectory(const std::string &sourceRoot, const char *dirname,
+	const char *ns, std::map<std::string, ConvertedMob> *mobs,
+	ConvertContext *context)
+{
+	const std::string root = ResolvePath(sourceRoot, dirname);
+	std::error_code code;
+
+	if (!std::filesystem::is_directory(root, code))
+	{
+		Add(context->result, dirname, std::string(), "defaulted",
+			std::string("legacy ") + dirname + " directory is absent");
+		return;
+	}
+
+	std::vector<std::string> names;
+
+	for (const std::filesystem::directory_entry &entry :
+		std::filesystem::directory_iterator(root, code))
+	{
+		if (code)
+			break;
+
+		if (!entry.is_regular_file())
+			continue;
+
+		names.push_back(entry.path().filename().string());
+	}
+
+	std::sort(names.begin(), names.end());
+
+	for (const std::string &name : names)
+	{
+		const std::string file = MobFileOf(dirname, name);
+
+		if (!ValidMobFileName(name))
+		{
+			Add(context->result, file, name, "rejected",
+				"mob name is longer than "
+					+ std::to_string(kMobNameLength - 1) + " bytes");
+			continue;
+		}
+
+		const std::string path = ResolvePath(sourceRoot, file);
+		std::string bytes;
+
+		if (!ReadBinaryFile(path, &bytes))
+		{
+			Add(context->result, file, name, "rejected",
+				"cannot read the mob record");
+			continue;
+		}
+
+		ConvertedMob converted;
+		converted.bytes = bytes;
+		std::string parseError;
+
+		if (!ReadLegacyMobSpec(bytes, name, &converted.spec, &parseError))
+		{
+			Add(context->result, file, name, "rejected", parseError);
+			continue;
+		}
+
+		// ReadMob restores the preset name, so the effective MobName is the
+		// key rather than the bytes stored in the file.
+		converted.spec.mob_name = name;
+		SanitizeMobItems(&converted.spec, context, file, name);
+
+		auto existing = mobs->find(name);
+
+		if (existing == mobs->end())
+		{
+			mobs->emplace(name, std::move(converted));
+			Add(context->result, file, name, "mapped",
+				std::string("mob ") + ns + "/" + name);
+			continue;
+		}
+
+		if (existing->second.bytes == bytes)
+		{
+			Add(context->result, file, name, "defaulted",
+				"identical duplicate of another directory was merged");
+			continue;
+		}
+
+		Add(context->result, file, name, "rejected",
+			"Boss/boss collision: the same name has different bytes in "
+				"another directory");
+	}
+}
+
+void ConvertMobs(const std::string &sourceRoot, ConvertContext *context)
+{
+	std::map<std::string, ConvertedMob> npc;
+	std::map<std::string, ConvertedMob> boss;
+
+	ConvertMobDirectory(sourceRoot, "npc", "npc", &npc, context);
+	ConvertMobDirectory(sourceRoot, "Boss", "boss", &boss, context);
+	ConvertMobDirectory(sourceRoot, "boss", "boss", &boss, context);
+
+	std::vector<MobEntry> mobs;
+
+	for (auto &entry : npc)
+	{
+		MobEntry parsed;
+		parsed.ns = "npc";
+		parsed.mob = std::move(entry.second.spec);
+		mobs.push_back(std::move(parsed));
+	}
+
+	for (auto &entry : boss)
+	{
+		MobEntry parsed;
+		parsed.ns = "boss";
+		parsed.mob = std::move(entry.second.spec);
+		mobs.push_back(std::move(parsed));
+	}
+
+	std::sort(mobs.begin(), mobs.end(),
+		[](const MobEntry &left, const MobEntry &right)
+		{
+			return std::tie(left.ns, left.mob.name)
+				< std::tie(right.ns, right.mob.name);
+		});
+
+	context->result->snapshot.mobs = std::move(mobs);
+	context->result->snapshot.has_mobs = true;
+	context->mobs = true;
+}
+
+void ConvertSummons(const std::string &sourceRoot, ConvertContext *context)
+{
+	const std::string file = "BaseSummon";
+
+	if (!std::filesystem::is_directory(ResolvePath(sourceRoot, file)))
+	{
+		Add(context->result, file, std::string(), "defaulted",
+			"legacy BaseSummon directory is absent; all slots stay empty");
+		context->result->snapshot.has_summons = true;
+		context->summons = true;
+		return;
+	}
+
+	std::vector<SummonEntry> summons;
+
+	for (std::int32_t slot = 0; slot < 40; ++slot)
+	{
+		const std::string name = kSummonOrder[slot];
+		const std::string path = ResolvePath(sourceRoot,
+			MobFileOf(file, name));
+		std::string sizeError;
+		SummonEntry entry;
+		entry.slot = slot;
+
+		if (!std::filesystem::exists(path))
+		{
+			Add(context->result, MobFileOf(file, name), name, "defaulted",
+				"summon slot " + std::to_string(slot)
+					+ " has no legacy record and stays empty");
+			continue;
+		}
+
+		if (!ReadLegacyMob(path, name, &entry.mob, &sizeError))
+		{
+			Add(context->result, MobFileOf(file, name), name, "rejected",
+				sizeError);
+			continue;
+		}
+
+		entry.mob.mob_name = name;
+		SanitizeMobItems(&entry.mob, context, MobFileOf(file, name), name);
+		summons.push_back(std::move(entry));
+		Add(context->result, MobFileOf(file, name), name, "mapped",
+			"summon slot " + std::to_string(slot));
+	}
+
+	context->result->snapshot.summons = std::move(summons);
+	context->result->snapshot.has_summons = true;
+	context->summons = true;
+}
+
+void ConvertBaseMobs(const std::string &sourceRoot, ConvertContext *context)
+{
+	const std::string dirname = "BaseMob";
+	const std::string root = ResolvePath(sourceRoot, dirname);
+
+	if (!std::filesystem::is_directory(root))
+	{
+		Add(context->result, dirname, std::string(), "defaulted",
+			"legacy BaseMob directory is absent; the pack has no base mobs");
+		return;
+	}
+
+	struct BaseFile
+	{
+		const char *name;
+		std::int32_t cls;
+	};
+
+	const BaseFile files[] =
+	{
+		{ "TK", 0 },
+		{ "FM", 1 },
+		{ "BM", 2 },
+		{ "HT", 3 }
+	};
+
+	std::vector<BaseMobEntry> baseMobs;
+
+	for (const BaseFile &file : files)
+	{
+		const std::string relative = MobFileOf(dirname, file.name);
+		std::string sizeError;
+		BaseMobEntry entry;
+		entry.cls = file.cls;
+
+		if (!ReadLegacyMob(ResolvePath(sourceRoot, relative), std::string(),
+				&entry.mob, &sizeError))
+		{
+			Add(context->result, relative, file.name, "rejected", sizeError);
+			continue;
+		}
+
+		SanitizeMobItems(&entry.mob, context, relative, file.name);
+		baseMobs.push_back(std::move(entry));
+		Add(context->result, relative, file.name, "mapped",
+			"base class " + std::to_string(file.cls));
+	}
+
+	context->result->snapshot.base_mobs = std::move(baseMobs);
+	context->result->snapshot.has_base_mobs = true;
+	context->base_mobs = true;
+}
+
+bool ParseSpawnInt(const std::vector<std::string> &tokens, std::int32_t *value)
+{
+	if (tokens.size() < 2)
+		return false;
+
+	std::int64_t parsed = 0;
+
+	if (!ParseInt(tokens[1], &parsed))
+		return false;
+
+	*value = static_cast<std::int32_t>(parsed);
+	return true;
+}
+
+std::string LowerAscii(const std::string &text)
+{
+	std::string out = text;
+
+	for (char &character : out)
+	{
+		const unsigned char byte = static_cast<unsigned char>(character);
+
+		if (byte >= 'A' && byte <= 'Z')
+			character = static_cast<char>(byte - 'A' + 'a');
+	}
+
+	return out;
+}
+
+// Windows ignores trailing dots and spaces in file names, so a legacy
+// NPCGener reference such as "Cap.Explor." resolves to "Cap.Explor". Map it to
+// the exact pack key, which is what the runtime looks up.
+std::string TrimReference(const std::string &text)
+{
+	std::size_t end = text.size();
+
+	while (end > 0 && (text[end - 1] == '.' || text[end - 1] == ' '))
+		--end;
+
+	return text.substr(0, end);
+}
+
+std::string ResolveNpcName(const std::string &value,
+	const Snapshot &snapshot)
+{
+	for (const MobEntry &mob : snapshot.mobs)
+	{
+		if (mob.ns == "npc" && mob.mob.name == value)
+			return value;
+	}
+
+	const std::string needle = LowerAscii(TrimReference(value));
+
+	for (const MobEntry &mob : snapshot.mobs)
+	{
+		if (mob.ns != "npc")
+			continue;
+
+		if (LowerAscii(TrimReference(mob.mob.name)) == needle)
+			return mob.mob.name;
+	}
+
+	return value;
+}
+
+SpawnSegment &SpawnSegmentAt(SpawnEntry *spawn, std::size_t index)
+{
+	while (spawn->segments.size() <= index)
+		spawn->segments.push_back(SpawnSegment());
+
+	return spawn->segments[index];
+}
+
+void ConvertSpawns(const std::string &sourceRoot, ConvertContext *context)
+{
+	const std::string file = "NPCGener.txt";
+	const std::string path = ResolvePath(sourceRoot, file);
+	std::string text;
+
+	if (!ReadText(path, &text))
+	{
+		Add(context->result, file, std::string(), "defaulted",
+			"legacy spawn file is absent; the pack has no spawns");
+		context->result->snapshot.has_spawns = true;
+		context->spawns = true;
+		return;
+	}
+
+	std::vector<SpawnEntry> spawns;
+	SpawnEntry current;
+	bool active = false;
+
+	for (const std::string &line : Lines(text))
+	{
+		if (line.empty())
+			continue;
+
+		if (line[0] == '/')
+			continue;
+
+		if (line[0] == '#')
+		{
+			if (active)
+				spawns.push_back(current);
+
+			current = SpawnEntry();
+			current.index = static_cast<std::int32_t>(spawns.size());
+			active = true;
+			continue;
+		}
+
+		if (!active)
+			continue;
+
+		const std::vector<std::string> tokens = Tokens(line);
+
+		if (tokens.size() < 2)
+			continue;
+
+		std::string field = tokens[0];
+
+		if (!field.empty() && field.back() == ':')
+			field.pop_back();
+
+		const std::string &value = tokens[1];
+
+		if (field == "MinuteGenerate")
+			ParseSpawnInt(tokens, &current.minute_generate);
+		else if (field == "MaxNumMob")
+			ParseSpawnInt(tokens, &current.max_mobs);
+		else if (field == "MinGroup")
+			ParseSpawnInt(tokens, &current.min_group);
+		else if (field == "MaxGroup")
+			ParseSpawnInt(tokens, &current.max_group);
+		else if (field == "RouteType")
+			ParseSpawnInt(tokens, &current.route_type);
+		else if (field == "Formation")
+			ParseSpawnInt(tokens, &current.formation);
+		else if (field == "Leader")
+		{
+			if (value != "0")
+			{
+				current.leader = ResolveNpcName(value,
+					context->result->snapshot);
+
+				if (current.leader != value)
+				{
+					Add(context->result, file, line, "defaulted",
+						"leader \"" + value + "\" resolved to \""
+							+ current.leader + "\"");
+				}
+
+				if (static_cast<std::int32_t>(current.leader.size())
+					>= kMobNameLength)
+				{
+					Add(context->result, file, line, "rejected",
+						"leader name is longer than "
+							+ std::to_string(kMobNameLength - 1) + " bytes");
+				}
+			}
+		}
+		else if (field == "Follower")
+		{
+			if (value != "0")
+			{
+				current.follower = ResolveNpcName(value,
+					context->result->snapshot);
+
+				if (current.follower != value)
+				{
+					Add(context->result, file, line, "defaulted",
+						"follower \"" + value + "\" resolved to \""
+							+ current.follower + "\"");
+				}
+
+				if (static_cast<std::int32_t>(current.follower.size())
+					>= kMobNameLength)
+				{
+					Add(context->result, file, line, "rejected",
+						"follower name is longer than "
+							+ std::to_string(kMobNameLength - 1) + " bytes");
+				}
+			}
+		}
+		else if (field == "StartWait")
+		{
+			ParseSpawnInt(tokens, &SpawnSegmentAt(&current, 0).wait);
+		}
+		else if (field == "StartRange")
+		{
+			ParseSpawnInt(tokens, &SpawnSegmentAt(&current, 0).range);
+		}
+		else if (field == "StartX")
+		{
+			ParseSpawnInt(tokens, &SpawnSegmentAt(&current, 0).x);
+		}
+		else if (field == "StartY")
+		{
+			ParseSpawnInt(tokens, &SpawnSegmentAt(&current, 0).y);
+		}
+		else if (field == "DestWait")
+		{
+			ParseSpawnInt(tokens, &SpawnSegmentAt(&current, 4).wait);
+		}
+		else if (field == "DestRange")
+		{
+			ParseSpawnInt(tokens, &SpawnSegmentAt(&current, 4).range);
+		}
+		else if (field == "DestX")
+		{
+			ParseSpawnInt(tokens, &SpawnSegmentAt(&current, 4).x);
+		}
+		else if (field == "DestY")
+		{
+			ParseSpawnInt(tokens, &SpawnSegmentAt(&current, 4).y);
+		}
+		else if (field.size() == 13 && field.compare(0, 8, "Segment") == 0)
+		{
+			// Segment<N>Range|X|Y|Wait
+			const char digit = field[8];
+
+			if (digit >= '1' && digit <= '3')
+			{
+				const std::size_t index = static_cast<std::size_t>(
+					digit - '0');
+				const std::string part = field.substr(9);
+
+				if (part == "Range")
+					ParseSpawnInt(tokens, &SpawnSegmentAt(&current,
+						index).range);
+				else if (part == "X")
+					ParseSpawnInt(tokens, &SpawnSegmentAt(&current,
+						index).x);
+				else if (part == "Y")
+					ParseSpawnInt(tokens, &SpawnSegmentAt(&current,
+						index).y);
+				else if (part == "Wait")
+					ParseSpawnInt(tokens, &SpawnSegmentAt(&current,
+						index).wait);
+			}
+		}
+		else if (field == "StartAction")
+		{
+			SpawnSegmentAt(&current, 0).action = value;
+		}
+		else if (field == "Segment1Action")
+		{
+			SpawnSegmentAt(&current, 1).action = value;
+		}
+		else if (field == "Segment2Action")
+		{
+			SpawnSegmentAt(&current, 2).action = value;
+		}
+		else if (field == "Segment3Action")
+		{
+			SpawnSegmentAt(&current, 3).action = value;
+		}
+	}
+
+	if (active)
+		spawns.push_back(current);
+
+	for (const SpawnEntry &spawn : spawns)
+	{
+		Add(context->result, file, "index " + std::to_string(spawn.index),
+			"mapped", "spawn generator");
+	}
+
+	context->result->snapshot.spawns = std::move(spawns);
+	context->result->snapshot.has_spawns = true;
+	context->spawns = true;
+}
+
+// ---------------------------------------------------------------------------
 // Verification helpers
 // ---------------------------------------------------------------------------
 
@@ -1956,6 +2567,236 @@ bool CompareItem(std::string *error, const std::string &table,
 
 	return true;
 }
+
+bool CompareMob(std::string *error, const std::string &table,
+	const std::string &record, const MobSpec &legacy, const MobSpec &pack)
+{
+	if (legacy.name != pack.name)
+		return Mismatch(error, table, record + ".name", legacy.name,
+			pack.name);
+
+	if (legacy.mob_name != pack.mob_name)
+		return Mismatch(error, table, record + ".mob_name", legacy.mob_name,
+			pack.mob_name);
+
+	const struct
+	{
+		const char *field;
+		std::int32_t left;
+		std::int32_t right;
+	} scalars[] =
+	{
+		{ "clan", legacy.clan, pack.clan },
+		{ "merchant", legacy.merchant, pack.merchant },
+		{ "guild", legacy.guild, pack.guild },
+		{ "class", legacy.mob_class, pack.mob_class },
+		{ "rsv", legacy.rsv, pack.rsv },
+		{ "quest", legacy.quest, pack.quest },
+		{ "coin", legacy.coin, pack.coin },
+		{ "spx", legacy.spx, pack.spx },
+		{ "spy", legacy.spy, pack.spy },
+		{ "learned_skill", static_cast<std::int32_t>(legacy.learned_skill),
+			static_cast<std::int32_t>(pack.learned_skill) },
+		{ "magic", static_cast<std::int32_t>(legacy.magic),
+			static_cast<std::int32_t>(pack.magic) },
+		{ "score_bonus", legacy.score_bonus, pack.score_bonus },
+		{ "special_bonus", legacy.special_bonus, pack.special_bonus },
+		{ "skill_bonus", legacy.skill_bonus, pack.skill_bonus },
+		{ "critical", legacy.critical, pack.critical },
+		{ "save_mana", legacy.save_mana, pack.save_mana },
+		{ "guild_level", legacy.guild_level, pack.guild_level },
+		{ "regen_hp", legacy.regen_hp, pack.regen_hp },
+		{ "regen_mp", legacy.regen_mp, pack.regen_mp }
+	};
+
+	for (const auto &scalar : scalars)
+	{
+		if (scalar.left != scalar.right)
+			return Mismatch(error, table, record + "." + scalar.field,
+				std::to_string(scalar.left), std::to_string(scalar.right));
+	}
+
+	if (legacy.exp != pack.exp)
+		return Mismatch(error, table, record + ".exp",
+			std::to_string(legacy.exp), std::to_string(pack.exp));
+
+	const struct
+	{
+		const char *field;
+		std::int32_t left;
+		std::int32_t right;
+	} score[] =
+	{
+		{ "level", legacy.score.level, pack.score.level },
+		{ "ac", legacy.score.ac, pack.score.ac },
+		{ "damage", legacy.score.damage, pack.score.damage },
+		{ "merchant", legacy.score.merchant, pack.score.merchant },
+		{ "attack_run", legacy.score.attack_run, pack.score.attack_run },
+		{ "direction", legacy.score.direction, pack.score.direction },
+		{ "chaos_rate", legacy.score.chaos_rate, pack.score.chaos_rate },
+		{ "max_hp", legacy.score.max_hp, pack.score.max_hp },
+		{ "max_mp", legacy.score.max_mp, pack.score.max_mp },
+		{ "hp", legacy.score.hp, pack.score.hp },
+		{ "mp", legacy.score.mp, pack.score.mp },
+		{ "str", legacy.score.str, pack.score.str },
+		{ "int", legacy.score.int_, pack.score.int_ },
+		{ "dex", legacy.score.dex, pack.score.dex },
+		{ "con", legacy.score.con, pack.score.con }
+	};
+
+	for (const auto &field : score)
+	{
+		if (field.left != field.right)
+			return Mismatch(error, table,
+				record + ".score." + field.field,
+				std::to_string(field.left), std::to_string(field.right));
+	}
+
+	if (!CompareArray(error, table, record + ".score.special",
+			legacy.score.special, pack.score.special)
+		|| !CompareArray(error, table, record + ".skill_bar",
+			legacy.skill_bar, pack.skill_bar)
+		|| !CompareArray(error, table, record + ".resist", legacy.resist,
+			pack.resist))
+		return false;
+
+	const std::pair<const char *, const std::vector<MobItem> *> slots[] =
+	{
+		{ "equip", &legacy.equip },
+		{ "carry", &legacy.carry }
+	};
+
+	const std::pair<const char *, const std::vector<MobItem> *> packSlots[] =
+	{
+		{ "equip", &pack.equip },
+		{ "carry", &pack.carry }
+	};
+
+	for (std::size_t s = 0; s < 2; ++s)
+	{
+		if (slots[s].second->size() != packSlots[s].second->size())
+			return Mismatch(error, table,
+				record + "." + slots[s].first,
+				std::to_string(slots[s].second->size()),
+				std::to_string(packSlots[s].second->size()));
+
+		for (std::size_t i = 0; i < slots[s].second->size(); ++i)
+		{
+			const MobItem &left = (*slots[s].second)[i];
+			const MobItem &right = (*packSlots[s].second)[i];
+			const std::string item = record + "." + slots[s].first + "["
+				+ std::to_string(i) + "]";
+
+			if (left.slot != right.slot)
+				return Mismatch(error, table, item + ".slot",
+					std::to_string(left.slot), std::to_string(right.slot));
+
+			if (left.index != right.index)
+				return Mismatch(error, table, item + ".index",
+					std::to_string(left.index),
+					std::to_string(right.index));
+
+			for (std::size_t e = 0; e < left.effects.size(); ++e)
+			{
+				if (left.effects[e].effect != right.effects[e].effect
+					|| left.effects[e].value != right.effects[e].value)
+					return Mismatch(error, table,
+						item + ".effects[" + std::to_string(e) + "]",
+						std::to_string(left.effects[e].effect) + ":"
+							+ std::to_string(left.effects[e].value),
+						std::to_string(right.effects[e].effect) + ":"
+							+ std::to_string(right.effects[e].value));
+			}
+		}
+	}
+
+	return true;
+}
+
+bool CompareStringArray(std::string *error, const std::string &table,
+	const std::string &field, const std::string &legacy,
+	const std::string &pack)
+{
+	return legacy == pack ? true
+		: Mismatch(error, table, field, legacy, pack);
+}
+
+bool CompareSpawn(std::string *error, const SpawnEntry &legacy,
+	const SpawnEntry &pack, const std::string &record)
+{
+	const struct
+	{
+		const char *field;
+		std::int32_t left;
+		std::int32_t right;
+	} scalars[] =
+	{
+		{ "minute_generate", legacy.minute_generate,
+			pack.minute_generate },
+		{ "max_mobs", legacy.max_mobs, pack.max_mobs },
+		{ "min_group", legacy.min_group, pack.min_group },
+		{ "max_group", legacy.max_group, pack.max_group },
+		{ "route_type", legacy.route_type, pack.route_type },
+		{ "formation", legacy.formation, pack.formation }
+	};
+
+	for (const auto &field : scalars)
+	{
+		if (field.left != field.right)
+			return Mismatch(error, "spawns", record + "." + field.field,
+				std::to_string(field.left), std::to_string(field.right));
+	}
+
+	if (!CompareStringArray(error, "spawns", record + ".leader",
+			legacy.leader, pack.leader)
+		|| !CompareStringArray(error, "spawns", record + ".follower",
+			legacy.follower, pack.follower))
+		return false;
+
+	if (legacy.segments.size() != pack.segments.size())
+		return Mismatch(error, "spawns", record + ".segments",
+			std::to_string(legacy.segments.size()),
+			std::to_string(pack.segments.size()));
+
+	for (std::size_t i = 0; i < legacy.segments.size(); ++i)
+	{
+		const SpawnSegment &left = legacy.segments[i];
+		const SpawnSegment &right = pack.segments[i];
+		const std::string segment = record + ".segment["
+			+ std::to_string(i) + "]";
+
+		if (left.x != right.x || left.y != right.y
+			|| left.range != right.range || left.wait != right.wait)
+			return Mismatch(error, "spawns", segment,
+				std::to_string(left.x) + "," + std::to_string(left.y) + ","
+					+ std::to_string(left.range) + ","
+					+ std::to_string(left.wait),
+				std::to_string(right.x) + "," + std::to_string(right.y) + ","
+					+ std::to_string(right.range) + ","
+					+ std::to_string(right.wait));
+
+		if (!CompareStringArray(error, "spawns", segment + ".action",
+				left.action, right.action))
+			return false;
+	}
+
+	for (std::size_t i = 0; i < kSpawnActions; ++i)
+	{
+		const std::string action = record + ".action["
+			+ std::to_string(i) + "]";
+
+		if (!CompareStringArray(error, "spawns", action + ".fight",
+				legacy.fight_action[i], pack.fight_action[i])
+			|| !CompareStringArray(error, "spawns", action + ".flee",
+				legacy.flee_action[i], pack.flee_action[i])
+			|| !CompareStringArray(error, "spawns", action + ".die",
+				legacy.die_action[i], pack.die_action[i]))
+			return false;
+	}
+
+	return true;
+}
+
 
 bool CompareSnapshots(const Snapshot &legacy, const Snapshot &pack,
 	std::string *error)
@@ -2341,6 +3182,93 @@ bool CompareSnapshots(const Snapshot &legacy, const Snapshot &pack,
 				left.display, right.display);
 	}
 
+	if (legacy.mobs.size() != pack.mobs.size())
+	{
+		return Mismatch(error, "mobs", "records",
+			std::to_string(legacy.mobs.size()),
+			std::to_string(pack.mobs.size()));
+	}
+
+	for (std::size_t i = 0; i < legacy.mobs.size(); ++i)
+	{
+		const MobEntry &left = legacy.mobs[i];
+		const MobEntry &right = pack.mobs[i];
+		const std::string record = "record[" + std::to_string(i) + "]";
+
+		if (left.ns != right.ns || left.mob.name != right.mob.name)
+			return Mismatch(error, "mobs", record + ".key",
+				left.ns + "/" + left.mob.name,
+				right.ns + "/" + right.mob.name);
+
+		if (!CompareMob(error, "mobs", record, left.mob, right.mob))
+			return false;
+	}
+
+	if (legacy.summons.size() != pack.summons.size())
+	{
+		return Mismatch(error, "summons", "records",
+			std::to_string(legacy.summons.size()),
+			std::to_string(pack.summons.size()));
+	}
+
+	for (std::size_t i = 0; i < legacy.summons.size(); ++i)
+	{
+		const SummonEntry &left = legacy.summons[i];
+		const SummonEntry &right = pack.summons[i];
+		const std::string record = "slot " + std::to_string(left.slot);
+
+		if (left.slot != right.slot)
+			return Mismatch(error, "summons", record + ".slot",
+				std::to_string(left.slot), std::to_string(right.slot));
+
+		if (!CompareMob(error, "summons", record, left.mob, right.mob))
+			return false;
+	}
+
+	if (legacy.has_base_mobs || pack.has_base_mobs)
+	{
+		if (legacy.base_mobs.size() != pack.base_mobs.size())
+			return Mismatch(error, "base_mobs", "records",
+				std::to_string(legacy.base_mobs.size()),
+				std::to_string(pack.base_mobs.size()));
+
+		for (std::size_t i = 0; i < legacy.base_mobs.size(); ++i)
+		{
+			const BaseMobEntry &left = legacy.base_mobs[i];
+			const BaseMobEntry &right = pack.base_mobs[i];
+			const std::string record = "class "
+				+ std::to_string(left.cls);
+
+			if (left.cls != right.cls)
+				return Mismatch(error, "base_mobs", record + ".class",
+					std::to_string(left.cls), std::to_string(right.cls));
+
+			if (!CompareMob(error, "base_mobs", record, left.mob, right.mob))
+				return false;
+		}
+	}
+
+	if (legacy.spawns.size() != pack.spawns.size())
+	{
+		return Mismatch(error, "spawns", "records",
+			std::to_string(legacy.spawns.size()),
+			std::to_string(pack.spawns.size()));
+	}
+
+	for (std::size_t i = 0; i < legacy.spawns.size(); ++i)
+	{
+		const SpawnEntry &left = legacy.spawns[i];
+		const SpawnEntry &right = pack.spawns[i];
+		const std::string record = "index " + std::to_string(left.index);
+
+		if (left.index != right.index)
+			return Mismatch(error, "spawns", record + ".index",
+				std::to_string(left.index), std::to_string(right.index));
+
+		if (!CompareSpawn(error, left, right, record))
+			return false;
+	}
+
 	return true;
 }
 
@@ -2387,7 +3315,11 @@ const PackFile kPackFiles[] =
 	{ PackId::Items, "items.toml" },
 	{ PackId::Skills, "skills.toml" },
 	{ PackId::Messages, "messages.toml" },
-	{ PackId::MobNames, "mob_names.toml" }
+	{ PackId::MobNames, "mob_names.toml" },
+	{ PackId::Mobs, "mobs.toml" },
+	{ PackId::Summons, "summons.toml" },
+	{ PackId::BaseMobs, "base_mobs.toml" },
+	{ PackId::Spawns, "spawns.toml" }
 };
 
 bool Present(const Snapshot &snapshot, PackId id)
@@ -2404,6 +3336,10 @@ bool Present(const Snapshot &snapshot, PackId id)
 	case PackId::Skills: return snapshot.has_skills;
 	case PackId::Messages: return snapshot.has_messages;
 	case PackId::MobNames: return snapshot.has_mob_names;
+	case PackId::Mobs: return snapshot.has_mobs;
+	case PackId::Summons: return snapshot.has_summons;
+	case PackId::BaseMobs: return snapshot.has_base_mobs;
+	case PackId::Spawns: return snapshot.has_spawns;
 	case PackId::Unknown: break;
 	}
 
@@ -2416,6 +3352,13 @@ std::vector<std::string> Consumers(PackId id)
 		|| id == PackId::InitItems || id == PackId::Items
 		|| id == PackId::Skills)
 		return { "dbsrv", "tmsrv" };
+
+	if (id == PackId::Mobs || id == PackId::Summons
+		|| id == PackId::Spawns)
+		return { "tmsrv" };
+
+	if (id == PackId::BaseMobs)
+		return { "dbsrv" };
 
 	return { "tmsrv" };
 }
@@ -2441,6 +3384,10 @@ bool ConvertLegacy(const std::string &sourceRoot, ConvertResult *result)
 	ConvertSkills(sourceRoot, &context);
 	ConvertMessages(sourceRoot, &context);
 	ConvertMobNames(sourceRoot, &context);
+	ConvertMobs(sourceRoot, &context);
+	ConvertSummons(sourceRoot, &context);
+	ConvertBaseMobs(sourceRoot, &context);
+	ConvertSpawns(sourceRoot, &context);
 
 	result->snapshot.manifest_path = ResolvePath(sourceRoot, "content");
 	result->ok = result->rejected == 0;

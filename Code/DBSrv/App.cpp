@@ -22,6 +22,8 @@
 #include "../config/RuntimeSettings.h"
 #include "../config/Settings.h"
 #include "../content/ContentRuntime.h"
+#include "../content/LegacyApply.h"
+#include "../content/Packs.h"
 
 #include <asio.hpp>
 
@@ -142,42 +144,30 @@ unsigned int PeerIp(const std::string &peer)
 
 bool LoadBaseMobSet()
 {
-	struct BaseFile
+	const content::Snapshot &snapshot = content::Current();
+
+	if (!snapshot.has_base_mobs)
 	{
-		const char *path;
-		int index;
-		const char *message;
-	};
-
-	const BaseFile files[] =
-	{
-		{ "./BaseMob/TK", 0, "no TransKnight file" },
-		{ "./BaseMob/FM", 1, "no Foema file" },
-		{ "./BaseMob/BM", 2, "no BeastMaster file" },
-		{ "./BaseMob/HT", 3, "no Huntress file" }
-	};
-
-	platform::File file;
-
-	for (const BaseFile &item : files)
-	{
-		if (!file.OpenRead(item.path))
-		{
-			platform::ReportFatal(item.message, "BOOTING ERROR");
-			return false;
-		}
-
-		if (!file.Read(&g_pBaseSet[item.index], sizeof(STRUCT_MOB)))
-		{
-			platform::ReportFatal(item.message, "READ ERROR");
-			return false;
-		}
-
-		file.Close();
+		platform::ReportFatal("content has no base_mobs pack", "BOOTING ERROR");
+		return false;
 	}
 
-	for (int i = 0; i < MAX_CLASS; ++i)
-		g_pBaseSet[i].BaseScore = g_pBaseSet[i].CurrentScore;
+	for (int index = 0; index < MAX_CLASS; ++index)
+	{
+		const content::BaseMobEntry *entry
+			= content::FindBaseMob(snapshot, index);
+
+		if (entry == nullptr)
+		{
+			platform::ReportFatal(
+				("base_mobs pack has no class " + std::to_string(index)).c_str(),
+				"BOOTING ERROR");
+			return false;
+		}
+
+		content::ApplyMobSpec(entry->mob, &g_pBaseSet[index]);
+		g_pBaseSet[index].BaseScore = g_pBaseSet[index].CurrentScore;
+	}
 
 	return true;
 }
@@ -496,8 +486,20 @@ void ConsoleCommand(const std::string &command)
 	}
 	else if (command == "readmobbase")
 	{
-		LoadBaseMobSet();
-		Log("reload mobbase", "-system", 0);
+		std::string error;
+
+		if (!content::ReloadBaseMobs(&error))
+		{
+			Log(("err," + error).c_str(), "-system", 0);
+		}
+		else if (!LoadBaseMobSet())
+		{
+			Log("err,base mob reload failed", "-system", 0);
+		}
+		else
+		{
+			Log("reload mobbase", "-system", 0);
+		}
 	}
 	else if (command == "quit" || command == "exit")
 	{
@@ -560,9 +562,6 @@ int main(int argc, char **argv)
 
 	BASE_InitializeBaseDef();
 
-	if (!LoadBaseMobSet())
-		return EXIT_FAILURE;
-
 	StartLog("A");
 	platform::SetDiagnosticSink(PlatformDiagnosticSink);
 	platform::SetStatusSink(PlatformStatusSink);
@@ -598,6 +597,9 @@ int main(int argc, char **argv)
 
 		Log(("sys," + content::VersionText()).c_str(), "-system", 0);
 	}
+
+	if (!LoadBaseMobSet())
+		return EXIT_FAILURE;
 
 	{
 		config::RuntimeLoadResult runtime = config::LoadRuntime("runtime.toml");

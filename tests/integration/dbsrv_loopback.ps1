@@ -22,7 +22,6 @@ $exe = Join-Path $ExeDir "dbsrv.exe"
 if (-not (Test-Path $exe)) { throw "dbsrv.exe not found at $exe" }
 
 New-Item -ItemType Directory -Force -Path `
-    (Join-Path $ExeDir "BaseMob"), `
     (Join-Path $ExeDir "Log"), `
     (Join-Path $ExeDir "Import\Item"), `
     (Join-Path $ExeDir "Import\User"), `
@@ -78,10 +77,6 @@ if (-not (Test-Path $dbimport)) { throw "dbimport.exe not found at $dbimport" }
 
 & $dbimport --empty --settings (Join-Path $ExeDir "settings.toml") | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "dbimport --empty failed with exit code $LASTEXITCODE" }
-
-foreach ($name in @("TK", "FM", "BM", "HT")) {
-    [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "BaseMob\$name"), (New-Object byte[] 816))
-}
 
 $packRoot = Join-Path $CommonDir "content"
 Remove-Item $packRoot -Recurse -Force -ErrorAction SilentlyContinue

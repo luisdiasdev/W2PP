@@ -536,8 +536,15 @@ void ConsoleCommand(const std::string &command)
 	}
 	else if (command == "reloadmob")
 	{
-		mNPCGen.ReadNPCGenerator();
-		Log("npc generator reloaded", "-system", 0);
+		std::string error;
+
+		if (ReloadTmsrvSpawns(&error))
+			Log("npc generator reloaded", "-system", 0);
+		else
+		{
+			std::string line = "err," + error;
+			Log(const_cast<char *>(line.c_str()), "-system", 0);
+		}
 	}
 	else if (command == "quit" || command == "exit")
 	{

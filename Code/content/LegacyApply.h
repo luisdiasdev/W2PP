@@ -12,6 +12,8 @@
 
 #include <string>
 
+struct STRUCT_MOB;
+
 namespace content
 {
 
@@ -24,6 +26,10 @@ bool ApplyGuilds(const Snapshot &snapshot, std::string *error);
 
 // Rebuilds the client-facing guild name table for one group.
 bool ApplyClientGuilds(const Snapshot &snapshot, int group, std::string *error);
+
+// Copies a validated mob record into a legacy STRUCT_MOB, zeroing the
+// destination first so padding and untouched slots stay deterministic.
+void ApplyMobSpec(const MobSpec &spec, STRUCT_MOB *mob);
 
 } // namespace content
 

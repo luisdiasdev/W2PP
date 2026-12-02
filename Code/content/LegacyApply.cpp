@@ -228,8 +228,7 @@ void ApplyServerGuilds(const Snapshot &snapshot)
 }
 
 void ApplyClientTable(const Snapshot &snapshot, int group)
-{
-	std::memset(g_pClientGuildName, 0, sizeof(g_pClientGuildName));
+{	std::memset(g_pClientGuildName, 0, sizeof(g_pClientGuildName));
 
 	if (group < 0)
 	{
@@ -253,7 +252,101 @@ void ApplyClientTable(const Snapshot &snapshot, int group)
 	CurrentClientGuild = group;
 }
 
+void CopyScore(const MobScore &source, STRUCT_SCORE *target)
+{
+	std::memset(target, 0, sizeof(*target));
+	target->Level = source.level;
+	target->Ac = source.ac;
+	target->Damage = source.damage;
+	target->Merchant = static_cast<unsigned char>(source.merchant);
+	target->AttackRun = static_cast<unsigned char>(source.attack_run);
+	target->Direction = static_cast<unsigned char>(source.direction);
+	target->ChaosRate = static_cast<unsigned char>(source.chaos_rate);
+	target->MaxHp = source.max_hp;
+	target->MaxMp = source.max_mp;
+	target->Hp = source.hp;
+	target->Mp = source.mp;
+	target->Str = static_cast<short>(source.str);
+	target->Int = static_cast<short>(source.int_);
+	target->Dex = static_cast<short>(source.dex);
+	target->Con = static_cast<short>(source.con);
+
+	for (int i = 0; i < 4; ++i)
+		target->Special[i] = static_cast<short>(source.special[i]);
+}
+
+void CopyMobItem(const MobItem &source, STRUCT_ITEM *target)
+{
+	std::memset(target, 0, sizeof(*target));
+	target->sIndex = static_cast<short>(source.index);
+
+	for (int i = 0; i < 3; ++i)
+	{
+		target->stEffect[i].cEffect
+			= static_cast<unsigned char>(source.effects[i].effect);
+		target->stEffect[i].cValue
+			= static_cast<unsigned char>(source.effects[i].value);
+	}
+}
+
 } // namespace
+
+void ApplyMobSpec(const MobSpec &spec, STRUCT_MOB *mob)
+{
+	if (mob == nullptr)
+		return;
+
+	std::memset(mob, 0, sizeof(*mob));
+
+	const std::string &name = spec.mob_name.empty() ? spec.name : spec.mob_name;
+	std::strncpy(mob->MobName, name.c_str(), NAME_LENGTH - 1);
+	mob->Clan = static_cast<char>(spec.clan);
+	mob->Merchant = static_cast<unsigned char>(spec.merchant);
+	mob->Guild = static_cast<unsigned short>(spec.guild);
+	mob->Class = static_cast<unsigned char>(spec.mob_class);
+	mob->Rsv = static_cast<unsigned short>(spec.rsv);
+	mob->Quest = static_cast<unsigned char>(spec.quest);
+	mob->Coin = spec.coin;
+	mob->Exp = spec.exp;
+	mob->SPX = static_cast<short>(spec.spx);
+	mob->SPY = static_cast<short>(spec.spy);
+	CopyScore(spec.score, &mob->BaseScore);
+	CopyScore(spec.score, &mob->CurrentScore);
+
+	for (const MobItem &item : spec.equip)
+	{
+		if (item.slot < 0 || item.slot >= MAX_EQUIP)
+			continue;
+
+		CopyMobItem(item, &mob->Equip[item.slot]);
+	}
+
+	for (const MobItem &item : spec.carry)
+	{
+		if (item.slot < 0 || item.slot >= MAX_CARRY)
+			continue;
+
+		CopyMobItem(item, &mob->Carry[item.slot]);
+	}
+
+	mob->LearnedSkill = static_cast<long>(spec.learned_skill);
+	mob->Magic = spec.magic;
+	mob->ScoreBonus = static_cast<unsigned short>(spec.score_bonus);
+	mob->SpecialBonus = static_cast<unsigned short>(spec.special_bonus);
+	mob->SkillBonus = static_cast<unsigned short>(spec.skill_bonus);
+	mob->Critical = static_cast<unsigned char>(spec.critical);
+	mob->SaveMana = static_cast<unsigned char>(spec.save_mana);
+
+	for (int i = 0; i < 4; ++i)
+		mob->SkillBar[i] = static_cast<unsigned char>(spec.skill_bar[i]);
+
+	mob->GuildLevel = static_cast<unsigned char>(spec.guild_level);
+	mob->RegenHP = static_cast<unsigned short>(spec.regen_hp);
+	mob->RegenMP = static_cast<unsigned short>(spec.regen_mp);
+
+	for (int i = 0; i < 4; ++i)
+		mob->Resist[i] = static_cast<char>(spec.resist[i]);
+}
 
 bool ApplyShared(const Snapshot &snapshot, std::string *error)
 {

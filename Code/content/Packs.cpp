@@ -1351,6 +1351,876 @@ bool ParseMobNames(const toml::table &root, Snapshot *snapshot,
 	return true;
 }
 
+bool ParseMobScore(const toml::table &table, MobScore *score,
+	const std::string &pack, const std::string &file,
+	const std::string &record, Diagnostic *diagnostic)
+{
+	if (!detail::CheckKeys(table,
+			{ "level", "ac", "damage", "merchant", "attack_run",
+				"direction", "chaos_rate", "max_hp", "max_mp", "hp", "mp",
+				"str", "int", "dex", "con", "special" },
+			pack, file, record, diagnostic))
+		return false;
+
+	const std::int32_t intMin = (-2147483647 - 1);
+	const std::int32_t intMax = 2147483647;
+
+	struct IntField
+	{
+		const char *name;
+		std::int64_t minimum;
+		std::int64_t maximum;
+		std::int32_t *target;
+	};
+
+	const IntField fields[] =
+	{
+		{ "level", intMin, intMax, &score->level },
+		{ "ac", intMin, intMax, &score->ac },
+		{ "damage", intMin, intMax, &score->damage },
+		{ "merchant", 0, 255, &score->merchant },
+		{ "attack_run", 0, 255, &score->attack_run },
+		{ "direction", 0, 255, &score->direction },
+		{ "chaos_rate", 0, 255, &score->chaos_rate },
+		{ "max_hp", intMin, intMax, &score->max_hp },
+		{ "max_mp", intMin, intMax, &score->max_mp },
+		{ "hp", intMin, intMax, &score->hp },
+		{ "mp", intMin, intMax, &score->mp },
+		{ "str", -32768, 32767, &score->str },
+		{ "int", -32768, 32767, &score->int_ },
+		{ "dex", -32768, 32767, &score->dex },
+		{ "con", -32768, 32767, &score->con }
+	};
+
+	for (const IntField &field : fields)
+	{
+		std::int64_t value = field.target == nullptr ? 0 : *field.target;
+
+		if (!detail::GetInt(table, field.name, field.minimum, field.maximum,
+				false, pack, file, record, &value, diagnostic))
+			return false;
+
+		*field.target = static_cast<std::int32_t>(value);
+	}
+
+	const toml::array *special = detail::GetArray(table, "special", false,
+		pack, file, record, diagnostic);
+
+	if (special != nullptr)
+	{
+		if (special->size() != score->special.size())
+		{
+			return detail::Fail(diagnostic, pack, file, record, "special",
+				"found " + std::to_string(special->size())
+					+ " values; expected 4", "4 values in -32768-32767");
+		}
+
+		for (std::size_t i = 0; i < special->size(); ++i)
+		{
+			const std::optional<std::int64_t> value =
+				(*special)[i].value<std::int64_t>();
+
+			if (!value || *value < -32768 || *value > 32767)
+			{
+				return detail::Fail(diagnostic, pack, file, record,
+					"special[" + std::to_string(i) + "]",
+					"value is outside the accepted range",
+					"-32768-32767");
+			}
+
+			score->special[i] = static_cast<std::int32_t>(*value);
+		}
+	}
+
+	return true;
+}
+
+bool ParseMobItems(const toml::table &table, const char *key,
+	std::int32_t maxSlots, std::vector<MobItem> *items,
+	const std::string &pack, const std::string &file,
+	const std::string &record, Diagnostic *diagnostic)
+{
+	const toml::array *slots = detail::GetArray(table, key, false, pack, file,
+		record, diagnostic);
+
+	if (slots == nullptr)
+	{
+		if (table.get(key) != nullptr)
+			return false;
+
+		return true;
+	}
+
+	std::set<std::int32_t> seen;
+
+	for (std::size_t i = 0; i < slots->size(); ++i)
+	{
+		const toml::table *entry = (*slots)[i].as_table();
+		const std::string slotRecord = record + "." + key + "["
+			+ std::to_string(i) + "]";
+
+		if (entry == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, slotRecord, key,
+				"expected a table");
+		}
+
+		if (!detail::CheckKeys(*entry, { "slot", "item" }, pack, file,
+				slotRecord, diagnostic))
+			return false;
+
+		std::int64_t slot = 0;
+
+		if (!detail::GetInt(*entry, "slot", 0, maxSlots - 1, true, pack, file,
+				slotRecord, &slot, diagnostic))
+			return false;
+
+		if (!seen.insert(static_cast<std::int32_t>(slot)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, slotRecord, "slot",
+				"duplicate slot " + std::to_string(slot));
+		}
+
+		const toml::array *item = detail::GetArray(*entry, "item", true, pack,
+			file, slotRecord, diagnostic);
+
+		if (item == nullptr)
+			return false;
+
+		if (item->size() != 7)
+		{
+			return detail::Fail(diagnostic, pack, file, slotRecord, "item",
+				"found " + std::to_string(item->size())
+					+ " values; expected 7",
+				"[index, e0, v0, e1, v1, e2, v2]");
+		}
+
+		std::array<std::int64_t, 7> values{};
+
+		for (std::size_t v = 0; v < values.size(); ++v)
+		{
+			const std::optional<std::int64_t> value =
+				(*item)[v].value<std::int64_t>();
+
+			if (!value)
+			{
+				return detail::Fail(diagnostic, pack, file, slotRecord,
+					"item[" + std::to_string(v) + "]",
+					"expected an integer");
+			}
+
+			values[v] = *value;
+		}
+
+		if (values[0] < 0 || values[0] > kMaxItemIndex)
+		{
+			return detail::Fail(diagnostic, pack, file, slotRecord,
+				"item[0]", "item index is outside the accepted range",
+				"0-" + std::to_string(kMaxItemIndex));
+		}
+
+		for (std::size_t e = 1; e < values.size(); ++e)
+		{
+			if (values[e] < 0 || values[e] > 255)
+			{
+				return detail::Fail(diagnostic, pack, file, slotRecord,
+					"item[" + std::to_string(e) + "]",
+					"value is outside the accepted byte range", "0-255");
+			}
+		}
+
+		MobItem parsed;
+		parsed.slot = static_cast<std::int32_t>(slot);
+		parsed.index = static_cast<std::int32_t>(values[0]);
+
+		for (std::size_t e = 0; e < parsed.effects.size(); ++e)
+		{
+			parsed.effects[e].effect = static_cast<std::int32_t>(
+				values[1 + e * 2]);
+			parsed.effects[e].value = static_cast<std::int32_t>(
+				values[2 + e * 2]);
+		}
+
+		items->push_back(parsed);
+	}
+
+	std::sort(items->begin(), items->end(),
+		[](const MobItem &left, const MobItem &right)
+		{
+			return left.slot < right.slot;
+		});
+
+	return true;
+}
+
+bool ParseMobSpec(const toml::table &table, bool requireName,
+	MobSpec *spec, const std::string &pack, const std::string &file,
+	const std::string &record, Diagnostic *diagnostic)
+{
+	if (!detail::CheckKeys(table,
+			{ "name", "mob_name", "clan", "merchant", "guild", "class",
+				"rsv", "quest", "coin", "exp", "spx", "spy", "score",
+				"equip", "carry", "learned_skill", "magic", "score_bonus",
+				"special_bonus", "skill_bonus", "critical", "save_mana",
+				"skill_bar", "guild_level", "regen_hp", "regen_mp",
+				"resist" },
+			pack, file, record, diagnostic))
+		return false;
+
+	if (!detail::GetByteString(table, "name", false, &spec->name, pack, file,
+			record, diagnostic)
+		|| !detail::GetByteString(table, "mob_name", false, &spec->mob_name,
+			pack, file, record, diagnostic))
+		return false;
+
+	for (const std::string *value : { &spec->name, &spec->mob_name })
+	{
+		const char *field = value == &spec->name ? "name" : "mob_name";
+
+		if (table.get(field) == nullptr)
+			continue;
+
+		if (value->empty())
+		{
+			return detail::Fail(diagnostic, pack, file, record, field,
+				"must not be empty");
+		}
+
+		if (static_cast<std::int32_t>(value->size()) >= kMobNameLength)
+		{
+			return detail::Fail(diagnostic, pack, file, record, field,
+				"name is too long; the legacy field holds at most "
+					+ std::to_string(kMobNameLength - 1) + " bytes",
+				"up to " + std::to_string(kMobNameLength - 1) + " bytes");
+		}
+	}
+
+	if (requireName && spec->name.empty())
+	{
+		return detail::Fail(diagnostic, pack, file, record, "name",
+			"missing required field");
+	}
+
+	struct IntField
+	{
+		const char *name;
+		std::int64_t minimum;
+		std::int64_t maximum;
+		std::int32_t *target;
+	};
+
+	const IntField fields[] =
+	{
+		{ "clan", -128, 127, &spec->clan },
+		{ "merchant", 0, 255, &spec->merchant },
+		{ "guild", 0, 65535, &spec->guild },
+		{ "class", 0, 255, &spec->mob_class },
+		{ "rsv", 0, 65535, &spec->rsv },
+		{ "quest", 0, 255, &spec->quest },
+		{ "coin", (-2147483647 - 1), 2147483647, &spec->coin },
+		{ "spx", -32768, 32767, &spec->spx },
+		{ "spy", -32768, 32767, &spec->spy },
+		{ "score_bonus", 0, 65535, &spec->score_bonus },
+		{ "special_bonus", 0, 65535, &spec->special_bonus },
+		{ "skill_bonus", 0, 65535, &spec->skill_bonus },
+		{ "critical", 0, 255, &spec->critical },
+		{ "save_mana", 0, 255, &spec->save_mana },
+		{ "guild_level", 0, 255, &spec->guild_level },
+		{ "regen_hp", 0, 65535, &spec->regen_hp },
+		{ "regen_mp", 0, 65535, &spec->regen_mp }
+	};
+
+	for (const IntField &field : fields)
+	{
+		std::int64_t value = *field.target;
+
+		if (!detail::GetInt(table, field.name, field.minimum, field.maximum,
+				false, pack, file, record, &value, diagnostic))
+			return false;
+
+		*field.target = static_cast<std::int32_t>(value);
+	}
+
+	std::int64_t exp = spec->exp;
+
+	if (!detail::GetInt(table, "exp", 0, 9223372036854775807LL, false, pack,
+			file, record, &exp, diagnostic))
+		return false;
+
+	spec->exp = exp;
+
+	std::int64_t learned = spec->learned_skill;
+	std::int64_t magic = spec->magic;
+
+	if (!detail::GetInt(table, "learned_skill", 0, 4294967295LL, false, pack,
+			file, record, &learned, diagnostic)
+		|| !detail::GetInt(table, "magic", 0, 4294967295LL, false, pack,
+			file, record, &magic, diagnostic))
+		return false;
+
+	spec->learned_skill = static_cast<std::uint32_t>(learned);
+	spec->magic = static_cast<std::uint32_t>(magic);
+
+	const toml::node *scoreNode = table.get("score");
+
+	if (scoreNode == nullptr || scoreNode->as_table() == nullptr)
+	{
+		return detail::Fail(diagnostic, pack, file, record, "score",
+			"missing required table");
+	}
+
+	if (!ParseMobScore(*scoreNode->as_table(), &spec->score, pack, file,
+			record + ".score", diagnostic))
+		return false;
+
+	if (!ParseMobItems(table, "equip", kMaxEquipSlots, &spec->equip, pack,
+			file, record, diagnostic)
+		|| !ParseMobItems(table, "carry", kMaxCarrySlots, &spec->carry, pack,
+			file, record, diagnostic))
+		return false;
+
+	std::int32_t skillBar[4] = { 0, 0, 0, 0 };
+
+	if (!detail::GetIntArray(table, "skill_bar", 4, 0, 255, pack, file, record,
+			skillBar, diagnostic))
+	{
+		if (table.get("skill_bar") != nullptr)
+			return false;
+	}
+	else
+	{
+		for (std::size_t i = 0; i < spec->skill_bar.size(); ++i)
+			spec->skill_bar[i] = skillBar[i];
+	}
+
+	std::int32_t resist[4] = { 0, 0, 0, 0 };
+
+	if (!detail::GetIntArray(table, "resist", 4, -128, 127, pack, file,
+			record, resist, diagnostic))
+	{
+		if (table.get("resist") != nullptr)
+			return false;
+	}
+	else
+	{
+		for (std::size_t i = 0; i < spec->resist.size(); ++i)
+			spec->resist[i] = resist[i];
+	}
+
+	return true;
+}
+
+bool ParseMobs(const toml::table &root, Snapshot *snapshot,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	const std::string pack = "mobs";
+
+	if (!detail::CheckKeys(root, { "mob" }, pack, file, std::string(),
+			diagnostic))
+		return false;
+
+	const toml::array *records = detail::GetArray(root, "mob", true, pack,
+		file, std::string(), diagnostic);
+
+	if (records == nullptr)
+		return false;
+
+	std::vector<MobEntry> parsed;
+	std::set<std::pair<std::string, std::string>> keys;
+
+	for (std::size_t i = 0; i < records->size(); ++i)
+	{
+		const toml::table *table = (*records)[i].as_table();
+		const std::string record = "mob[" + std::to_string(i) + "]";
+
+		if (table == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "mob",
+				"expected a table");
+		}
+
+		std::string ns;
+
+		if (!detail::GetString(*table, "namespace", true, &ns, pack, file,
+				record, diagnostic))
+			return false;
+
+		if (ns != "npc" && ns != "boss")
+		{
+			return detail::Fail(diagnostic, pack, file, record, "namespace",
+				"unknown namespace \"" + ns + "\"", "npc, boss");
+		}
+
+		toml::table mob = *table;
+		mob.erase("namespace");
+
+		MobEntry entry;
+		entry.ns = ns;
+
+		if (!ParseMobSpec(mob, true, &entry.mob, pack, file, record,
+				diagnostic))
+			return false;
+
+		if (!keys.insert({ entry.ns, entry.mob.name }).second)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "name",
+				"duplicate mob key " + entry.ns + "/" + entry.mob.name);
+		}
+
+		if (entry.mob.mob_name.empty())
+			entry.mob.mob_name = entry.mob.name;
+
+		parsed.push_back(std::move(entry));
+	}
+
+	std::sort(parsed.begin(), parsed.end(),
+		[](const MobEntry &left, const MobEntry &right)
+		{
+			return std::tie(left.ns, left.mob.name)
+				< std::tie(right.ns, right.mob.name);
+		});
+
+	snapshot->mobs = std::move(parsed);
+	snapshot->has_mobs = true;
+	return true;
+}
+
+bool ParseSummons(const toml::table &root, Snapshot *snapshot,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	const std::string pack = "summons";
+
+	if (!detail::CheckKeys(root, { "summon" }, pack, file, std::string(),
+			diagnostic))
+		return false;
+
+	const toml::array *records = detail::GetArray(root, "summon", true, pack,
+		file, std::string(), diagnostic);
+
+	if (records == nullptr)
+		return false;
+
+	std::vector<SummonEntry> parsed;
+	std::set<std::int32_t> slots;
+
+	for (std::size_t i = 0; i < records->size(); ++i)
+	{
+		const toml::table *table = (*records)[i].as_table();
+		const std::string record = "summon[" + std::to_string(i) + "]";
+
+		if (table == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "summon",
+				"expected a table");
+		}
+
+		if (!detail::CheckKeys(*table, { "slot", "mob" }, pack, file, record,
+				diagnostic))
+			return false;
+
+		std::int64_t slot = 0;
+
+		if (!detail::GetInt(*table, "slot", 0, kMaxSummonSlots - 1, true, pack,
+				file, record, &slot, diagnostic))
+			return false;
+
+		if (!slots.insert(static_cast<std::int32_t>(slot)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "slot",
+				"duplicate summon slot " + std::to_string(slot),
+				"0-" + std::to_string(kMaxSummonSlots - 1));
+		}
+
+		const toml::node *mobNode = table->get("mob");
+
+		if (mobNode == nullptr || mobNode->as_table() == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "mob",
+				"missing required table");
+		}
+
+		SummonEntry entry;
+		entry.slot = static_cast<std::int32_t>(slot);
+
+		if (!ParseMobSpec(*mobNode->as_table(), true, &entry.mob, pack, file,
+				record + ".mob", diagnostic))
+			return false;
+
+		if (entry.mob.mob_name.empty())
+			entry.mob.mob_name = entry.mob.name;
+
+		parsed.push_back(std::move(entry));
+	}
+
+	std::sort(parsed.begin(), parsed.end(),
+		[](const SummonEntry &left, const SummonEntry &right)
+		{
+			return left.slot < right.slot;
+		});
+
+	snapshot->summons = std::move(parsed);
+	snapshot->has_summons = true;
+	return true;
+}
+
+bool ParseBaseMobs(const toml::table &root, Snapshot *snapshot,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	const std::string pack = "base_mobs";
+
+	if (!detail::CheckKeys(root, { "base_mob" }, pack, file, std::string(),
+			diagnostic))
+		return false;
+
+	const toml::array *records = detail::GetArray(root, "base_mob", true, pack,
+		file, std::string(), diagnostic);
+
+	if (records == nullptr)
+		return false;
+
+	std::vector<BaseMobEntry> parsed;
+	std::set<std::int32_t> classes;
+
+	for (std::size_t i = 0; i < records->size(); ++i)
+	{
+		const toml::table *table = (*records)[i].as_table();
+		const std::string record = "base_mob[" + std::to_string(i) + "]";
+
+		if (table == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "base_mob",
+				"expected a table");
+		}
+
+		if (!detail::CheckKeys(*table, { "class", "mob" }, pack, file, record,
+				diagnostic))
+			return false;
+
+		std::int64_t cls = 0;
+
+		if (!detail::GetInt(*table, "class", 0, kMaxBaseMobs - 1, true, pack,
+				file, record, &cls, diagnostic))
+			return false;
+
+		if (!classes.insert(static_cast<std::int32_t>(cls)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "class",
+				"duplicate base class " + std::to_string(cls),
+				"0-" + std::to_string(kMaxBaseMobs - 1));
+		}
+
+		const toml::node *mobNode = table->get("mob");
+
+		if (mobNode == nullptr || mobNode->as_table() == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "mob",
+				"missing required table");
+		}
+
+		BaseMobEntry entry;
+		entry.cls = static_cast<std::int32_t>(cls);
+
+		if (!ParseMobSpec(*mobNode->as_table(), false, &entry.mob, pack, file,
+				record + ".mob", diagnostic))
+			return false;
+
+		parsed.push_back(std::move(entry));
+	}
+
+	for (std::int32_t cls = 0; cls < kMaxBaseMobs; ++cls)
+	{
+		if (classes.count(cls) == 0)
+		{
+			return detail::Fail(diagnostic, pack, file, std::string(),
+				"class", "missing base class " + std::to_string(cls),
+				"all of 0-" + std::to_string(kMaxBaseMobs - 1));
+		}
+	}
+
+	std::sort(parsed.begin(), parsed.end(),
+		[](const BaseMobEntry &left, const BaseMobEntry &right)
+		{
+			return left.cls < right.cls;
+		});
+
+	snapshot->base_mobs = std::move(parsed);
+	snapshot->has_base_mobs = true;
+	return true;
+}
+
+bool ParseSpawnActions(const toml::table &table, const char *key,
+	std::array<std::string, kSpawnActions> *actions,
+	const std::string &pack, const std::string &file,
+	const std::string &record, Diagnostic *diagnostic)
+{
+	const toml::array *values = detail::GetArray(table, key, false, pack, file,
+		record, diagnostic);
+
+	if (values == nullptr)
+	{
+		if (table.get(key) != nullptr)
+			return false;
+
+		return true;
+	}
+
+	if (values->size() != actions->size())
+	{
+		return detail::Fail(diagnostic, pack, file, record, key,
+			"found " + std::to_string(values->size())
+				+ " values; expected " + std::to_string(actions->size()),
+			std::to_string(actions->size()) + " strings");
+	}
+
+	for (std::size_t i = 0; i < values->size(); ++i)
+	{
+		const std::optional<std::string> encoded =
+			(*values)[i].value<std::string>();
+
+		if (!encoded)
+		{
+			return detail::Fail(diagnostic, pack, file, record,
+				std::string(key) + "[" + std::to_string(i) + "]",
+				"expected a string");
+		}
+
+		std::string decoded;
+		std::string error;
+
+		if (!DecodeByteString(*encoded, &decoded, &error))
+		{
+			return detail::Fail(diagnostic, pack, file, record,
+				std::string(key) + "[" + std::to_string(i) + "]", error);
+		}
+
+		if (static_cast<std::int32_t>(decoded.size()) >= kSpawnActionLength)
+		{
+			return detail::Fail(diagnostic, pack, file, record,
+				std::string(key) + "[" + std::to_string(i) + "]",
+				"action is too long; the legacy field holds at most "
+					+ std::to_string(kSpawnActionLength - 1) + " bytes",
+				"up to " + std::to_string(kSpawnActionLength - 1)
+					+ " bytes");
+		}
+
+		(*actions)[i] = decoded;
+	}
+
+	return true;
+}
+
+bool ParseSpawns(const toml::table &root, Snapshot *snapshot,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	const std::string pack = "spawns";
+
+	if (!detail::CheckKeys(root, { "spawn" }, pack, file, std::string(),
+			diagnostic))
+		return false;
+
+	const toml::array *records = detail::GetArray(root, "spawn", true, pack,
+		file, std::string(), diagnostic);
+
+	if (records == nullptr)
+		return false;
+
+	std::vector<SpawnEntry> parsed;
+	std::set<std::int32_t> indices;
+
+	for (std::size_t i = 0; i < records->size(); ++i)
+	{
+		const toml::table *table = (*records)[i].as_table();
+		const std::string record = "spawn[" + std::to_string(i) + "]";
+
+		if (table == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "spawn",
+				"expected a table");
+		}
+
+		if (!detail::CheckKeys(*table,
+				{ "index", "minute_generate", "max_mobs", "min_group",
+					"max_group", "route_type", "formation", "leader",
+					"follower", "segment", "fight_action", "flee_action",
+					"die_action" },
+				pack, file, record, diagnostic))
+			return false;
+
+		SpawnEntry entry;
+		std::int64_t index = 0;
+
+		if (!detail::GetInt(*table, "index", 0, kMaxSpawnIndex, true, pack,
+				file, record, &index, diagnostic))
+			return false;
+
+		if (!indices.insert(static_cast<std::int32_t>(index)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "index",
+				"duplicate spawn index " + std::to_string(index));
+		}
+
+		entry.index = static_cast<std::int32_t>(index);
+
+		struct IntField
+		{
+			const char *name;
+			std::int32_t *target;
+		};
+
+		const IntField fields[] =
+		{
+			{ "minute_generate", &entry.minute_generate },
+			{ "max_mobs", &entry.max_mobs },
+			{ "min_group", &entry.min_group },
+			{ "max_group", &entry.max_group },
+			{ "route_type", &entry.route_type },
+			{ "formation", &entry.formation }
+		};
+
+		for (const IntField &field : fields)
+		{
+			std::int64_t value = *field.target;
+
+			if (!detail::GetInt(*table, field.name, (-2147483647 - 1),
+					2147483647, false, pack, file, record, &value, diagnostic))
+				return false;
+
+			*field.target = static_cast<std::int32_t>(value);
+		}
+
+		if (!detail::GetByteString(*table, "leader", false, &entry.leader,
+				pack, file, record, diagnostic)
+			|| !detail::GetByteString(*table, "follower", false,
+				&entry.follower, pack, file, record, diagnostic))
+			return false;
+
+		for (const std::string *name : { &entry.leader, &entry.follower })
+		{
+			if (name->empty())
+				continue;
+
+			if (static_cast<std::int32_t>(name->size()) >= kMobNameLength)
+			{
+				return detail::Fail(diagnostic, pack, file, record,
+					name == &entry.leader ? "leader" : "follower",
+					"name is too long; the legacy field holds at most "
+						+ std::to_string(kMobNameLength - 1) + " bytes",
+					"up to " + std::to_string(kMobNameLength - 1)
+						+ " bytes");
+			}
+		}
+
+		const toml::array *segments = detail::GetArray(*table, "segment", false,
+			pack, file, record, diagnostic);
+
+		if (segments == nullptr && table->get("segment") != nullptr)
+			return false;
+
+		if (segments != nullptr)
+		{
+			if (segments->size() > static_cast<std::size_t>(
+					kMaxSpawnSegments))
+			{
+				return detail::Fail(diagnostic, pack, file, record,
+					"segment", "found " + std::to_string(segments->size())
+						+ " segments; the legacy table holds at most "
+						+ std::to_string(kMaxSpawnSegments),
+					"up to " + std::to_string(kMaxSpawnSegments)
+						+ " segments");
+			}
+
+			for (std::size_t s = 0; s < segments->size(); ++s)
+			{
+				const toml::table *segment = (*segments)[s].as_table();
+				const std::string segmentRecord = record + ".segment["
+					+ std::to_string(s) + "]";
+
+				if (segment == nullptr)
+				{
+					return detail::Fail(diagnostic, pack, file,
+						segmentRecord, "segment", "expected a table");
+				}
+
+				if (!detail::CheckKeys(*segment,
+						{ "x", "y", "range", "wait", "action" }, pack, file,
+						segmentRecord, diagnostic))
+					return false;
+
+				SpawnSegment parsedSegment;
+
+				struct SegmentField
+				{
+					const char *name;
+					std::int64_t minimum;
+					std::int64_t maximum;
+					std::int32_t *target;
+				};
+
+				const SegmentField segmentFields[] =
+				{
+					{ "x", (-2147483647 - 1), 2147483647, &parsedSegment.x },
+					{ "y", (-2147483647 - 1), 2147483647, &parsedSegment.y },
+					{ "range", (-2147483647 - 1), 2147483647,
+						&parsedSegment.range },
+					{ "wait", (-2147483647 - 1), 2147483647,
+						&parsedSegment.wait }
+				};
+
+				for (const SegmentField &field : segmentFields)
+				{
+					std::int64_t value = *field.target;
+
+					if (!detail::GetInt(*segment, field.name,
+							field.minimum, field.maximum, false, pack, file,
+							segmentRecord, &value, diagnostic))
+						return false;
+
+					*field.target = static_cast<std::int32_t>(value);
+				}
+
+				if (!detail::GetByteString(*segment, "action", false,
+						&parsedSegment.action, pack, file, segmentRecord,
+						diagnostic))
+					return false;
+
+				if (static_cast<std::int32_t>(parsedSegment.action.size())
+					>= kSpawnActionLength)
+				{
+					return detail::Fail(diagnostic, pack, file,
+						segmentRecord, "action",
+						"action is too long; the legacy field holds at most "
+							+ std::to_string(kSpawnActionLength - 1)
+							+ " bytes",
+						"up to " + std::to_string(kSpawnActionLength - 1)
+							+ " bytes");
+				}
+
+				entry.segments.push_back(std::move(parsedSegment));
+			}
+		}
+
+		if (!ParseSpawnActions(*table, "fight_action", &entry.fight_action,
+				pack, file, record, diagnostic)
+			|| !ParseSpawnActions(*table, "flee_action",
+				&entry.flee_action, pack, file, record, diagnostic)
+			|| !ParseSpawnActions(*table, "die_action", &entry.die_action,
+				pack, file, record, diagnostic))
+			return false;
+
+		parsed.push_back(std::move(entry));
+	}
+
+	std::sort(parsed.begin(), parsed.end(),
+		[](const SpawnEntry &left, const SpawnEntry &right)
+		{
+			return left.index < right.index;
+		});
+
+	snapshot->spawns = std::move(parsed);
+	snapshot->has_spawns = true;
+	return true;
+}
+
 } // namespace
 
 bool ValidateReferences(const Snapshot &snapshot, Diagnostic *diagnostic)
@@ -1432,6 +2302,41 @@ bool ValidateReferences(const Snapshot &snapshot, Diagnostic *diagnostic)
 		}
 	}
 
+	if (snapshot.has_spawns)
+	{
+		std::set<std::string> npcNames;
+
+		for (const MobEntry &mob : snapshot.mobs)
+		{
+			if (mob.ns == "npc")
+				npcNames.insert(mob.mob.name);
+		}
+
+		for (const SpawnEntry &spawn : snapshot.spawns)
+		{
+			const std::pair<const char *, const std::string *> references[] =
+			{
+				{ "leader", &spawn.leader },
+				{ "follower", &spawn.follower }
+			};
+
+			for (const auto &reference : references)
+			{
+				if (reference.second->empty())
+					continue;
+
+				if (npcNames.count(*reference.second) != 0)
+					continue;
+
+				return detail::Fail(diagnostic, "spawns", std::string(),
+					"spawn[" + std::to_string(spawn.index) + "]",
+					reference.first,
+					"mob \"" + *reference.second
+						+ "\" is absent from the mobs pack");
+			}
+		}
+	}
+
 	return true;
 }
 
@@ -1483,6 +2388,18 @@ bool ParsePackText(PackId id, const std::string &text,
 	case PackId::MobNames:
 		return ParseMobNames(root, snapshot, file, diagnostic);
 
+	case PackId::Mobs:
+		return ParseMobs(root, snapshot, file, diagnostic);
+
+	case PackId::Summons:
+		return ParseSummons(root, snapshot, file, diagnostic);
+
+	case PackId::BaseMobs:
+		return ParseBaseMobs(root, snapshot, file, diagnostic);
+
+	case PackId::Spawns:
+		return ParseSpawns(root, snapshot, file, diagnostic);
+
 	case PackId::Unknown:
 		break;
 	}
@@ -1526,11 +2443,57 @@ std::int32_t RecordCount(PackId id, const Snapshot &snapshot)
 	case PackId::MobNames:
 		return static_cast<std::int32_t>(snapshot.mob_names.size());
 
+	case PackId::Mobs:
+		return static_cast<std::int32_t>(snapshot.mobs.size());
+
+	case PackId::Summons:
+		return static_cast<std::int32_t>(snapshot.summons.size());
+
+	case PackId::BaseMobs:
+		return static_cast<std::int32_t>(snapshot.base_mobs.size());
+
+	case PackId::Spawns:
+		return static_cast<std::int32_t>(snapshot.spawns.size());
+
 	case PackId::Unknown:
 		break;
 	}
 
 	return 0;
+}
+
+const MobEntry *FindMob(const Snapshot &snapshot, const std::string &ns,
+	const std::string &name)
+{
+	for (const MobEntry &entry : snapshot.mobs)
+	{
+		if (entry.ns == ns && entry.mob.name == name)
+			return &entry;
+	}
+
+	return nullptr;
+}
+
+const SummonEntry *FindSummon(const Snapshot &snapshot, std::int32_t slot)
+{
+	for (const SummonEntry &entry : snapshot.summons)
+	{
+		if (entry.slot == slot)
+			return &entry;
+	}
+
+	return nullptr;
+}
+
+const BaseMobEntry *FindBaseMob(const Snapshot &snapshot, std::int32_t cls)
+{
+	for (const BaseMobEntry &entry : snapshot.base_mobs)
+	{
+		if (entry.cls == cls)
+			return &entry;
+	}
+
+	return nullptr;
 }
 
 } // namespace content

@@ -42,7 +42,8 @@ void Usage()
 		"\n"
 		"The legacy root holds ItemEffect.h, Guilds.txt, InitItem.csv,\n"
 		"LevelItem.txt, itemlist.csv, extraitem.csv, SkillData.csv,\n"
-		"Language.txt, MobName.txt and Settings/{SancRate,QuestsRate,CompRate,\n"
+		"Language.txt, MobName.txt, NPCGener.txt, npc/, Boss/, boss/,\n"
+		"BaseSummon/, BaseMob/ and Settings/{SancRate,QuestsRate,CompRate,\n"
 		"CastleQuest}.txt.\n");
 }
 

@@ -29,20 +29,10 @@ $results = @()
 function New-FixtureTree {
     New-Item -ItemType Directory -Force -Path `
         (Join-Path $ExeDir "Log"), `
-        (Join-Path $ExeDir "BaseMob"), `
         (Join-Path $CommonDir "Settings") | Out-Null
-
-    Set-Content -Path (Join-Path $ExeDir "NPCGener.txt") -Value "" -Encoding ascii
 
     [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "heightmap.dat"), (New-Object byte[] 16))
     [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "AttributeMap.dat"), (New-Object byte[] (1024 * 1024)))
-
-    foreach ($name in @("TK", "FM", "BM", "HT")) {
-        $path = Join-Path $ExeDir "BaseMob\$name"
-        if (-not (Test-Path $path)) {
-            [System.IO.File]::WriteAllBytes($path, (New-Object byte[] 816))
-        }
-    }
 
     # Generate the content pack from the shared fixture. The legacy files the
     # pack replaces are deliberately absent from the runtime tree.

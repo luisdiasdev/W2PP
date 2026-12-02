@@ -61,3 +61,10 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+# Legacy mob fixtures are raw 816-byte STRUCT_MOB records without extensions.
+tests/fixtures/content/legacy/npc/** binary
+tests/fixtures/content/legacy/Boss/** binary
+tests/fixtures/content/legacy/boss/** binary
+tests/fixtures/content/legacy/BaseSummon/** binary
+tests/fixtures/content/legacy/BaseMob/** binary
