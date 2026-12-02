@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -159,6 +160,10 @@ struct ConvertContext
 	bool rates = false;
 	bool level_items = false;
 	bool castle_quests = false;
+	bool items = false;
+	bool skills = false;
+	bool messages = false;
+	bool mob_names = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -1291,6 +1296,610 @@ void ConvertCastleQuests(const std::string &sourceRoot,
 }
 
 // ---------------------------------------------------------------------------
+// itemlist.csv and extraitem.csv
+// ---------------------------------------------------------------------------
+
+// Legacy item files use a few aliases that the effects header does not always
+// declare. The working client table stores the canonical id, so resolve the
+// alias only when the header has no exact definition.
+std::string CanonicalEffectName(const std::string &name)
+{
+	static const struct
+	{
+		const char *alias;
+		const char *canonical;
+	} kAliases[] =
+	{
+		{ "EF_MONTH", "EF_WDAY" },
+		{ "EF_MINUTE", "EF_MIN" }
+	};
+
+	for (const auto &entry : kAliases)
+	{
+		if (name == entry.alias)
+			return entry.canonical;
+	}
+
+	return name;
+}
+
+std::vector<std::int64_t> SplitDotted(const std::string &text)
+{
+	std::vector<std::int64_t> values;
+	std::size_t start = 0;
+
+	while (start <= text.size())
+	{
+		const std::size_t end = text.find('.', start);
+		const std::string part = text.substr(start,
+			end == std::string::npos ? std::string::npos : end - start);
+		std::int64_t value = 0;
+
+		if (!part.empty())
+			ParseInt(part, &value);
+
+		values.push_back(value);
+
+		if (end == std::string::npos)
+			break;
+
+		start = end + 1;
+	}
+
+	return values;
+}
+
+void ConvertItemFile(const std::string &sourceRoot, const std::string &file,
+	bool required, ConvertContext *context, const std::string &firstSource,
+	std::vector<ItemEntry> *items, std::map<std::int32_t, std::size_t> *positions)
+{
+	const std::string path = ResolvePath(sourceRoot, file);
+	std::string text;
+
+	if (!ReadText(path, &text))
+	{
+		Add(context->result, file, std::string(),
+			required ? "rejected" : "defaulted",
+			required ? "legacy item file is missing"
+				: "legacy item file is absent; no rows added");
+		return;
+	}
+
+	std::map<std::string, std::int32_t> effectIds;
+
+	for (const EffectEntry &effect : context->result->snapshot.effects)
+		effectIds[effect.name] = effect.id;
+
+	for (const std::string &line : Lines(text))
+	{
+		std::string normalized = line;
+
+		for (char &character : normalized)
+		{
+			if (character == ',')
+				character = ' ';
+		}
+
+		const std::vector<std::string> tokens = Tokens(normalized);
+
+		if (tokens.empty())
+			continue;
+
+		std::int64_t index = -1;
+
+		if (tokens.size() < 9 || !ParseInt(tokens[0], &index))
+		{
+			Add(context->result, file, line, "rejected",
+				"expected index, name, mesh.texture, requirements and five "
+				"scalar fields");
+			continue;
+		}
+
+		if (index == -1)
+			continue;
+
+		if (index < 0 || index > kMaxItemIndex)
+		{
+			Add(context->result, file, line, "rejected",
+				"item index is outside 0-" + std::to_string(kMaxItemIndex));
+			continue;
+		}
+
+		const std::string &name = tokens[1];
+
+		if (name.empty()
+			|| static_cast<std::int32_t>(name.size()) >= kItemNameLength)
+		{
+			Add(context->result, file, line, "rejected",
+				"item name must be 1-" + std::to_string(kItemNameLength - 1)
+					+ " bytes");
+			continue;
+		}
+
+		const std::vector<std::int64_t> meshTexture = SplitDotted(tokens[2]);
+
+		if (meshTexture.empty() || meshTexture[0] < -32768
+			|| meshTexture[0] > 32767
+			|| (meshTexture.size() > 1
+				&& (meshTexture[1] < -32768 || meshTexture[1] > 32767)))
+		{
+			Add(context->result, file, line, "rejected",
+				"mesh and texture must be in -32768-32767");
+			continue;
+		}
+
+		const std::vector<std::int64_t> requirements = SplitDotted(tokens[3]);
+
+		if (requirements.size() > static_cast<std::size_t>(kItemRequirements))
+		{
+			Add(context->result, file, line, "rejected",
+				"requirements must have at most five values");
+			continue;
+		}
+
+		ItemEntry entry;
+		entry.index = static_cast<std::int32_t>(index);
+		entry.name = name;
+		// A negative mesh marks a skill book; the texture slot carries the
+		// SkillData.csv index (for example -1.26 is mesh -1, skill 26).
+		entry.mesh = static_cast<std::int32_t>(meshTexture[0]);
+		entry.texture = meshTexture.size() > 1
+			? static_cast<std::int32_t>(meshTexture[1]) : 0;
+
+		bool requirementsValid = true;
+
+		for (std::size_t i = 0; i < requirements.size(); ++i)
+		{
+			if (requirements[i] < -32768 || requirements[i] > 32767)
+			{
+				requirementsValid = false;
+				break;
+			}
+
+			entry.req[i] = static_cast<std::int32_t>(requirements[i]);
+		}
+
+		if (!requirementsValid)
+		{
+			Add(context->result, file, line, "rejected",
+				"requirements must be in -32768-32767");
+			continue;
+		}
+
+		std::int64_t scalars[5] = {};
+		bool scalarsValid = true;
+
+		for (int i = 0; i < 5; ++i)
+		{
+			if (!ParseInt(tokens[4 + i], &scalars[i])
+				|| scalars[i] < (i == 1 ? 0 : -32768)
+				|| scalars[i] > (i == 1 ? 2000000000 : 32767))
+			{
+				scalarsValid = false;
+				break;
+			}
+		}
+
+		if (!scalarsValid)
+		{
+			Add(context->result, file, line, "rejected",
+				"unique, price, pos, extra and grade are outside the "
+				"supported ranges (price 0-2000000000, other fields "
+				"-32768-32767)");
+			continue;
+		}
+
+		entry.unique = static_cast<std::int32_t>(scalars[0]);
+		entry.price = static_cast<std::int32_t>(scalars[1]);
+		entry.pos = static_cast<std::int32_t>(scalars[2]);
+		entry.extra = static_cast<std::int32_t>(scalars[3]);
+		entry.grade = static_cast<std::int32_t>(scalars[4]);
+
+		bool rejected = false;
+		std::size_t slot = 0;
+
+		for (std::size_t i = 9; i + 1 < tokens.size()
+			&& slot < static_cast<std::size_t>(kMaxStaticEffects); i += 2)
+		{
+			const std::string &effectName = tokens[i];
+
+			if (effectName.empty() || effectName == "0"
+				|| effectName == "-" || effectName == "NONE")
+				continue;
+
+			std::int64_t value = 0;
+
+			if (!ParseInt(tokens[i + 1], &value) || value < 0
+				|| value > 32767)
+			{
+				Add(context->result, file, line, "rejected",
+					"effect value must be in 0-32767");
+				rejected = true;
+				break;
+			}
+
+			auto found = effectIds.find(effectName);
+
+			if (found == effectIds.end())
+				found = effectIds.find(CanonicalEffectName(effectName));
+
+			if (found == effectIds.end())
+			{
+				Add(context->result, file, line, "rejected",
+					"unknown effect name \"" + effectName + "\"");
+				rejected = true;
+				break;
+			}
+
+			entry.effects[slot].effect = found->second;
+			entry.effects[slot].value = static_cast<std::int32_t>(value);
+			++slot;
+		}
+
+		if (rejected)
+			continue;
+
+		const auto existing = positions->find(entry.index);
+
+		if (existing != positions->end())
+		{
+			(*items)[existing->second] = entry;
+			Add(context->result, file, line, "defaulted",
+				"index " + std::to_string(entry.index) + " overrides "
+					+ firstSource);
+		}
+		else
+		{
+			(*positions)[entry.index] = items->size();
+			items->push_back(entry);
+			Add(context->result, file, line, "mapped",
+				"item " + std::to_string(entry.index));
+		}
+	}
+}
+
+void ConvertItems(const std::string &sourceRoot, ConvertContext *context)
+{
+	std::vector<ItemEntry> items;
+	std::map<std::int32_t, std::size_t> positions;
+
+	ConvertItemFile(sourceRoot, "itemlist.csv", true, context, "itemlist.csv",
+		&items, &positions);
+	ConvertItemFile(sourceRoot, "extraitem.csv", false, context,
+		"itemlist.csv", &items, &positions);
+
+	std::sort(items.begin(), items.end(),
+		[](const ItemEntry &left, const ItemEntry &right)
+		{
+			return left.index < right.index;
+		});
+
+	context->result->snapshot.items = std::move(items);
+	context->result->snapshot.has_items = true;
+	context->items = true;
+}
+
+// ---------------------------------------------------------------------------
+// SkillData.csv
+// ---------------------------------------------------------------------------
+
+void ConvertSkills(const std::string &sourceRoot, ConvertContext *context)
+{
+	const std::string file = "SkillData.csv";
+	const std::string path = ResolvePath(sourceRoot, file);
+	std::string text;
+
+	if (!ReadText(path, &text))
+	{
+		Add(context->result, file, std::string(), "rejected",
+			"legacy skill file is missing");
+		return;
+	}
+
+	std::vector<SkillEntry> skills;
+	std::set<std::int32_t> indices;
+
+	for (const std::string &line : Lines(text))
+	{
+		std::string normalized = line;
+
+		for (char &character : normalized)
+		{
+			if (character == ',')
+				character = ' ';
+		}
+
+		const std::vector<std::string> tokens = Tokens(normalized);
+
+		if (tokens.empty())
+			continue;
+
+		if (!tokens[0].empty()
+			&& (tokens[0][0] == '#' || tokens[0][0] == ';'))
+			continue;
+
+		std::int64_t index = -1;
+
+		if (tokens.size() < 22 || !ParseInt(tokens[0], &index))
+		{
+			Add(context->result, file, line, "rejected",
+				"expected 22 skill fields");
+			continue;
+		}
+
+		if (index < 0 || index > kMaxSkillIndex)
+		{
+			Add(context->result, file, line, "rejected",
+				"skill index is outside 0-" + std::to_string(kMaxSkillIndex));
+			continue;
+		}
+
+		if (!indices.insert(static_cast<std::int32_t>(index)).second)
+		{
+			Add(context->result, file, line, "rejected",
+				"duplicate skill index " + std::to_string(index));
+			continue;
+		}
+
+		SkillEntry entry;
+		entry.index = static_cast<std::int32_t>(index);
+
+		std::int64_t values[12] = {};
+		bool valid = true;
+
+		for (int i = 0; i < 12; ++i)
+		{
+			if (!ParseInt(tokens[1 + i], &values[i]) || values[i] < 0
+				|| values[i] > 2000000000)
+				valid = false;
+		}
+
+		if (!valid)
+		{
+			Add(context->result, file, line, "rejected",
+				"skill numeric fields must be in 0-2000000000");
+			continue;
+		}
+
+		entry.skill_point = static_cast<std::int32_t>(values[0]);
+		entry.target_type = static_cast<std::int32_t>(values[1]);
+		entry.mana = static_cast<std::int32_t>(values[2]);
+		entry.delay = static_cast<std::int32_t>(values[3]);
+		entry.range = static_cast<std::int32_t>(values[4]);
+		entry.instance_type = static_cast<std::int32_t>(values[5]);
+		entry.instance_value = static_cast<std::int32_t>(values[6]);
+		entry.tick_type = static_cast<std::int32_t>(values[7]);
+		entry.tick_value = static_cast<std::int32_t>(values[8]);
+		entry.affect_type = static_cast<std::int32_t>(values[9]);
+		entry.affect_value = static_cast<std::int32_t>(values[10]);
+		entry.affect_time = static_cast<std::int32_t>(values[11] / 4);
+
+		// The legacy reader scans two action tokens into the same buffer, so
+		// the second token is the effective one.
+		const std::vector<std::int64_t> action = SplitDotted(tokens[14]);
+
+		for (std::size_t i = 0; i < action.size()
+			&& i < static_cast<std::size_t>(kSkillActions); ++i)
+		{
+			if (action[i] < 0 || action[i] > 255)
+			{
+				Add(context->result, file, line, "rejected",
+					"action values must be in 0-255");
+				valid = false;
+				break;
+			}
+
+			entry.action[i] = static_cast<std::int32_t>(action[i]);
+		}
+
+		if (!valid)
+			continue;
+
+		std::int64_t tail[7] = {};
+
+		for (int i = 0; i < 7; ++i)
+		{
+			if (!ParseInt(tokens[15 + i], &tail[i]) || tail[i] < 0
+				|| tail[i] > 2000000000)
+			{
+				Add(context->result, file, line, "rejected",
+					"skill numeric fields must be in 0-2000000000");
+				valid = false;
+				break;
+			}
+		}
+
+		if (!valid)
+			continue;
+
+		entry.instance_attribute = static_cast<std::int32_t>(tail[0]);
+		entry.tick_attribute = static_cast<std::int32_t>(tail[1]);
+		entry.aggressive = static_cast<std::int32_t>(tail[2]);
+		entry.max_target = static_cast<std::int32_t>(tail[3]);
+		entry.party = static_cast<std::int32_t>(tail[4]);
+		entry.affect_resist = static_cast<std::int32_t>(tail[5]);
+		entry.passive = static_cast<std::int32_t>(tail[6]);
+
+		skills.push_back(entry);
+		Add(context->result, file, line, "mapped",
+			"skill " + std::to_string(entry.index));
+	}
+
+	std::sort(skills.begin(), skills.end(),
+		[](const SkillEntry &left, const SkillEntry &right)
+		{
+			return left.index < right.index;
+		});
+
+	context->result->snapshot.skills = std::move(skills);
+	context->result->snapshot.has_skills = true;
+	context->skills = true;
+}
+
+// ---------------------------------------------------------------------------
+// Language.txt and MobName.txt
+// ---------------------------------------------------------------------------
+
+void ConvertMessages(const std::string &sourceRoot, ConvertContext *context)
+{
+	const std::string file = "Language.txt";
+	const std::string path = ResolvePath(sourceRoot, file);
+	std::string text;
+
+	if (!ReadText(path, &text))
+	{
+		Add(context->result, file, std::string(), "defaulted",
+			"legacy message file is absent; the pack has no messages");
+		context->result->snapshot.has_messages = true;
+		context->messages = true;
+		return;
+	}
+
+	std::vector<MessageEntry> messages;
+	std::set<std::int32_t> ids;
+
+	for (const std::string &line : Lines(text))
+	{
+		if (line.empty())
+			continue;
+
+		// The legacy format is `<id>[ <macro>]<TAB><text>`: the reader scans
+		// the leading integer and then uses the first tab as the text marker.
+		std::size_t idStart = line.find_first_not_of(" \t");
+
+		if (idStart == std::string::npos)
+			continue;
+
+		const std::size_t idEnd = line.find_first_of(" \t", idStart);
+		const std::size_t tab = line.find('\t', idEnd);
+
+		if (tab == std::string::npos)
+		{
+			Add(context->result, file, line, "rejected",
+				"expected an index and a tab-separated text");
+			continue;
+		}
+
+		std::int64_t id = 0;
+
+		if (!ParseInt(line.substr(idStart, idEnd - idStart), &id) || id < 1
+			|| id > kMaxMessageIndex)
+		{
+			Add(context->result, file, line, "rejected",
+				"message id is outside 1-" + std::to_string(kMaxMessageIndex));
+			continue;
+		}
+
+		std::string value = line.substr(tab + 1);
+
+		if (!value.empty() && value.back() == '\r')
+			value.pop_back();
+
+		if (value.empty()
+			|| static_cast<std::int32_t>(value.size()) >= kMessageLength)
+		{
+			Add(context->result, file, line, "rejected",
+				"message text must be 1-" + std::to_string(kMessageLength - 1)
+					+ " bytes");
+			continue;
+		}
+
+		if (!ids.insert(static_cast<std::int32_t>(id)).second)
+		{
+			Add(context->result, file, line, "rejected",
+				"duplicate message id " + std::to_string(id));
+			continue;
+		}
+
+		MessageEntry entry;
+		entry.id = static_cast<std::int32_t>(id);
+		entry.text = value;
+		messages.push_back(std::move(entry));
+		Add(context->result, file, line, "mapped",
+			"message " + std::to_string(id));
+	}
+
+	std::sort(messages.begin(), messages.end(),
+		[](const MessageEntry &left, const MessageEntry &right)
+		{
+			return left.id < right.id;
+		});
+
+	context->result->snapshot.messages = std::move(messages);
+	context->result->snapshot.has_messages = true;
+	context->messages = true;
+}
+
+void ConvertMobNames(const std::string &sourceRoot, ConvertContext *context)
+{
+	const std::string file = "MobName.txt";
+	const std::string path = ResolvePath(sourceRoot, file);
+	std::string text;
+
+	if (!ReadText(path, &text))
+	{
+		Add(context->result, file, std::string(), "defaulted",
+			"legacy mob-name file is absent; the pack has no mob names");
+		context->result->snapshot.has_mob_names = true;
+		context->mob_names = true;
+		return;
+	}
+
+	std::vector<MobNameEntry> names;
+
+	for (const std::string &line : Lines(text))
+	{
+		if (line.empty())
+			continue;
+
+		const std::size_t tab = line.find('\t');
+
+		if (tab == std::string::npos)
+		{
+			Add(context->result, file, line, "rejected",
+				"expected a name and a tab-separated display value");
+			continue;
+		}
+
+		std::string name = line.substr(0, tab);
+		std::string display = line.substr(tab + 1);
+
+		if (!display.empty() && display.back() == '\r')
+			display.pop_back();
+
+		if (name.empty()
+			|| static_cast<std::int32_t>(name.size()) >= kMobNameLength
+			|| display.empty()
+			|| static_cast<std::int32_t>(display.size()) >= kMobNameLength)
+		{
+			Add(context->result, file, line, "rejected",
+				"mob name and display must be 1-"
+					+ std::to_string(kMobNameLength - 1) + " bytes");
+			continue;
+		}
+
+		if (names.size() >= static_cast<std::size_t>(kMaxMobNames))
+		{
+			Add(context->result, file, line, "rejected",
+				"more than " + std::to_string(kMaxMobNames) + " mob names");
+			continue;
+		}
+
+		MobNameEntry entry;
+		entry.id = static_cast<std::int32_t>(names.size());
+		entry.name = name;
+		entry.display = display;
+		names.push_back(std::move(entry));
+		Add(context->result, file, line, "mapped",
+			"mob name " + std::to_string(names.back().id));
+	}
+
+	context->result->snapshot.mob_names = std::move(names);
+	context->result->snapshot.has_mob_names = true;
+	context->mob_names = true;
+}
+
+// ---------------------------------------------------------------------------
 // Verification helpers
 // ---------------------------------------------------------------------------
 
@@ -1561,6 +2170,177 @@ bool CompareSnapshots(const Snapshot &legacy, const Snapshot &pack,
 		}
 	}
 
+	if (legacy.items.size() != pack.items.size())
+	{
+		return Mismatch(error, "items", "records",
+			std::to_string(legacy.items.size()),
+			std::to_string(pack.items.size()));
+	}
+
+	for (std::size_t i = 0; i < legacy.items.size(); ++i)
+	{
+		const ItemEntry &left = legacy.items[i];
+		const ItemEntry &right = pack.items[i];
+		const std::string record = "record[" + std::to_string(i) + "]";
+
+		if (left.index != right.index)
+			return Mismatch(error, "items", record + ".index",
+				std::to_string(left.index), std::to_string(right.index));
+
+		if (left.name != right.name)
+			return Mismatch(error, "items", record + ".name", left.name,
+				right.name);
+
+		const struct
+		{
+			const char *field;
+			std::int32_t left;
+			std::int32_t right;
+		} scalars[] =
+		{
+			{ "mesh", left.mesh, right.mesh },
+			{ "texture", left.texture, right.texture },
+			{ "visual_effect", left.visual_effect, right.visual_effect },
+			{ "price", left.price, right.price },
+			{ "unique", left.unique, right.unique },
+			{ "pos", left.pos, right.pos },
+			{ "extra", left.extra, right.extra },
+			{ "grade", left.grade, right.grade }
+		};
+
+		for (const auto &scalar : scalars)
+		{
+			if (scalar.left != scalar.right)
+				return Mismatch(error, "items", record + "." + scalar.field,
+					std::to_string(scalar.left),
+					std::to_string(scalar.right));
+		}
+
+		if (!CompareArray(error, "items", record + ".req", left.req,
+				right.req))
+			return false;
+
+		for (std::size_t e = 0; e < left.effects.size(); ++e)
+		{
+			if (left.effects[e].effect != right.effects[e].effect)
+				return Mismatch(error, "items",
+					record + ".effects[" + std::to_string(e) + "].id",
+					std::to_string(left.effects[e].effect),
+					std::to_string(right.effects[e].effect));
+
+			if (left.effects[e].value != right.effects[e].value)
+				return Mismatch(error, "items",
+					record + ".effects[" + std::to_string(e) + "].value",
+					std::to_string(left.effects[e].value),
+					std::to_string(right.effects[e].value));
+		}
+	}
+
+	if (legacy.skills.size() != pack.skills.size())
+	{
+		return Mismatch(error, "skills", "records",
+			std::to_string(legacy.skills.size()),
+			std::to_string(pack.skills.size()));
+	}
+
+	for (std::size_t i = 0; i < legacy.skills.size(); ++i)
+	{
+		const SkillEntry &left = legacy.skills[i];
+		const SkillEntry &right = pack.skills[i];
+		const std::string record = "record[" + std::to_string(i) + "]";
+
+		if (left.index != right.index)
+			return Mismatch(error, "skills", record + ".index",
+				std::to_string(left.index), std::to_string(right.index));
+
+		const struct
+		{
+			const char *field;
+			std::int32_t left;
+			std::int32_t right;
+		} scalars[] =
+		{
+			{ "skill_point", left.skill_point, right.skill_point },
+			{ "target_type", left.target_type, right.target_type },
+			{ "mana", left.mana, right.mana },
+			{ "delay", left.delay, right.delay },
+			{ "range", left.range, right.range },
+			{ "instance_type", left.instance_type, right.instance_type },
+			{ "instance_value", left.instance_value, right.instance_value },
+			{ "tick_type", left.tick_type, right.tick_type },
+			{ "tick_value", left.tick_value, right.tick_value },
+			{ "affect_type", left.affect_type, right.affect_type },
+			{ "affect_value", left.affect_value, right.affect_value },
+			{ "affect_time", left.affect_time, right.affect_time },
+			{ "instance_attribute", left.instance_attribute,
+				right.instance_attribute },
+			{ "tick_attribute", left.tick_attribute, right.tick_attribute },
+			{ "aggressive", left.aggressive, right.aggressive },
+			{ "max_target", left.max_target, right.max_target },
+			{ "party", left.party, right.party },
+			{ "affect_resist", left.affect_resist, right.affect_resist },
+			{ "passive", left.passive, right.passive }
+		};
+
+		for (const auto &scalar : scalars)
+		{
+			if (scalar.left != scalar.right)
+				return Mismatch(error, "skills", record + "." + scalar.field,
+					std::to_string(scalar.left),
+					std::to_string(scalar.right));
+		}
+
+		if (!CompareArray(error, "skills", record + ".action", left.action,
+				right.action))
+			return false;
+	}
+
+	if (legacy.messages.size() != pack.messages.size())
+	{
+		return Mismatch(error, "messages", "records",
+			std::to_string(legacy.messages.size()),
+			std::to_string(pack.messages.size()));
+	}
+
+	for (std::size_t i = 0; i < legacy.messages.size(); ++i)
+	{
+		if (legacy.messages[i].id != pack.messages[i].id)
+			return Mismatch(error, "messages", "record[" + std::to_string(i)
+				+ "].id", std::to_string(legacy.messages[i].id),
+				std::to_string(pack.messages[i].id));
+
+		if (legacy.messages[i].text != pack.messages[i].text)
+			return Mismatch(error, "messages", "record[" + std::to_string(i)
+				+ "].text", legacy.messages[i].text,
+				pack.messages[i].text);
+	}
+
+	if (legacy.mob_names.size() != pack.mob_names.size())
+	{
+		return Mismatch(error, "mob_names", "records",
+			std::to_string(legacy.mob_names.size()),
+			std::to_string(pack.mob_names.size()));
+	}
+
+	for (std::size_t i = 0; i < legacy.mob_names.size(); ++i)
+	{
+		const MobNameEntry &left = legacy.mob_names[i];
+		const MobNameEntry &right = pack.mob_names[i];
+		const std::string record = "record[" + std::to_string(i) + "]";
+
+		if (left.id != right.id)
+			return Mismatch(error, "mob_names", record + ".id",
+				std::to_string(left.id), std::to_string(right.id));
+
+		if (left.name != right.name)
+			return Mismatch(error, "mob_names", record + ".name", left.name,
+				right.name);
+
+		if (left.display != right.display)
+			return Mismatch(error, "mob_names", record + ".display",
+				left.display, right.display);
+	}
+
 	return true;
 }
 
@@ -1603,7 +2383,11 @@ const PackFile kPackFiles[] =
 	{ PackId::Guilds, "guilds.toml" },
 	{ PackId::InitItems, "init_items.toml" },
 	{ PackId::LevelItems, "level_items.toml" },
-	{ PackId::CastleQuests, "castle_quests.toml" }
+	{ PackId::CastleQuests, "castle_quests.toml" },
+	{ PackId::Items, "items.toml" },
+	{ PackId::Skills, "skills.toml" },
+	{ PackId::Messages, "messages.toml" },
+	{ PackId::MobNames, "mob_names.toml" }
 };
 
 bool Present(const Snapshot &snapshot, PackId id)
@@ -1616,6 +2400,10 @@ bool Present(const Snapshot &snapshot, PackId id)
 	case PackId::InitItems: return snapshot.has_init_items;
 	case PackId::LevelItems: return snapshot.has_level_items;
 	case PackId::CastleQuests: return snapshot.has_castle_quests;
+	case PackId::Items: return snapshot.has_items;
+	case PackId::Skills: return snapshot.has_skills;
+	case PackId::Messages: return snapshot.has_messages;
+	case PackId::MobNames: return snapshot.has_mob_names;
 	case PackId::Unknown: break;
 	}
 
@@ -1625,7 +2413,8 @@ bool Present(const Snapshot &snapshot, PackId id)
 std::vector<std::string> Consumers(PackId id)
 {
 	if (id == PackId::Effects || id == PackId::Guilds
-		|| id == PackId::InitItems)
+		|| id == PackId::InitItems || id == PackId::Items
+		|| id == PackId::Skills)
 		return { "dbsrv", "tmsrv" };
 
 	return { "tmsrv" };
@@ -1648,6 +2437,10 @@ bool ConvertLegacy(const std::string &sourceRoot, ConvertResult *result)
 	ConvertRates(sourceRoot, &context);
 	ConvertLevelItems(sourceRoot, &context);
 	ConvertCastleQuests(sourceRoot, &context);
+	ConvertItems(sourceRoot, &context);
+	ConvertSkills(sourceRoot, &context);
+	ConvertMessages(sourceRoot, &context);
+	ConvertMobNames(sourceRoot, &context);
 
 	result->snapshot.manifest_path = ResolvePath(sourceRoot, "content");
 	result->ok = result->rejected == 0;

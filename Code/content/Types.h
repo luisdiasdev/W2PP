@@ -35,6 +35,15 @@ constexpr std::int32_t kLevelBuilds = 4;
 constexpr std::int32_t kMaxLevel = 399;              // 0..399
 constexpr std::int32_t kMaxItemIndex = 6499;         // MAX_ITEMLIST - 1
 constexpr std::int32_t kMaxMobIndex = 24999;         // MAX_MOB - 1
+constexpr std::int32_t kMaxStaticEffects = 12;       // MAX_STATICEFFECT
+constexpr std::int32_t kItemNameLength = 64;         // ITEMNAME_LENGTH
+constexpr std::int32_t kItemRequirements = 5;
+constexpr std::int32_t kMaxSkillIndex = 249;         // MAX_SKILLINDEX - 1
+constexpr std::int32_t kSkillActions = 6;
+constexpr std::int32_t kMaxMessageIndex = 2000;      // MAX_STRING
+constexpr std::int32_t kMessageLength = 128;
+constexpr std::int32_t kMaxMobNames = 600;           // MAX_ENGLISH
+constexpr std::int32_t kMobNameLength = 16;          // NAME_LENGTH
 
 constexpr std::int32_t kSancSlots = 12;
 constexpr std::int32_t kSancGrades = 5;
@@ -57,6 +66,10 @@ enum class PackId
 	InitItems,
 	LevelItems,
 	CastleQuests,
+	Items,
+	Skills,
+	Messages,
+	MobNames,
 	Unknown
 };
 
@@ -83,7 +96,11 @@ constexpr PackId kPackOrder[] =
 	PackId::Guilds,
 	PackId::InitItems,
 	PackId::LevelItems,
-	PackId::CastleQuests
+	PackId::CastleQuests,
+	PackId::Items,
+	PackId::Skills,
+	PackId::Messages,
+	PackId::MobNames
 };
 
 bool RequiredFor(PackId id, Process process);
@@ -190,6 +207,60 @@ struct CastleQuestEntry
 	std::vector<CastlePrize> prizes;
 };
 
+struct ItemEntry
+{
+	std::int32_t index = 0;
+	std::string name;
+	std::int32_t mesh = 0;
+	std::int32_t texture = 0;
+	std::int32_t visual_effect = 0;
+	std::array<std::int32_t, kItemRequirements> req{};
+	std::array<ItemEffect, kMaxStaticEffects> effects{};
+	std::int32_t price = 0;
+	std::int32_t unique = 0;
+	std::int32_t pos = 0;
+	std::int32_t extra = 0;
+	std::int32_t grade = 0;
+};
+
+struct SkillEntry
+{
+	std::int32_t index = 0;
+	std::int32_t skill_point = 0;
+	std::int32_t target_type = 0;
+	std::int32_t mana = 0;
+	std::int32_t delay = 0;
+	std::int32_t range = 0;
+	std::int32_t instance_type = 0;
+	std::int32_t instance_value = 0;
+	std::int32_t tick_type = 0;
+	std::int32_t tick_value = 0;
+	std::int32_t affect_type = 0;
+	std::int32_t affect_value = 0;
+	std::int32_t affect_time = 0;
+	std::array<std::int32_t, kSkillActions> action{};
+	std::int32_t instance_attribute = 0;
+	std::int32_t tick_attribute = 0;
+	std::int32_t aggressive = 0;
+	std::int32_t max_target = 0;
+	std::int32_t party = 0;
+	std::int32_t affect_resist = 0;
+	std::int32_t passive = 0;
+};
+
+struct MessageEntry
+{
+	std::int32_t id = 0;
+	std::string text;
+};
+
+struct MobNameEntry
+{
+	std::int32_t id = 0;
+	std::string name;
+	std::string display;
+};
+
 struct ManifestEntry
 {
 	PackId id = PackId::Unknown;
@@ -211,6 +282,10 @@ struct Snapshot
 	bool has_init_items = false;
 	bool has_level_items = false;
 	bool has_castle_quests = false;
+	bool has_items = false;
+	bool has_skills = false;
+	bool has_messages = false;
+	bool has_mob_names = false;
 
 	std::vector<EffectEntry> effects;
 	RatesData rates;
@@ -218,6 +293,20 @@ struct Snapshot
 	std::vector<InitItemEntry> init_items;
 	std::vector<LevelItemEntry> level_items;
 	std::vector<CastleQuestEntry> castle_quests;
+	std::vector<ItemEntry> items;
+	std::vector<SkillEntry> skills;
+	std::vector<MessageEntry> messages;
+	std::vector<MobNameEntry> mob_names;
+};
+
+// Salts recorded in client.toml. `present` is false when the migration could
+// not recover a salt from the legacy binary and used the fixed default.
+struct ClientSalts
+{
+	bool item_present = false;
+	std::int32_t item = 0;
+	bool skill_present = false;
+	std::int32_t skill = 0;
 };
 
 // Replays the legacy all-class/all-build expansion rules without touching the

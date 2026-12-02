@@ -167,7 +167,7 @@ inline char *UpcaseString(char *text)
 #define		TIMER_MIN				1
 
 #define		MAX_ITEMLIST			6500
-#define		MAX_SKILLINDEX			103
+#define		MAX_SKILLINDEX			250
 #define		MAX_INITITEM			256
 #define		MAX_EFFECTINDEX			128
 #define		ITEMNAME_LENGTH			64
@@ -2391,8 +2391,6 @@ void BASE_ApplyAttribute(char *pHeight, int size);
 void BASE_InitModuleDir();
 int  BASE_GetSum(char * p, int size);
 int  BASE_GetSum2(char *p, int size);
-void BASE_WriteSkillBin();
-void BASE_WriteItemList(int nItemList);
 int  BASE_ReadSkillBin();
 int  BASE_ReadItemList();
 void BASE_SpaceToUnderBar(char *szStr);
@@ -2414,12 +2412,8 @@ int  BASE_CanCarry(STRUCT_ITEM *item, STRUCT_ITEM *carry, int DestX, int DestY, 
 int  BASE_CanCargo(STRUCT_ITEM *item, STRUCT_ITEM *cargo, int DestX, int DestY);
 void BASE_SortTradeItem(STRUCT_ITEM *Item, int Type);
 int  BASE_CanTrade(STRUCT_ITEM *Dest, STRUCT_ITEM *Carry, unsigned char *MyTrade, STRUCT_ITEM *OpponentTrade, int MaxCarry);
-void BASE_InitializeMessage(char *file);
-void BASE_InitializeMobname(char *file, int offset);
 void BASE_WriteMessageBin();
 int  BASE_ReadMessageBin();
-void BASE_InitializeItemList();
-int  BASE_ReadItemListFile(char *filename, int Build);
 void BASE_InitializeEffectName();
 void BASE_InitializeHitRate();
 int  BASE_UpdateItem(int maskidx, int CurrentState, int NextState, int xx, int yy, char *pHeight, int rotate, int *height);
@@ -2437,7 +2431,6 @@ int  BASE_GetDistance(int x1, int y1, int x2, int y2);
 void BASE_WriteInitItem();
 int  BASE_ReadInitItem();
 void BASE_InitializeInitItem();
-void BASE_InitializeSkill();
 int  IsClearString3(char *str, int nTarget);
 void BASE_InitializeClientGuildName(int group);
 void BASE_InitializeGuildName();
@@ -2480,6 +2473,7 @@ extern int  ChargedGuildList[MAX_SERVER][MAX_GUILDZONE];
 extern char g_pGuildName[10][16][MAX_GUILD][GUILDNAME_LENGTH];
 extern char g_pClientGuildName[16][MAX_GUILD][4][GUILDNAME_LENGTH];
 extern char g_pMessageStringTable[MAX_STRING][128];
+extern char g_pEnglish[MAX_ENGLISH][3][NAME_LENGTH];
 extern int  CurrentClientGuild;
 extern char EffectNameTable[MAX_EFFECTINDEX][24];
 

@@ -6096,8 +6096,6 @@ void Reboot()
 	for (int i = 0; i < 3; i++)
 		LiveTower[i] = 0;
 
-	BASE_InitializeMobname("MobName.txt", 0);
-
 	mNPCGen.ReadNPCGenerator();
 
 	platform::File heightFile;
@@ -6114,7 +6112,6 @@ void Reboot()
 
 	BASE_InitializeBaseDef();
 	BASE_ApplyAttribute((char*)pHeightGrid, MAX_GRIDX);
-	BASE_InitializeMessage("Language.txt");
 
 	mSummon.Initialize();
 

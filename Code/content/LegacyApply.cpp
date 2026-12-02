@@ -15,7 +15,8 @@ bool Check(const Snapshot &snapshot, std::string *error)
 		error->clear();
 
 	if (!snapshot.has_effects || !snapshot.has_guilds
-		|| !snapshot.has_init_items)
+		|| !snapshot.has_init_items || !snapshot.has_items
+		|| !snapshot.has_skills)
 	{
 		if (error != nullptr)
 			*error = "content snapshot is incomplete";
@@ -57,6 +58,116 @@ void ApplyInitItems(const Snapshot &snapshot)
 		g_pInitItem[g_dwInitItem].ItemIndex = static_cast<short>(item.index);
 		g_pInitItem[g_dwInitItem].Rotate = static_cast<short>(item.rotate);
 		++g_dwInitItem;
+	}
+}
+
+void ApplyItems(const Snapshot &snapshot)
+{
+	std::memset(g_pItemList, 0, sizeof(g_pItemList));
+
+	for (const ItemEntry &item : snapshot.items)
+	{
+		if (item.index < 0 || item.index >= MAX_ITEMLIST)
+			continue;
+
+		STRUCT_ITEMLIST &target = g_pItemList[item.index];
+
+		std::strncpy(target.Name, item.name.c_str(),
+			sizeof(target.Name) - 1);
+		target.Name[sizeof(target.Name) - 1] = 0;
+		target.IndexMesh = static_cast<short>(item.mesh);
+		target.IndexTexture = static_cast<short>(item.texture);
+		target.IndexVisualEffect = static_cast<short>(item.visual_effect);
+		target.ReqLvl = static_cast<short>(item.req[0]);
+		target.ReqStr = static_cast<short>(item.req[1]);
+		target.ReqInt = static_cast<short>(item.req[2]);
+		target.ReqDex = static_cast<short>(item.req[3]);
+		target.ReqCon = static_cast<short>(item.req[4]);
+		target.Price = item.price;
+		target.nUnique = static_cast<short>(item.unique);
+		target.nPos = static_cast<short>(item.pos);
+		target.Extra = static_cast<short>(item.extra);
+		target.Grade = static_cast<short>(item.grade);
+
+		for (int i = 0; i < MAX_STATICEFFECT; ++i)
+		{
+			target.stEffect[i].sEffect
+				= static_cast<short>(item.effects[i].effect);
+			target.stEffect[i].sValue
+				= static_cast<short>(item.effects[i].value);
+		}
+	}
+}
+
+void ApplySkills(const Snapshot &snapshot)
+{
+	std::memset(g_pSpell, 0, sizeof(g_pSpell));
+
+	for (const SkillEntry &skill : snapshot.skills)
+	{
+		if (skill.index < 0 || skill.index >= MAX_SKILLINDEX)
+			continue;
+
+		STRUCT_SPELL &target = g_pSpell[skill.index];
+		target.SkillPoint = skill.skill_point;
+		target.TargetType = skill.target_type;
+		target.ManaSpent = skill.mana;
+		target.Delay = skill.delay;
+		target.Range = skill.range;
+		target.InstanceType = skill.instance_type;
+		target.InstanceValue = skill.instance_value;
+		target.TickType = skill.tick_type;
+		target.TickValue = skill.tick_value;
+		target.AffectType = skill.affect_type;
+		target.AffectValue = skill.affect_value;
+		target.AffectTime = skill.affect_time;
+		target.InstanceAttribute = skill.instance_attribute;
+		target.TickAttribute = skill.tick_attribute;
+		target.Aggressive = skill.aggressive;
+		target.MaxTarget = skill.max_target;
+		target.bParty = skill.party;
+		target.AffectResist = skill.affect_resist;
+		target.Passive = skill.passive;
+
+		for (int i = 0; i < 8; ++i)
+		{
+			target.Act[i] = i < kSkillActions
+				? static_cast<unsigned char>(skill.action[i]) : 0;
+		}
+	}
+}
+
+void ApplyMessages(const Snapshot &snapshot)
+{
+	std::memset(g_pMessageStringTable, 0, sizeof(g_pMessageStringTable));
+
+	for (const MessageEntry &message : snapshot.messages)
+	{
+		if (message.id < 0 || message.id >= MAX_STRING)
+			continue;
+
+		std::strncpy(g_pMessageStringTable[message.id], message.text.c_str(),
+			sizeof(g_pMessageStringTable[message.id]) - 1);
+		g_pMessageStringTable[message.id][
+			sizeof(g_pMessageStringTable[message.id]) - 1] = 0;
+	}
+}
+
+void ApplyMobNames(const Snapshot &snapshot)
+{
+	std::memset(g_pEnglish, 0, sizeof(g_pEnglish));
+
+	for (const MobNameEntry &entry : snapshot.mob_names)
+	{
+		if (entry.id < 0 || entry.id >= MAX_ENGLISH)
+			continue;
+
+		std::strncpy(g_pEnglish[entry.id][0], entry.name.c_str(),
+			NAME_LENGTH - 1);
+		std::strncpy(g_pEnglish[entry.id][1], entry.display.c_str(),
+			NAME_LENGTH - 1);
+		std::strncpy(g_pEnglish[entry.id][2], entry.name.c_str(),
+			NAME_LENGTH - 1);
 	}
 }
 
@@ -152,6 +263,10 @@ bool ApplyShared(const Snapshot &snapshot, std::string *error)
 	ApplyEffects(snapshot);
 	ApplyRates(snapshot);
 	ApplyInitItems(snapshot);
+	ApplyItems(snapshot);
+	ApplySkills(snapshot);
+	ApplyMessages(snapshot);
+	ApplyMobNames(snapshot);
 	ApplyServerGuilds(snapshot);
 	ApplyClientTable(snapshot, CurrentClientGuild);
 	return true;

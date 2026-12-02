@@ -67,6 +67,43 @@ y = 20
 rotate = 0
 )";
 
+const char *const kItemsPack = R"([[item]]
+index = 100
+name = "Sword"
+mesh = 1
+texture = 2
+req = [0,0,0,0,0]
+price = 10
+unique = 0
+pos = 0
+extra = 0
+grade = 1
+)";
+
+const char *const kSkillsPack = R"([[skill]]
+index = 1
+skill_point = 10
+target_type = 0
+mana = 5
+delay = 1
+range = 2
+instance_type = 1
+instance_value = 100
+tick_type = 0
+tick_value = 0
+affect_type = 0
+affect_value = 0
+affect_time = 2
+action = [1,2,3,4,5,6]
+instance_attribute = 0
+tick_attribute = 0
+aggressive = 0
+max_target = 1
+party = 0
+affect_resist = 0
+passive = 0
+)";
+
 std::string PackEntry(const std::string &packId, const std::string &file,
 	const std::string &text, int records)
 {
@@ -167,6 +204,8 @@ TEST_CASE("a valid manifest loads every required pack",
 	Write(temp.path / "effects.toml", kEffectsPack);
 	Write(temp.path / "guilds.toml", kGuildsPack);
 	Write(temp.path / "init_items.toml", kInitPack);
+	Write(temp.path / "items.toml", kItemsPack);
+	Write(temp.path / "skills.toml", kSkillsPack);
 
 	std::string manifest = "content_version = 1\n\n"
 		+ PackEntry("effects", "effects.toml", kEffectsPack, 1);
@@ -174,6 +213,10 @@ TEST_CASE("a valid manifest loads every required pack",
 	manifest += PackEntry("guilds", "guilds.toml", kGuildsPack, 1);
 	manifest += "\n";
 	manifest += PackEntry("init_items", "init_items.toml", kInitPack, 1);
+	manifest += "\n";
+	manifest += PackEntry("items", "items.toml", kItemsPack, 1);
+	manifest += "\n";
+	manifest += PackEntry("skills", "skills.toml", kSkillsPack, 1);
 	Write(temp.path / "manifest.toml", manifest);
 
 	content::Snapshot snapshot;
@@ -185,7 +228,11 @@ TEST_CASE("a valid manifest loads every required pack",
 	REQUIRE(snapshot.has_effects);
 	REQUIRE(snapshot.has_guilds);
 	REQUIRE(snapshot.has_init_items);
+	REQUIRE(snapshot.has_items);
+	REQUIRE(snapshot.has_skills);
 	REQUIRE(snapshot.effects.size() == 1);
+	REQUIRE(snapshot.items.size() == 1);
+	REQUIRE(snapshot.skills.size() == 1);
 }
 
 TEST_CASE("hash verification accepts the matching pack and rejects a change",
@@ -195,11 +242,15 @@ TEST_CASE("hash verification accepts the matching pack and rejects a change",
 	Write(temp.path / "effects.toml", kEffectsPack);
 	Write(temp.path / "guilds.toml", kGuildsPack);
 	Write(temp.path / "init_items.toml", kInitPack);
+	Write(temp.path / "items.toml", kItemsPack);
+	Write(temp.path / "skills.toml", kSkillsPack);
 
 	std::string manifest = "content_version = 1\n\n"
 		+ PackEntry("effects", "effects.toml", kEffectsPack, 1)
 		+ "\n" + PackEntry("guilds", "guilds.toml", kGuildsPack, 1)
-		+ "\n" + PackEntry("init_items", "init_items.toml", kInitPack, 1);
+		+ "\n" + PackEntry("init_items", "init_items.toml", kInitPack, 1)
+		+ "\n" + PackEntry("items", "items.toml", kItemsPack, 1)
+		+ "\n" + PackEntry("skills", "skills.toml", kSkillsPack, 1);
 	Write(temp.path / "manifest.toml", manifest);
 
 	content::Snapshot snapshot;
@@ -226,13 +277,17 @@ TEST_CASE("a failed load leaves the previous snapshot untouched",
 	Write(temp.path / "guilds.toml", "[[guild]]\ngroup = 99\nserver = 0\n"
 		"guild = 1\nnames = [\"Bad\"]\n");
 	Write(temp.path / "init_items.toml", kInitPack);
+	Write(temp.path / "items.toml", kItemsPack);
+	Write(temp.path / "skills.toml", kSkillsPack);
 
 	std::string manifest = "content_version = 1\n\n"
 		+ PackEntry("effects", "effects.toml", kEffectsPack, 1)
 		+ "\n" + PackEntry("guilds", "guilds.toml",
 			"[[guild]]\ngroup = 99\nserver = 0\nguild = 1\nnames = [\"Bad\"]\n",
 			1)
-		+ "\n" + PackEntry("init_items", "init_items.toml", kInitPack, 1);
+		+ "\n" + PackEntry("init_items", "init_items.toml", kInitPack, 1)
+		+ "\n" + PackEntry("items", "items.toml", kItemsPack, 1)
+		+ "\n" + PackEntry("skills", "skills.toml", kSkillsPack, 1);
 	Write(temp.path / "manifest.toml", manifest);
 
 	content::Snapshot snapshot;
@@ -246,6 +301,68 @@ TEST_CASE("a failed load leaves the previous snapshot untouched",
 		false, &snapshot, &diagnostic));
 	REQUIRE(snapshot.effects.size() == 1);
 	REQUIRE(snapshot.effects[0].name == "SENTINEL");
+}
+
+TEST_CASE("a required item pack omitted from the manifest fails the load",
+	"[content][loader][items]")
+{
+	TempDir temp;
+	Write(temp.path / "effects.toml", kEffectsPack);
+	Write(temp.path / "guilds.toml", kGuildsPack);
+	Write(temp.path / "init_items.toml", kInitPack);
+	Write(temp.path / "skills.toml", kSkillsPack);
+
+	std::string manifest = "content_version = 1\n\n"
+		+ PackEntry("effects", "effects.toml", kEffectsPack, 1)
+		+ "\n" + PackEntry("guilds", "guilds.toml", kGuildsPack, 1)
+		+ "\n" + PackEntry("init_items", "init_items.toml", kInitPack, 1)
+		+ "\n" + PackEntry("skills", "skills.toml", kSkillsPack, 1);
+	Write(temp.path / "manifest.toml", manifest);
+
+	content::Snapshot snapshot;
+	content::Diagnostic diagnostic;
+
+	REQUIRE_FALSE(content::LoadSnapshot(temp.path.string(),
+		(temp.path / "manifest.toml").string(), content::Process::DbServer,
+		false, &snapshot, &diagnostic));
+	REQUIRE(diagnostic.pack == "items");
+	REQUIRE(diagnostic.message.find("absent") != std::string::npos);
+}
+
+TEST_CASE("a missing item reference names the record and the item",
+	"[content][loader][references]")
+{
+	TempDir temp;
+	Write(temp.path / "effects.toml", kEffectsPack);
+	Write(temp.path / "guilds.toml", kGuildsPack);
+	Write(temp.path / "items.toml", kItemsPack);
+	Write(temp.path / "skills.toml", kSkillsPack);
+	Write(temp.path / "init_items.toml", R"([[item]]
+ordinal = 0
+index = 999
+x = 10
+y = 20
+rotate = 0
+)");
+
+	std::string manifest = "content_version = 1\n\n"
+		+ PackEntry("effects", "effects.toml", kEffectsPack, 1)
+		+ "\n" + PackEntry("guilds", "guilds.toml", kGuildsPack, 1)
+		+ "\n" + PackEntry("init_items", "init_items.toml", "[[item]]\n"
+			"ordinal = 0\nindex = 999\nx = 10\ny = 20\nrotate = 0\n", 1)
+		+ "\n" + PackEntry("items", "items.toml", kItemsPack, 1)
+		+ "\n" + PackEntry("skills", "skills.toml", kSkillsPack, 1);
+	Write(temp.path / "manifest.toml", manifest);
+
+	content::Snapshot snapshot;
+	content::Diagnostic diagnostic;
+
+	REQUIRE_FALSE(content::LoadSnapshot(temp.path.string(),
+		(temp.path / "manifest.toml").string(), content::Process::DbServer,
+		false, &snapshot, &diagnostic));
+	REQUIRE(diagnostic.pack == "init_items");
+	REQUIRE(diagnostic.message.find("999") != std::string::npos);
+	REQUIRE(diagnostic.record.find("item[0]") != std::string::npos);
 }
 
 TEST_CASE("settings content section defaults and overrides",

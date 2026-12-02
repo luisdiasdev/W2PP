@@ -20,8 +20,37 @@ content::Snapshot Snapshot()
 	snapshot.has_guilds = true;
 	snapshot.has_init_items = true;
 	snapshot.has_rates = true;
+	snapshot.has_items = true;
+	snapshot.has_skills = true;
+	snapshot.has_messages = true;
+	snapshot.has_mob_names = true;
+
+	snapshot.messages.push_back({ 2, "Hello" });
+	snapshot.mob_names.push_back({ 0, "Slime", "SlimeKing" });
 
 	snapshot.effects.push_back({ 2, "EF_DAMAGE" });
+
+	content::ItemEntry item;
+	item.index = 400;
+	item.name = "Sword";
+	item.mesh = 3;
+	item.texture = 4;
+	item.req = { 5, 6, 7, 8, 9 };
+	item.effects[0] = { 2, 11 };
+	item.price = 150;
+	item.unique = 1;
+	item.pos = 2;
+	item.extra = 3;
+	item.grade = 4;
+	snapshot.items.push_back(item);
+
+	content::SkillEntry skill;
+	skill.index = 7;
+	skill.skill_point = 12;
+	skill.mana = 13;
+	skill.range = 14;
+	skill.action = { 1, 2, 3, 4, 5, 6 };
+	snapshot.skills.push_back(skill);
 
 	content::GuildEntry guild;
 	guild.group = 0;
@@ -84,6 +113,25 @@ TEST_CASE("applying a snapshot fills effects, guilds, items and rates",
 	REQUIRE(g_pShanyBase == 40);
 	REQUIRE(g_pAilynBase == 12);
 	REQUIRE(g_pAgathaBase == 18);
+
+	REQUIRE(std::strcmp(g_pItemList[400].Name, "Sword") == 0);
+	REQUIRE(g_pItemList[400].IndexMesh == 3);
+	REQUIRE(g_pItemList[400].ReqLvl == 5);
+	REQUIRE(g_pItemList[400].Price == 150);
+	REQUIRE(g_pItemList[400].stEffect[0].sEffect == 2);
+	REQUIRE(g_pItemList[400].stEffect[0].sValue == 11);
+
+	REQUIRE(g_pSpell[7].SkillPoint == 12);
+	REQUIRE(g_pSpell[7].ManaSpent == 13);
+	REQUIRE(g_pSpell[7].Range == 14);
+	REQUIRE(g_pSpell[7].Act[5] == 6);
+	REQUIRE(g_pSpell[7].Act[6] == 0);
+
+	REQUIRE(std::strcmp(g_pMessageStringTable[2], "Hello") == 0);
+	REQUIRE(g_pMessageStringTable[1][0] == 0);
+	REQUIRE(std::strcmp(g_pEnglish[0][0], "Slime") == 0);
+	REQUIRE(std::strcmp(g_pEnglish[0][1], "SlimeKing") == 0);
+	REQUIRE(std::strcmp(g_pEnglish[0][2], "Slime") == 0);
 }
 
 TEST_CASE("a guild reload swaps the client table for the selected group",

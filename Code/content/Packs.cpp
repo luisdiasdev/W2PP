@@ -62,8 +62,8 @@ bool ParseEffects(const toml::table &root, Snapshot *snapshot,
 				file, record, &id, diagnostic))
 			return false;
 
-		if (!detail::GetString(*table, "name", true, &name, pack, file, record,
-				diagnostic))
+		if (!detail::GetByteString(*table, "name", true, &name, pack, file,
+				record, diagnostic))
 			return false;
 
 		if (name.empty())
@@ -199,13 +199,22 @@ bool ParseGuilds(const toml::table &root, Snapshot *snapshot,
 					"expected a string");
 			}
 
-			if (n == 0 && name->empty())
+			std::string decoded;
+			std::string error;
+
+			if (!DecodeByteString(*name, &decoded, &error))
+			{
+				return detail::Fail(diagnostic, pack, file, record,
+					"names[" + std::to_string(n) + "]", error);
+			}
+
+			if (n == 0 && decoded.empty())
 			{
 				return detail::Fail(diagnostic, pack, file, record,
 					"names[0]", "the server-side name must not be empty");
 			}
 
-			if (static_cast<std::int32_t>(name->size()) > kGuildNameLength - 1)
+			if (static_cast<std::int32_t>(decoded.size()) > kGuildNameLength - 1)
 			{
 				return detail::Fail(diagnostic, pack, file, record,
 					"names[" + std::to_string(n) + "]",
@@ -214,7 +223,7 @@ bool ParseGuilds(const toml::table &root, Snapshot *snapshot,
 						+ " bytes");
 			}
 
-			entry.names[n] = *name;
+			entry.names[n] = decoded;
 		}
 
 		parsed.push_back(std::move(entry));
@@ -881,7 +890,550 @@ bool ParseCastleQuests(const toml::table &root, Snapshot *snapshot,
 	return true;
 }
 
+bool ParseItems(const toml::table &root, Snapshot *snapshot,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	const std::string pack = "items";
+
+	if (!detail::CheckKeys(root, { "item" }, pack, file, std::string(),
+			diagnostic))
+		return false;
+
+	const toml::array *records = detail::GetArray(root, "item", true, pack,
+		file, std::string(), diagnostic);
+
+	if (records == nullptr)
+		return false;
+
+	if (static_cast<std::int32_t>(records->size()) > kMaxItemIndex + 1)
+	{
+		return detail::Fail(diagnostic, pack, file, std::string(), "item",
+			"too many item records; the table holds at most "
+				+ std::to_string(kMaxItemIndex + 1),
+			"0-" + std::to_string(kMaxItemIndex) + " records");
+	}
+
+	std::vector<ItemEntry> parsed;
+	std::set<std::int32_t> indices;
+
+	for (std::size_t i = 0; i < records->size(); ++i)
+	{
+		const toml::table *table = (*records)[i].as_table();
+		const std::string record = "item[" + std::to_string(i) + "]";
+
+		if (table == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "item",
+				"expected a table");
+		}
+
+		if (!detail::CheckKeys(*table,
+				{ "index", "name", "mesh", "texture", "visual_effect", "req",
+					"effects", "price", "unique", "pos", "extra", "grade" },
+				pack, file, record, diagnostic))
+			return false;
+
+		std::int64_t index = 0;
+
+		if (!detail::GetInt(*table, "index", 0, kMaxItemIndex, true, pack,
+				file, record, &index, diagnostic))
+			return false;
+
+		if (!indices.insert(static_cast<std::int32_t>(index)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "index",
+				"duplicate item index " + std::to_string(index));
+		}
+
+		ItemEntry entry;
+		entry.index = static_cast<std::int32_t>(index);
+
+		if (!detail::GetByteString(*table, "name", true, &entry.name, pack,
+				file, record, diagnostic))
+			return false;
+
+		if (entry.name.empty())
+		{
+			return detail::Fail(diagnostic, pack, file, record, "name",
+				"must not be empty");
+		}
+
+		if (static_cast<std::int32_t>(entry.name.size()) >= kItemNameLength)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "name",
+				"name is too long; the table holds at most "
+					+ std::to_string(kItemNameLength - 1) + " bytes",
+				"up to " + std::to_string(kItemNameLength - 1) + " bytes");
+		}
+
+		std::int64_t mesh = 0;
+		std::int64_t texture = 0;
+		std::int64_t visual = 0;
+		std::int64_t price = 0;
+		std::int64_t unique = 0;
+		std::int64_t pos = 0;
+		std::int64_t extra = 0;
+		std::int64_t grade = 0;
+
+		if (!detail::GetInt(*table, "mesh", -32768, 32767, true, pack, file,
+				record, &mesh, diagnostic)
+			|| !detail::GetInt(*table, "texture", -32768, 32767, true, pack,
+				file, record, &texture, diagnostic)
+			|| !detail::GetInt(*table, "visual_effect", -32768, 32767, false,
+				pack, file, record, &visual, diagnostic)
+			|| !detail::GetIntArray(*table, "req", kItemRequirements, -32768,
+				32767, pack, file, record, entry.req.data(), diagnostic)
+			|| !detail::GetInt(*table, "price", 0, 2000000000, true, pack,
+				file, record, &price, diagnostic)
+			|| !detail::GetInt(*table, "unique", -32768, 32767, true, pack,
+				file, record, &unique, diagnostic)
+			|| !detail::GetInt(*table, "pos", -32768, 32767, true, pack, file,
+				record, &pos, diagnostic)
+			|| !detail::GetInt(*table, "extra", -32768, 32767, true, pack,
+				file, record, &extra, diagnostic)
+			|| !detail::GetInt(*table, "grade", -32768, 32767, true, pack,
+				file, record, &grade, diagnostic))
+			return false;
+
+		entry.mesh = static_cast<std::int32_t>(mesh);
+		entry.texture = static_cast<std::int32_t>(texture);
+		entry.visual_effect = static_cast<std::int32_t>(visual);
+		entry.price = static_cast<std::int32_t>(price);
+		entry.unique = static_cast<std::int32_t>(unique);
+		entry.pos = static_cast<std::int32_t>(pos);
+		entry.extra = static_cast<std::int32_t>(extra);
+		entry.grade = static_cast<std::int32_t>(grade);
+
+		const toml::node *effectsNode = table->get("effects");
+
+		if (effectsNode != nullptr)
+		{
+			const toml::array *effects = effectsNode->as_array();
+
+			if (effects == nullptr)
+			{
+				return detail::Fail(diagnostic, pack, file, record, "effects",
+					"expected an array of effect pairs");
+			}
+
+			if (static_cast<std::int32_t>(effects->size())
+				> kMaxStaticEffects)
+			{
+				return detail::Fail(diagnostic, pack, file, record, "effects",
+					"found " + std::to_string(effects->size())
+						+ " effects; expected at most "
+						+ std::to_string(kMaxStaticEffects),
+					"0-" + std::to_string(kMaxStaticEffects) + " pairs");
+			}
+
+			for (std::size_t e = 0; e < effects->size(); ++e)
+			{
+				const toml::array *pair = (*effects)[e].as_array();
+				const std::string field = "effects[" + std::to_string(e) + "]";
+
+				if (pair == nullptr || pair->size() != 2)
+				{
+					return detail::Fail(diagnostic, pack, file, record, field,
+						"expected an [effect, value] pair");
+				}
+
+				const std::optional<std::int64_t> effect =
+					(*pair)[0].value<std::int64_t>();
+				const std::optional<std::int64_t> value =
+					(*pair)[1].value<std::int64_t>();
+
+				if (!effect || !value || *effect < 0
+					|| *effect > kMaxEffectIndex - 1 || *value < 0
+					|| *value > 32767)
+				{
+					return detail::Fail(diagnostic, pack, file, record, field,
+						"effect must be in 0-"
+							+ std::to_string(kMaxEffectIndex - 1)
+							+ " and value in 0-32767");
+				}
+
+				entry.effects[e].effect = static_cast<std::int32_t>(*effect);
+				entry.effects[e].value = static_cast<std::int32_t>(*value);
+			}
+		}
+
+		parsed.push_back(std::move(entry));
+	}
+
+	std::sort(parsed.begin(), parsed.end(),
+		[](const ItemEntry &left, const ItemEntry &right)
+		{
+			return left.index < right.index;
+		});
+
+	snapshot->items = std::move(parsed);
+	snapshot->has_items = true;
+	return true;
+}
+
+bool ParseSkills(const toml::table &root, Snapshot *snapshot,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	const std::string pack = "skills";
+
+	if (!detail::CheckKeys(root, { "skill" }, pack, file, std::string(),
+			diagnostic))
+		return false;
+
+	const toml::array *records = detail::GetArray(root, "skill", true, pack,
+		file, std::string(), diagnostic);
+
+	if (records == nullptr)
+		return false;
+
+	if (static_cast<std::int32_t>(records->size()) > kMaxSkillIndex + 1)
+	{
+		return detail::Fail(diagnostic, pack, file, std::string(), "skill",
+			"too many skill records; the table holds at most "
+				+ std::to_string(kMaxSkillIndex + 1),
+			"0-" + std::to_string(kMaxSkillIndex) + " records");
+	}
+
+	std::vector<SkillEntry> parsed;
+	std::set<std::int32_t> indices;
+
+	for (std::size_t i = 0; i < records->size(); ++i)
+	{
+		const toml::table *table = (*records)[i].as_table();
+		const std::string record = "skill[" + std::to_string(i) + "]";
+
+		if (table == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "skill",
+				"expected a table");
+		}
+
+		if (!detail::CheckKeys(*table,
+				{ "index", "skill_point", "target_type", "mana", "delay",
+					"range", "instance_type", "instance_value", "tick_type",
+					"tick_value", "affect_type", "affect_value", "affect_time",
+					"action", "instance_attribute", "tick_attribute",
+					"aggressive", "max_target", "party", "affect_resist",
+					"passive" },
+				pack, file, record, diagnostic))
+			return false;
+
+		SkillEntry entry;
+		std::int64_t index = 0;
+
+		if (!detail::GetInt(*table, "index", 0, kMaxSkillIndex, true, pack,
+				file, record, &index, diagnostic))
+			return false;
+
+		if (!indices.insert(static_cast<std::int32_t>(index)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "index",
+				"duplicate skill index " + std::to_string(index));
+		}
+
+		entry.index = static_cast<std::int32_t>(index);
+
+		const struct
+		{
+			const char *name;
+			std::int32_t *field;
+		} integers[] =
+		{
+			{ "skill_point", &entry.skill_point },
+			{ "target_type", &entry.target_type },
+			{ "mana", &entry.mana },
+			{ "delay", &entry.delay },
+			{ "range", &entry.range },
+			{ "instance_type", &entry.instance_type },
+			{ "instance_value", &entry.instance_value },
+			{ "tick_type", &entry.tick_type },
+			{ "tick_value", &entry.tick_value },
+			{ "affect_type", &entry.affect_type },
+			{ "affect_value", &entry.affect_value },
+			{ "affect_time", &entry.affect_time },
+			{ "instance_attribute", &entry.instance_attribute },
+			{ "tick_attribute", &entry.tick_attribute },
+			{ "aggressive", &entry.aggressive },
+			{ "max_target", &entry.max_target },
+			{ "party", &entry.party },
+			{ "affect_resist", &entry.affect_resist },
+			{ "passive", &entry.passive }
+		};
+
+		for (const auto &integer : integers)
+		{
+			std::int64_t value = 0;
+
+			if (!detail::GetInt(*table, integer.name, 0, 2000000000, true,
+					pack, file, record, &value, diagnostic))
+				return false;
+
+			*integer.field = static_cast<std::int32_t>(value);
+		}
+
+		if (!detail::GetIntArray(*table, "action", kSkillActions, 0, 255, pack,
+				file, record, entry.action.data(), diagnostic))
+			return false;
+
+		parsed.push_back(entry);
+	}
+
+	std::sort(parsed.begin(), parsed.end(),
+		[](const SkillEntry &left, const SkillEntry &right)
+		{
+			return left.index < right.index;
+		});
+
+	snapshot->skills = std::move(parsed);
+	snapshot->has_skills = true;
+	return true;
+}
+
+bool ParseMessages(const toml::table &root, Snapshot *snapshot,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	const std::string pack = "messages";
+
+	if (!detail::CheckKeys(root, { "message" }, pack, file, std::string(),
+			diagnostic))
+		return false;
+
+	const toml::array *records = detail::GetArray(root, "message", true, pack,
+		file, std::string(), diagnostic);
+
+	if (records == nullptr)
+		return false;
+
+	std::vector<MessageEntry> parsed;
+	std::set<std::int32_t> ids;
+
+	for (std::size_t i = 0; i < records->size(); ++i)
+	{
+		const toml::table *table = (*records)[i].as_table();
+		const std::string record = "message[" + std::to_string(i) + "]";
+
+		if (table == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "message",
+				"expected a table");
+		}
+
+		if (!detail::CheckKeys(*table, { "id", "text" }, pack, file, record,
+				diagnostic))
+			return false;
+
+		MessageEntry entry;
+		std::int64_t id = 0;
+
+		if (!detail::GetInt(*table, "id", 1, kMaxMessageIndex, true, pack,
+				file, record, &id, diagnostic))
+			return false;
+
+		if (!ids.insert(static_cast<std::int32_t>(id)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "id",
+				"duplicate message id " + std::to_string(id));
+		}
+
+		entry.id = static_cast<std::int32_t>(id);
+
+		if (!detail::GetByteString(*table, "text", true, &entry.text, pack,
+				file, record, diagnostic))
+			return false;
+
+		if (static_cast<std::int32_t>(entry.text.size()) >= kMessageLength)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "text",
+				"text is too long; the table holds at most "
+					+ std::to_string(kMessageLength - 1) + " bytes",
+				"up to " + std::to_string(kMessageLength - 1) + " bytes");
+		}
+
+		parsed.push_back(std::move(entry));
+	}
+
+	std::sort(parsed.begin(), parsed.end(),
+		[](const MessageEntry &left, const MessageEntry &right)
+		{
+			return left.id < right.id;
+		});
+
+	snapshot->messages = std::move(parsed);
+	snapshot->has_messages = true;
+	return true;
+}
+
+bool ParseMobNames(const toml::table &root, Snapshot *snapshot,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	const std::string pack = "mob_names";
+
+	if (!detail::CheckKeys(root, { "mob_name" }, pack, file, std::string(),
+			diagnostic))
+		return false;
+
+	const toml::array *records = detail::GetArray(root, "mob_name", true, pack,
+		file, std::string(), diagnostic);
+
+	if (records == nullptr)
+		return false;
+
+	std::vector<MobNameEntry> parsed;
+	std::set<std::int32_t> ids;
+
+	for (std::size_t i = 0; i < records->size(); ++i)
+	{
+		const toml::table *table = (*records)[i].as_table();
+		const std::string record = "mob_name[" + std::to_string(i) + "]";
+
+		if (table == nullptr)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "mob_name",
+				"expected a table");
+		}
+
+		if (!detail::CheckKeys(*table, { "id", "name", "display" }, pack, file,
+				record, diagnostic))
+			return false;
+
+		MobNameEntry entry;
+		std::int64_t id = 0;
+
+		if (!detail::GetInt(*table, "id", 0, kMaxMobNames - 1, true, pack,
+				file, record, &id, diagnostic))
+			return false;
+
+		if (!ids.insert(static_cast<std::int32_t>(id)).second)
+		{
+			return detail::Fail(diagnostic, pack, file, record, "id",
+				"duplicate mob-name id " + std::to_string(id));
+		}
+
+		entry.id = static_cast<std::int32_t>(id);
+
+		if (!detail::GetByteString(*table, "name", true, &entry.name, pack,
+				file, record, diagnostic)
+			|| !detail::GetByteString(*table, "display", true, &entry.display,
+				pack, file, record, diagnostic))
+			return false;
+
+		for (const std::string *value : { &entry.name, &entry.display })
+		{
+			const char *field = value == &entry.name ? "name" : "display";
+
+			if (value->empty())
+			{
+				return detail::Fail(diagnostic, pack, file, record, field,
+					"must not be empty");
+			}
+
+			if (static_cast<std::int32_t>(value->size()) >= kMobNameLength)
+			{
+				return detail::Fail(diagnostic, pack, file, record, field,
+					"text is too long; the table holds at most "
+						+ std::to_string(kMobNameLength - 1) + " bytes",
+					"up to " + std::to_string(kMobNameLength - 1)
+						+ " bytes");
+			}
+		}
+
+		parsed.push_back(std::move(entry));
+	}
+
+	std::sort(parsed.begin(), parsed.end(),
+		[](const MobNameEntry &left, const MobNameEntry &right)
+		{
+			return left.id < right.id;
+		});
+
+	snapshot->mob_names = std::move(parsed);
+	snapshot->has_mob_names = true;
+	return true;
+}
+
 } // namespace
+
+bool ValidateReferences(const Snapshot &snapshot, Diagnostic *diagnostic)
+{
+	std::set<std::int32_t> itemIndices;
+
+	for (const ItemEntry &item : snapshot.items)
+		itemIndices.insert(item.index);
+
+	std::set<std::int32_t> effectIds;
+
+	for (const EffectEntry &effect : snapshot.effects)
+		effectIds.insert(effect.id);
+
+	if (snapshot.has_items)
+	{
+		for (const ItemEntry &item : snapshot.items)
+		{
+			for (std::size_t e = 0; e < item.effects.size(); ++e)
+			{
+				const ItemEffect &effect = item.effects[e];
+
+				if (effect.effect == 0 && effect.value == 0)
+					continue;
+
+				if (effectIds.count(effect.effect) == 0)
+				{
+					return detail::Fail(diagnostic, "items",
+						std::string(), "item[" + std::to_string(item.index) + "]",
+						"effects[" + std::to_string(e) + "]",
+						"effect " + std::to_string(effect.effect)
+							+ " is absent from the effects pack");
+				}
+			}
+		}
+	}
+
+	auto missing = [&](const char *pack, const std::string &record,
+		std::int32_t index) -> bool
+	{
+		if (itemIndices.count(index) != 0)
+			return false;
+
+		detail::Fail(diagnostic, pack, std::string(), record, "index",
+			"item index " + std::to_string(index)
+				+ " is absent from the item pack");
+		return true;
+	};
+
+	for (const InitItemEntry &item : snapshot.init_items)
+	{
+		if (missing("init_items",
+				"item[" + std::to_string(item.ordinal) + "]", item.index))
+			return false;
+	}
+
+	for (const LevelItemEntry &entry : snapshot.level_items)
+	{
+		const std::string record = "class " + std::to_string(entry.cls)
+			+ " build " + std::to_string(entry.build) + " level "
+			+ std::to_string(entry.level);
+
+		if (missing("level_items", record, entry.item.index))
+			return false;
+	}
+
+	for (const CastleQuestEntry &quest : snapshot.castle_quests)
+	{
+		for (const CastlePrize &prize : quest.prizes)
+		{
+			if (prize.item.index == 0)
+				continue;
+
+			if (missing("castle_quests",
+					"quest " + std::to_string(quest.id) + " prize "
+						+ std::to_string(prize.slot),
+					prize.item.index))
+				return false;
+		}
+	}
+
+	return true;
+}
 
 bool ParsePackText(PackId id, const std::string &text,
 	const std::string &file, Snapshot *snapshot, Diagnostic *diagnostic)
@@ -919,6 +1471,18 @@ bool ParsePackText(PackId id, const std::string &text,
 	case PackId::CastleQuests:
 		return ParseCastleQuests(root, snapshot, file, diagnostic);
 
+	case PackId::Items:
+		return ParseItems(root, snapshot, file, diagnostic);
+
+	case PackId::Skills:
+		return ParseSkills(root, snapshot, file, diagnostic);
+
+	case PackId::Messages:
+		return ParseMessages(root, snapshot, file, diagnostic);
+
+	case PackId::MobNames:
+		return ParseMobNames(root, snapshot, file, diagnostic);
+
 	case PackId::Unknown:
 		break;
 	}
@@ -949,6 +1513,18 @@ std::int32_t RecordCount(PackId id, const Snapshot &snapshot)
 
 	case PackId::CastleQuests:
 		return static_cast<std::int32_t>(snapshot.castle_quests.size());
+
+	case PackId::Items:
+		return static_cast<std::int32_t>(snapshot.items.size());
+
+	case PackId::Skills:
+		return static_cast<std::int32_t>(snapshot.skills.size());
+
+	case PackId::Messages:
+		return static_cast<std::int32_t>(snapshot.messages.size());
+
+	case PackId::MobNames:
+		return static_cast<std::int32_t>(snapshot.mob_names.size());
 
 	case PackId::Unknown:
 		break;

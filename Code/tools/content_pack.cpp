@@ -2,7 +2,11 @@
  * content-pack: legacy content converter, verifier and linter.
  */
 
+#include "content/ClientArtifacts.h"
+#include "content/ClientSalts.h"
 #include "content/Convert.h"
+#include "content/Loader.h"
+#include "content/Manifest.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +25,7 @@ struct Arguments
 	std::string content;
 	bool dry_run = false;
 	bool overwrite = false;
+	bool client = false;
 	bool help = false;
 };
 
@@ -33,9 +38,12 @@ void Usage()
 		"                        [--dry-run] [--overwrite]\n"
 		"  content-pack verify  --source <legacy root> --content <pack root>\n"
 		"  content-pack lint    --content <pack root>\n"
+		"  content-pack build --client --content <pack root> --output <dir>\n"
 		"\n"
 		"The legacy root holds ItemEffect.h, Guilds.txt, InitItem.csv,\n"
-		"LevelItem.txt and Settings/{SancRate,QuestsRate,CompRate,CastleQuest}.txt.\n");
+		"LevelItem.txt, itemlist.csv, extraitem.csv, SkillData.csv,\n"
+		"Language.txt, MobName.txt and Settings/{SancRate,QuestsRate,CompRate,\n"
+		"CastleQuest}.txt.\n");
 }
 
 bool ParseArguments(int argc, char **argv, Arguments *arguments)
@@ -59,6 +67,8 @@ bool ParseArguments(int argc, char **argv, Arguments *arguments)
 			arguments->dry_run = true;
 		else if (argument == "--overwrite")
 			arguments->overwrite = true;
+		else if (argument == "--client")
+			arguments->client = true;
 		else if (argument == "--help" || argument == "-h")
 			arguments->help = true;
 		else if (argument == "--source" && i + 1 < argc)
@@ -129,7 +139,78 @@ int Migrate(const Arguments &arguments)
 		return EXIT_FAILURE;
 	}
 
+	const content::ClientSalts salts
+		= content::CaptureClientSalts(arguments.source);
+
+	if (!salts.item_present || !salts.skill_present)
+	{
+		std::printf("warning: no legacy client artifact salt found; using %d\n",
+			content::kDefaultClientSalt);
+	}
+
+	if (!content::WriteClientSalts(arguments.output, salts,
+			arguments.overwrite, &error))
+	{
+		std::fprintf(stderr, "content-pack migrate: %s\n", error.c_str());
+		return EXIT_FAILURE;
+	}
+
 	std::printf("wrote %s\n", arguments.output.c_str());
+	return EXIT_SUCCESS;
+}
+
+int Build(const Arguments &arguments)
+{
+	if (!arguments.client)
+	{
+		std::fprintf(stderr,
+			"content-pack build: --client is the only supported build\n");
+		return EXIT_FAILURE;
+	}
+
+	if (arguments.content.empty() || arguments.output.empty())
+	{
+		std::fprintf(stderr,
+			"content-pack build: --content and --output are required\n");
+		return EXIT_FAILURE;
+	}
+
+	content::Snapshot snapshot;
+	content::Diagnostic diagnostic;
+	const std::string manifestPath = content::ResolvePath(arguments.content,
+		"manifest.toml");
+
+	if (!content::LoadSnapshotForAll(arguments.content, manifestPath, true,
+			&snapshot, &diagnostic))
+	{
+		std::fprintf(stderr, "content-pack build: %s\n",
+			diagnostic.Text().c_str());
+		return EXIT_FAILURE;
+	}
+
+	content::ClientSalts salts;
+	std::string error;
+
+	if (!content::LoadClientSalts(arguments.content, &salts, &error))
+	{
+		std::fprintf(stderr, "content-pack build: %s\n", error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	if (!salts.item_present || !salts.skill_present)
+	{
+		std::printf("warning: client.toml has no explicit salt; using %d\n",
+			content::kDefaultClientSalt);
+	}
+
+	if (!content::WriteClientArtifacts(snapshot, salts, arguments.output,
+			&error))
+	{
+		std::fprintf(stderr, "content-pack build: %s\n", error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	std::printf("wrote client artifacts to %s\n", arguments.output.c_str());
 	return EXIT_SUCCESS;
 }
 
@@ -194,6 +275,9 @@ int main(int argc, char **argv)
 
 	if (arguments.command == "lint")
 		return Lint(arguments);
+
+	if (arguments.command == "build")
+		return Build(arguments);
 
 	std::fprintf(stderr, "content-pack: unknown command %s\n",
 		arguments.command.c_str());
