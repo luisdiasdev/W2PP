@@ -374,6 +374,86 @@ The content pack SHALL define spawn generators by index `0..8191` with timing an
 - **WHEN** TMSrv starts
 - **THEN** the generator’s action arrays are empty and the mobs stay silent as before
 
+### Requirement: Merchant catalog
+
+The content pack SHALL define merchants by slot `0..127` with a mob name, a spawn generator index, renew and reborn seconds, and sparse item slots `0..63` with stock. Slots SHALL be unique, the generator index SHALL be unique and resolve to a spawns entry, names and item values SHALL fit the legacy fields, and seconds and stock SHALL be non-negative.
+
+#### Scenario: Merchant applied at startup
+
+- **GIVEN** a merchant with a name, generator 6500 and one stocked item
+- **WHEN** TMSrv starts
+- **THEN** the merchant table contains that row as active with the declared stock
+
+#### Scenario: Generator index zero
+
+- **GIVEN** a merchant whose generator index is `0`
+- **WHEN** TMSrv starts
+- **THEN** the merchant is active and is not treated as an unconfigured row
+
+#### Scenario: Missing generator
+
+- **GIVEN** a merchant naming a generator absent from the spawns pack
+- **WHEN** TMSrv starts
+- **THEN** startup fails and names the merchant slot and the missing generator
+
+#### Scenario: Duplicate merchant slot
+
+- **GIVEN** two merchants with the same slot
+- **WHEN** TMSrv starts
+- **THEN** startup fails and names the duplicated slot
+
+#### Scenario: Duplicate generator
+
+- **GIVEN** two merchants pointing at the same generator
+- **WHEN** TMSrv starts
+- **THEN** startup fails and names the generator
+
+#### Scenario: Item slot or stock out of range
+
+- **GIVEN** a merchant item outside `0..63` or with negative stock
+- **WHEN** TMSrv starts
+- **THEN** startup fails and reports the slot and accepted range
+
+#### Scenario: Seconds are literal
+
+- **GIVEN** a merchant with `renew_seconds = 86400`
+- **WHEN** the server runs
+- **THEN** the restock interval is one day, not two
+
+### Requirement: Merchant runtime behavior
+
+At runtime an active merchant SHALL be identified by its pack row, not by a zero generator index. Spawning a configured generator SHALL copy the merchant carry, the timer SHALL restock and reborn using the configured seconds, and a purchase SHALL check and decrement stock only for the matching active merchant.
+
+#### Scenario: Carry copied on spawn
+
+- **GIVEN** an active merchant for generator 6500
+- **WHEN** generator 6500 creates a mob
+- **THEN** the leader carries the merchant’s configured items
+
+#### Scenario: Restock
+
+- **GIVEN** an active merchant whose stock was reduced by a purchase
+- **WHEN** the renew interval elapses
+- **THEN** the stock returns to the configured maximum
+
+#### Scenario: Reborn
+
+- **GIVEN** an active merchant with a reborn interval
+- **WHEN** the reborn interval elapses
+- **THEN** the configured generator is spawned again
+
+#### Scenario: Purchase checks stock
+
+- **GIVEN** an active merchant with zero stock in the purchased slot
+- **WHEN** a player buys that item
+- **THEN** the purchase is refused as out of stock
+
+#### Scenario: Inactive rows ignored
+
+- **GIVEN** an unconfigured merchant row
+- **WHEN** spawning, restocking or buying runs
+- **THEN** the row is ignored and cannot produce a false out-of-stock result
+
 ### Requirement: Byte-preserving text encoding
 
 Pack text SHALL be valid UTF-8 TOML in which each codepoint up to `U+00FF` represents one legacy byte. The loader SHALL reject a codepoint above `U+00FF`, and the serializer SHALL escape every byte outside printable ASCII as `\u00XX`, so a load-serialize-load cycle reproduces the original bytes exactly.
@@ -438,7 +518,7 @@ Pack text SHALL be valid UTF-8 TOML in which each codepoint up to `U+00FF` repre
 
 ### Requirement: Legacy content cutover
 
-The servers SHALL NOT read `ItemEffect.h`, `SancRate.txt`, `QuestsRate.txt`, `CompRate.txt`, `Guilds.txt`, `InitItem.csv`, `LevelItem.txt`, `CastleQuest.txt`, `itemlist.csv`, `extraitem.csv`, `SkillData.csv`, `Language.txt`, `MobName.txt`, `NPCGener.txt`, or the `npc/`, `Boss/`, `boss/`, `BaseSummon/` and `BaseMob/` directories at runtime, and SHALL NOT write the client artifacts at runtime. Content SHALL come only from the pack, and a runtime tree containing the legacy files but no pack SHALL fail to start.
+The servers SHALL NOT read `ItemEffect.h`, `SancRate.txt`, `QuestsRate.txt`, `CompRate.txt`, `Guilds.txt`, `InitItem.csv`, `LevelItem.txt`, `CastleQuest.txt`, `itemlist.csv`, `extraitem.csv`, `SkillData.csv`, `Language.txt`, `MobName.txt`, `NPCGener.txt`, `Settings/MobMerc.txt`, or the `npc/`, `Boss/`, `boss/`, `BaseSummon/` and `BaseMob/` directories at runtime, and SHALL NOT write the client artifacts at runtime. Content SHALL come only from the pack, and a runtime tree containing the legacy files but no pack SHALL fail to start.
 
 #### Scenario: Pack-only tree
 
@@ -466,7 +546,7 @@ The servers SHALL NOT read `ItemEffect.h`, `SancRate.txt`, `QuestsRate.txt`, `Co
 
 ### Requirement: Fidelity converter
 
-A migration operation SHALL convert a legacy content tree, including the item, extra-item, skill, message, mob-name, mob, summon, base-mob and spawn files and directories, into the pack while reading but never modifying the source. It SHALL report every record as mapped, defaulted or rejected, SHALL report extra-item overrides and `Boss`/`boss` collisions explicitly, SHALL fail when any record is rejected, SHALL refuse to overwrite an existing pack, and SHALL produce deterministic output. A verification operation SHALL compare the effective data produced from the legacy readers with the data produced from the pack and SHALL report the first mismatch.
+A migration operation SHALL convert a legacy content tree, including the item, extra-item, skill, message, mob-name, mob, summon, base-mob, spawn and merchant files and directories, into the pack while reading but never modifying the source. It SHALL report every record as mapped, defaulted or rejected, SHALL report extra-item overrides and `Boss`/`boss` collisions explicitly, SHALL fail when any record is rejected, SHALL refuse to overwrite an existing pack, and SHALL produce deterministic output. A verification operation SHALL compare the effective data produced from the legacy readers with the data produced from the pack and SHALL report the first mismatch.
 
 #### Scenario: Migration succeeds
 
@@ -491,6 +571,18 @@ A migration operation SHALL convert a legacy content tree, including the item, e
 - **GIVEN** a migrated mob whose applied equipment slot differs from the legacy record
 - **WHEN** the verification runs
 - **THEN** it reports the mob key, namespace and field
+
+#### Scenario: Merchant item line parsed
+
+- **GIVEN** a legacy line `Item_0: 5338 0 0 0 0 0 0 - 5`
+- **WHEN** the migration runs
+- **THEN** the pack stores item index 5338, three effect pairs and stock 5
+
+#### Scenario: Merchant before first section
+
+- **GIVEN** a merchant data line before the first `#` section
+- **WHEN** the migration runs
+- **THEN** it rejects the record and exits non-zero
 
 #### Scenario: Migration rejects a record
 
@@ -552,6 +644,12 @@ Packs that are safe to change while players are online SHALL be reloadable at ru
 - **WHEN** `reloadmob` runs
 - **THEN** the new generators are used for subsequent spawns and existing live mobs keep their copies
 
+#### Scenario: Merchants reload
+
+- **GIVEN** a running TMSrv whose merchants pack changed on disk
+- **WHEN** `reloadmobmerchant` runs
+- **THEN** the new merchant table is active and stock is reset from the pack
+
 #### Scenario: Base mobs reload
 
 - **GIVEN** a running DBSrv whose base-mob pack changed on disk
@@ -566,9 +664,9 @@ Packs that are safe to change while players are online SHALL be reloadable at ru
 
 #### Scenario: Failed reload keeps old data
 
-- **GIVEN** a running server with valid spawn data
-- **WHEN** a reload reads an invalid spawn pack
-- **THEN** the reload fails and the previous generators remain in use
+- **GIVEN** a running server with valid spawn or merchant data
+- **WHEN** a reload reads an invalid spawn or merchant pack
+- **THEN** the reload fails and the previous generators or merchants remain in use
 
 ### Requirement: Content version reporting
 
