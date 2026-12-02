@@ -674,6 +674,13 @@ if(BUILD_TESTING)
   )
   target_link_libraries(db_login_probe PRIVATE w2pp_core)
 
+  # MAC block probe: stub DBSrv plus one game client, used by the TMSrv smoke
+  # test to check a blocked and an allowed login.
+  add_executable(mac_block_probe
+    tests/tools/mac_block_probe.cpp
+  )
+  target_link_libraries(mac_block_probe PRIVATE w2pp_core)
+
   # Protocol-level path probe: character create/delete/arch/transfer, capsule
   # put-in/take-out and NP admin requests against a running DBSrv.
   add_executable(db_path_probe

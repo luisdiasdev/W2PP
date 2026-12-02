@@ -28,8 +28,6 @@
 #include "Server.h"
 #include "Language.h"
 
-const char* const CReadFiles::ADMIN_PATH = "../../DBSRV/Run/Admin.txt";
-const char* const CReadFiles::MAC_BLOCK_PATH = "../../DBSRV/Run/Mac.txt";
 const char* const CReadFiles::CHALL_PATH = "../../Common/Chall_%2.2d_%2.2d.txt";
 const char* const CReadFiles::GUILD_PATH = "../../Common/Guild_%2.2d_%2.2d.txt";
 const char* const CReadFiles::GUILDCHAMP_PATH = "../../Common/ChampionCity_%2.2d_%2.2d.txt";
@@ -57,83 +55,6 @@ int CReadFiles::QuestLevel[5][4] =
 
 CReadFiles::CReadFiles()
 {
-}
-
-void CReadFiles::ReadAdmin()
-{
-	char ttt[256];
-
-	FILE *fp = fopen(ADMIN_PATH, "r");
-
-	if (fp == NULL)
-		return;
-
-	while (1)
-	{
-		int a, b, c, d;
-		a = b = c = d = 0;
-
-		char * ret = fgets((char*)ttt, 127, fp);
-
-		if (ret == NULL)
-			break;
-
-		int idx = -1;
-
-		for (int i = 0; i < 255; i++)
-			if (ttt[i] == '.')
-				ttt[i] = ' ';
-
-		sscanf(ttt, "%d %d %d %d %d", &idx, &a, &b, &c, &d);
-
-		unsigned int ip = (d << 24) + (c << 16) + (b << 8) + a;
-
-		if (idx < 0 || idx >= MAX_ADMIN)
-			continue;
-
-		pAdminIP[idx] = ip;
-	};
-
-	fclose(fp);
-}
-
-void CReadFiles::ReadMacblock()
-{
-	char ttt[256];
-
-	FILE *fp = fopen(MAC_BLOCK_PATH, "r");
-
-	if (fp == NULL)
-		return;
-
-	while (1)
-	{
-		int a, b, c, d;
-		a = b = c = d = 0;
-
-		char * ret = fgets((char*)ttt, 127, fp);
-
-		if (ret == NULL)
-			break;
-
-		int idx = -1;
-
-		for (int i = 0; i < 255; i++)
-			if (ttt[i] == '.')
-				ttt[i] = ' ';
-
-		sscanf(ttt, "%d %d %d %d %d", &idx, &a, &b, &c, &d);
-
-		if (idx < 0 || idx >= MAX_MAC)
-			continue;
-
-		pMac[idx].Mac[0] = a;
-		pMac[idx].Mac[1] = b;
-		pMac[idx].Mac[2] = c;
-		pMac[idx].Mac[3] = d;
-	};
-
-	fclose(fp);
 }
 
 void CReadFiles::ReadChallanger()

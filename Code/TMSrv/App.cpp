@@ -534,6 +534,11 @@ void ConsoleCommand(const std::string &command)
 		RefreshStatus(0);
 		Log("game config reloaded", "-system", 0);
 	}
+	else if (command == "reloadsecurity")
+	{
+		if (ReloadSecuritySettings())
+			Log("security settings reloaded", "-system", 0);
+	}
 	else if (command == "reloadmob")
 	{
 		std::string error;
@@ -565,7 +570,8 @@ void ConsoleCommand(const std::string &command)
 	else
 	{
 		std::printf("commands: saveall, reboot, readguild, readguildname, "
-			"readgameconfig, reloadmob, reloadmobmerchant, status, quit\n");
+			"readgameconfig, reloadsecurity, reloadmob, reloadmobmerchant, "
+			"status, quit\n");
 		std::fflush(stdout);
 	}
 }
@@ -722,6 +728,7 @@ int main(int argc, char **argv)
 
 	BASE_ApplyServerList(ServerSettings().server_list);
 	ApplyGameSettings(ServerSettings().tmsrv.game);
+	ApplySecuritySettings(ServerSettings().tmsrv.security);
 
 	{
 		std::string contentError;
@@ -746,7 +753,6 @@ int main(int argc, char **argv)
 	memset(g_pGuildWar, 0, sizeof(g_pGuildWar));
 	memset(g_pGuildAlly, 0, sizeof(g_pGuildAlly));
 	memset(GuildInfo, 0, sizeof(GuildInfo));
-	memset(pMac, 0, sizeof(pMac));
 
 	Reboot();
 

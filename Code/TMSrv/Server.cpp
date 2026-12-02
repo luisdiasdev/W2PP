@@ -259,8 +259,6 @@ FILE *fItemLogFile = NULL;
 
 net::Connection DBServerSocket;
 
-unsigned int pAdminIP[MAX_ADMIN] = {0,};
-
 CNPCGenerator mNPCGen;
 CNPCSummon mSummon;
 
@@ -845,6 +843,48 @@ void ApplyGameSettings(const config::GameSettings &game)
 	BRHour = game.br_hour;
 	maxNightmare = game.max_nightmare;
 	PotionDelay = game.potion_delay;
+}
+
+void ApplySecuritySettings(const config::SecuritySettings &security)
+{
+	static_assert(config::kMacBlockEntries == MAX_MAC,
+		"the settings loader and the legacy MAC table must agree");
+
+	const config::MacBlockTable table =
+		config::BuildMacBlockTable(security);
+
+	memset(pMac, 0, sizeof(pMac));
+
+	for (int i = 0; i < MAX_MAC; ++i)
+	{
+		pMac[i].Mac[0] = table[i][0];
+		pMac[i].Mac[1] = table[i][1];
+		pMac[i].Mac[2] = table[i][2];
+		pMac[i].Mac[3] = table[i][3];
+	}
+
+	char line[64];
+	sprintf(line, "sys,mac block: %d entries",
+		static_cast<int>(security.mac_block.size()));
+	Log(line, "-system", 0);
+}
+
+bool ReloadSecuritySettings()
+{
+	config::LoadResult loaded = config::Load("settings.toml",
+		config::ProcessEnvironment(), config::ProcessKind::GameServer);
+
+	if (!loaded.ok)
+	{
+		Log(const_cast<char *>(loaded.error.c_str()), "-system", 0);
+		return false;
+	}
+
+	// Only the block list is swapped; gameplay values stay as they are until
+	// the next restart or an explicit readgameconfig.
+	ApplySecuritySettings(loaded.settings.tmsrv.security);
+	g_settings.tmsrv.security = std::move(loaded.settings.tmsrv.security);
+	return true;
 }
 
 void CaptureGameSettings(config::GameSettings *game)

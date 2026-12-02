@@ -312,6 +312,200 @@ finally {
     Remove-Item Env:\W2PP_FORCE_CONSOLE -ErrorAction SilentlyContinue
 }
 
+# --- 4. MAC block list: blocked and allowed logins --------------------------
+
+function Wait-ProcessExit($Process, [int]$TimeoutMs) {
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    while (-not $Process.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+    }
+    return $Process.HasExited
+}
+
+function Write-SettingsWithMac([string]$MacAddress) {
+    $text = @"
+config_version = 1
+
+[[server_list.groups]]
+address = "127.0.0.1"
+game_servers = ["127.0.0.1"]
+
+[dbsrv]
+host = "127.0.0.1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+
+[tmsrv.game]
+bill_mode = 0
+
+[[tmsrv.security.mac_block]]
+address = $MacAddress
+"@
+
+    Set-Content -Path $settingsPath -Value $text -Encoding ascii
+}
+
+function Test-MacLogin([string]$MacAddress, [int]$A, [int]$B, [int]$C, [int]$D, [string]$Expect) {
+    Write-SettingsWithMac $MacAddress
+    Remove-Item (Join-Path $ExeDir "runtime.toml") -Force -ErrorAction SilentlyContinue
+
+    $probeOut = Join-Path $ExeDir "mac-$Expect.out"
+    $probeErr = Join-Path $ExeDir "mac-$Expect.err"
+
+    # The probe owns the DB stub, so it must bind port 7514 before TMSrv boots.
+    $probe = Start-Process -FilePath (Join-Path $ExeDir "mac_block_probe.exe") `
+        -ArgumentList @("$A", "$B", "$C", "$D", "PROBE", $Expect) `
+        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden `
+        -RedirectStandardOutput $probeOut -RedirectStandardError $probeErr
+
+    Start-Sleep -Milliseconds 400
+
+    $serverOut = Join-Path $ExeDir "mac-server-$Expect.out"
+    $serverErr = Join-Path $ExeDir "mac-server-$Expect.err"
+    $server = Start-Captured $null $serverOut $serverErr
+
+    if (-not (Wait-ProcessExit $probe 30000)) { $probe.Kill(); $probe.WaitForExit() }
+    if (-not $server.HasExited) { $server.Kill(); $server.WaitForExit() }
+
+    $probeText = if (Test-Path $probeOut) { [string](Get-Content $probeOut -Raw) } else { "" }
+    $probeError = if (Test-Path $probeErr) { [string](Get-Content $probeErr -Raw) } else { "" }
+
+    return [pscustomobject]@{
+        Passed = ($probe.ExitCode -eq 0)
+        Detail = ("exit=$($probe.ExitCode) $probeText $probeError").Trim()
+    }
+}
+
+$blocked = Test-MacLogin "[9, 9, 9, 9]" 9 9 9 9 "blocked"
+$results += [pscustomobject]@{ Test = "blocked MAC login is rejected"; Passed = $blocked.Passed; Detail = $blocked.Detail }
+
+$allowed = Test-MacLogin "[9, 9, 9, 9]" 8 8 8 8 "allowed"
+$results += [pscustomobject]@{ Test = "unlisted MAC login proceeds"; Passed = $allowed.Passed; Detail = $allowed.Detail }
+
+# --- 5. reloadsecurity swaps the list without gameplay changes --------------
+
+function Write-ReloadSettings([string]$MacEntry, [int]$PartyBonus) {
+    $security = if ($MacEntry -ne "") { "`n[[tmsrv.security.mac_block]]`naddress = $MacEntry`n" } else { "" }
+
+    $text = @"
+config_version = 1
+
+[[server_list.groups]]
+address = "127.0.0.1"
+game_servers = ["127.0.0.1"]
+
+[dbsrv]
+host = "127.0.0.1"
+
+[tmsrv]
+local_ip = "127.0.0.1"
+
+[tmsrv.game]
+bill_mode = 0
+party_bonus = $PartyBonus
+$security
+"@
+
+    Set-Content -Path $settingsPath -Value $text -Encoding ascii
+}
+
+$readyPath = Join-Path $ExeDir "mac-ready.flag"
+$triggerPath = Join-Path $ExeDir "mac-trigger.flag"
+Remove-Item $readyPath, $triggerPath -Force -ErrorAction SilentlyContinue
+
+Write-ReloadSettings "" 100
+Remove-Item (Join-Path $ExeDir "runtime.toml") -Force -ErrorAction SilentlyContinue
+
+$probeOut = Join-Path $ExeDir "mac-reload.out"
+$probeErr = Join-Path $ExeDir "mac-reload.err"
+$probe = Start-Process -FilePath (Join-Path $ExeDir "mac_block_probe.exe") `
+    -ArgumentList @("8", "8", "8", "8", "PROBE", "reload-blocked", $readyPath, $triggerPath) `
+    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden `
+    -RedirectStandardOutput $probeOut -RedirectStandardError $probeErr
+
+$reloadPsi = [System.Diagnostics.ProcessStartInfo]::new()
+$reloadPsi.FileName = $exe
+$reloadPsi.WorkingDirectory = $ExeDir
+$reloadPsi.UseShellExecute = $false
+$reloadPsi.RedirectStandardInput = $true
+$reloadPsi.RedirectStandardOutput = $true
+$reloadPsi.RedirectStandardError = $true
+$reloadPsi.EnvironmentVariables["W2PP_FORCE_CONSOLE"] = "1"
+
+$reloadServer = [System.Diagnostics.Process]::new()
+$reloadServer.StartInfo = $reloadPsi
+[void]$reloadServer.Start()
+
+$reloadOutTask = $reloadServer.StandardOutput.ReadToEndAsync()
+$reloadErrTask = $reloadServer.StandardError.ReadToEndAsync()
+
+$readyDeadline = [DateTime]::UtcNow.AddSeconds(15)
+while (-not (Test-Path $readyPath) -and [DateTime]::UtcNow -lt $readyDeadline -and -not $probe.HasExited) {
+    Start-Sleep -Milliseconds 100
+}
+
+$reloadOk = $false
+$gameplayStable = $false
+
+if (-not (Test-Path $readyPath)) {
+    $results += [pscustomobject]@{ Test = "reloadsecurity applies a new MAC list"; Passed = $false; Detail = "first login did not complete" }
+} else {
+    # Operator edits the document and reloads only the security section.
+    Write-ReloadSettings "[8, 8, 8, 8]" 140
+    $reloadHash = (Get-FileHash $settingsPath -Algorithm SHA256).Hash
+
+    $reloadServer.StandardInput.WriteLine("reloadsecurity")
+    $reloadServer.StandardInput.Flush()
+    Start-Sleep -Milliseconds 1000
+
+    # Snapshot the live gameplay values while the DB stub is still connected:
+    # the probe exits after the second login and TMSrv then shuts down once the
+    # stub is gone.
+    $reloadServer.StandardInput.WriteLine("status")
+    $reloadServer.StandardInput.Flush()
+    Start-Sleep -Milliseconds 300
+
+    Set-Content -Path $triggerPath -Value "go" -Encoding ascii
+
+    if (-not (Wait-ProcessExit $probe 30000)) { $probe.Kill(); $probe.WaitForExit() }
+
+    try {
+        $reloadServer.StandardInput.WriteLine("quit")
+        $reloadServer.StandardInput.Close()
+    } catch {
+        # The server may already be shutting down after the stub closed.
+    }
+
+    $exited = $reloadServer.WaitForExit(15000)
+    if (-not $exited) { $reloadServer.Kill() }
+
+    $reloadOutput = $reloadOutTask.Result
+    $reloadError = $reloadErrTask.Result
+    $probeText = if (Test-Path $probeOut) { [string](Get-Content $probeOut -Raw) } else { "" }
+    $probeError = if (Test-Path $probeErr) { [string](Get-Content $probeErr -Raw) } else { "" }
+    $hashAfterReload = (Get-FileHash $settingsPath -Algorithm SHA256).Hash
+
+    $reloadOk = ($probe.ExitCode -eq 0) -and ($reloadOutput -match "security settings reloaded")
+    # The edited gameplay value must not be applied by reloadsecurity.
+    $gameplayStable = ($reloadOutput -match "partybonus 100") -and ($reloadHash -eq $hashAfterReload)
+
+    $results += [pscustomobject]@{ Test = "reloadsecurity applies a new MAC list"; Passed = $reloadOk
+        Detail = ("exit=$($probe.ExitCode) " + $probeText + " " + $probeError).Trim() }
+    $results += [pscustomobject]@{ Test = "reloadsecurity leaves gameplay and files alone"; Passed = $gameplayStable
+        Detail = "settingsStable=$($reloadHash -eq $hashAfterReload)" }
+
+    if (-not ($reloadOk -and $gameplayStable)) {
+        Write-Host "--- reload console output"
+        Write-Host $reloadOutput
+        Write-Host "--- reload console error"
+        Write-Host $reloadError
+    }
+}
+
+if (-not $reloadServer.HasExited) { $reloadServer.Kill(); $reloadServer.WaitForExit() }
+Remove-Item Env:\W2PP_FORCE_CONSOLE -ErrorAction SilentlyContinue
+
 $results | Format-Table -AutoSize
 $failed = @($results | Where-Object { -not $_.Passed })
 if ($failed.Count -gt 0) { exit 1 }

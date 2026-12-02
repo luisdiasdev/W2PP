@@ -38,6 +38,8 @@ constexpr std::int32_t kMaxGameServersPerGroup = 10;
 constexpr std::int32_t kDropBonusCount = 64;
 constexpr std::int32_t kTreasureSlots = 8;
 constexpr std::int32_t kTreasureTargets = 5;
+constexpr std::int32_t kMacBlockEntries = 200;
+constexpr std::int32_t kMacBlockOctets = 4;
 
 // Which process is loading the document. Each process validates its own
 // required sections; the shared server list is parsed by both. The importer
@@ -119,6 +121,16 @@ struct TreasureEntry
 	std::array<std::int32_t, kTreasureTargets> rates{};
 };
 
+struct MacBlockEntry
+{
+	std::array<std::int32_t, kMacBlockOctets> address{};
+};
+
+struct SecuritySettings
+{
+	std::vector<MacBlockEntry> mac_block;
+};
+
 struct GameSettings
 {
 	GameSettings()
@@ -167,7 +179,17 @@ struct TmsrvSettings
 	std::string local_ip;
 	BillingSettings billing;
 	GameSettings game;
+	SecuritySettings security;
 };
+
+// The legacy login check (TMSrv `pMac`) keeps a fixed table of 200 rows. The
+// loader caps `tmsrv.security.mac_block` at the same count, so applying it is a
+// copy: configured rows keep their order and the remaining rows stay all-zero,
+// which the login loop skips.
+using MacBlockRow = std::array<std::int32_t, kMacBlockOctets>;
+using MacBlockTable = std::array<MacBlockRow, kMacBlockEntries>;
+
+MacBlockTable BuildMacBlockTable(const SecuritySettings &security);
 
 struct Settings
 {

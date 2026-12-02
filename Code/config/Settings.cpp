@@ -164,6 +164,13 @@ const KeySpec kKeys[] =
 		kTreasureTargets, kTreasureTargets, nullptr, "5 values in 0-32767" },
 	{ "tmsrv.game.treasure[].rates", ValueKind::IntegerArray, false, "", 0, 1000000,
 		kTreasureTargets, kTreasureTargets, nullptr, "5 values in 0-1000000" },
+
+	{ "tmsrv.security", ValueKind::Table, false, "", 0, 0, 0, 0, nullptr, "" },
+	{ "tmsrv.security.mac_block", ValueKind::TableArray, false, "", 0, 0, 0,
+		kMacBlockEntries, nullptr, "0-200 entries" },
+	{ "tmsrv.security.mac_block[].address", ValueKind::IntegerArray, true, "",
+		0, 255, kMacBlockOctets, kMacBlockOctets, nullptr,
+		"4 values in 0-255" },
 };
 
 struct SchemaNode
@@ -789,6 +796,30 @@ void PopulateGame(const toml::table &game, GameSettings *out)
 		out->potion_delay);
 }
 
+void PopulateSecurity(const toml::table &security, SecuritySettings *out)
+{
+	const toml::node *blockNode = security.get("mac_block");
+	const toml::array *block = blockNode == nullptr
+		? nullptr : blockNode->as_array();
+
+	if (block == nullptr)
+		return;
+
+	out->mac_block.clear();
+
+	for (const toml::node &element : *block)
+	{
+		const toml::table *entry = element.as_table();
+
+		if (entry == nullptr)
+			continue;
+
+		MacBlockEntry target;
+		target.address = IntArrayOr(*entry, "address", target.address);
+		out->mac_block.push_back(target);
+	}
+}
+
 void Populate(const toml::table &root, Settings *settings)
 {
 	settings->config_version = IntOr(root, "config_version",
@@ -880,6 +911,9 @@ void Populate(const toml::table &root, Settings *settings)
 
 		if (const toml::table *game = SubTable(*tm, "game"))
 			PopulateGame(*game, &settings->tmsrv.game);
+
+		if (const toml::table *security = SubTable(*tm, "security"))
+			PopulateSecurity(*security, &settings->tmsrv.security);
 	}
 }
 
@@ -1163,6 +1197,17 @@ std::int32_t MatchServerGroup(const ServerListSettings &list,
 	}
 
 	return -1;
+}
+
+MacBlockTable BuildMacBlockTable(const SecuritySettings &security)
+{
+	MacBlockTable table{};
+
+	for (std::size_t i = 0;
+		i < security.mac_block.size() && i < table.size(); ++i)
+		table[i] = security.mac_block[i].address;
+
+	return table;
 }
 
 ServerSelection SelectGameServer(const ServerListSettings &list,
@@ -1654,6 +1699,14 @@ std::string Serialize(const Settings &settings)
 
 	out << "[tmsrv.game]\n";
 	AppendGame(out, game);
+
+	out << "[tmsrv.security]\n\n";
+
+	for (const MacBlockEntry &entry : tm.security.mac_block)
+	{
+		out << "[[tmsrv.security.mac_block]]\n";
+		out << "address = " << IntArrayText(entry.address) << "\n\n";
+	}
 
 	return out.str();
 }
