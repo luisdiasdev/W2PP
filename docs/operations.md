@@ -225,10 +225,32 @@ server-side pepper remains a possible follow-up.
 ## PostgreSQL storage
 
 DBSrv uses PostgreSQL 19 as the only writable store for accounts, characters,
-cargo, affects and soul capsules; it never reads or writes `./account`,
-`./char` or `./capsule` while serving game or admin traffic. A running
-PostgreSQL 19 instance, the schema and a completed import are startup
+cargo, affects, soul capsules and guild world state; it never reads or writes
+`./account`, `./char` or `./capsule` while serving game or admin traffic. A
+running PostgreSQL 19 instance, the schema and a completed import are startup
 prerequisites.
+
+Guild state is owned by DBSrv in six tables. TMSrv never opens a database
+connection; it receives a snapshot over the DB link after `_MSG_DBSetIndex` and
+stages it until the ready marker arrives.
+
+| Table | Key | Contents |
+| --- | --- | --- |
+| `guild_state` | `(group_id, server_id)` | Counter and last accepted revision. |
+| `guild_zone` | `(group_id, server_id, zone_id)` | Castle owner, challenger, tax, clan, victory and challenge bid. |
+| `guild_info` | `(group_id, guild_id)` | Fame, clan and citizen. The guild id embeds the server index. |
+| `guild_relation` | `(group_id, guild_id, kind)` | War (`kind=0`) and ally (`kind=1`) target. |
+| `guild_name` | `(group_id, server_id, guild_id)` | Runtime name override over `guilds.toml`. |
+| `guild_transfer` | `(group_id, sequence)` | Guild item-transfer remap. |
+
+Counters, zones and challenge bids stay scoped per `(group, server)`, matching
+the legacy files. Guild info and relations are group-wide because the guild id
+already embeds the game-server index; name overrides are per `(group, server,
+guild)`. TMSrv sends a complete, revisioned update after each counter, zone or
+bid change. DBSrv persists it in one transaction, ignores revisions that are
+not newer than the stored row, and acknowledges the accepted revision; a
+failed write leaves the state dirty so TMSrv retries. Guild info, relations,
+names and transfers are written through and retried from DBSrv's pending set.
 
 `settings.toml`'s `[dbsrv]` section holds the PostgreSQL connection values.
 Every key has an environment override:
@@ -288,14 +310,25 @@ binary swap remains a valid rollback.
    then `dbimport --source <legacy root> --settings <tree>/settings.toml --report import.txt`.
    A successful run reports `result=complete`, sets `import_state = complete`
    and seeds the capsule sequence above the imported maximum.
-7. Start the new DBSrv, then TMSrv. DBSrv refuses to start if `import_state`
-   is not complete. Smoke test with
+7. Import the legacy guild files from the legacy `Common` directory:
+   `dbimport --guild-state <legacy root>/Common --settings <tree>/settings.toml --dry-run --report guild-import-dry.txt`
+   then without `--dry-run`. The run maps `Guild_<group>_<server>.txt`,
+   `Chall_<group>_<server>.txt`, `GuildInfo` and `Trans.txt`; a missing optional
+   file is reported as `defaulted`, a malformed or out-of-range record is
+   rejected and exits non-zero, and a group that already has guild rows is
+   refused unless `--replace` is given. Without the prior account import use
+   `--empty` instead of `--source`.
+8. Start the new DBSrv, then TMSrv. DBSrv refuses to start if `import_state`
+   is not complete. TMSrv keeps guild creation, challenges, taxes and castle
+   capture disabled until DBSrv sends the snapshot and ready marker; it logs
+   `guild state applied` when the snapshot is live. Smoke test with
    `db_login_probe 127.0.0.1 7514 <account> <password>` (exit 0 admitted,
    2 credential/state refusal, 3 connect failure), then check save, capsule
    put-in/take-out and the ranking report.
-8. Cut over: the new binaries are the only writers. `settings.toml` stays
+9. Cut over: the new binaries are the only writers. `settings.toml` stays
    operator-owned; the servers only write `runtime.toml`. Archive the legacy
-   tree after the observation window.
+   tree after the observation window. Keep the legacy guild files for rollback;
+   they are never rewritten.
 
 Rollback:
 
@@ -342,6 +375,13 @@ The legacy `BaseMob/` directory and the other legacy content files
 and `SkillData.csv`) are not read at runtime; they are only inputs to
 `content-pack migrate` (or kept for rollback to the previous binary).
 
+`GuildInfo`, `Guild_<group>_<server>.txt`, `Chall_<group>_<server>.txt` and
+`Trans.txt` are import-only inputs for `dbimport --guild-state`. DBSrv does not
+read or rewrite them; `GuildChamp_<group>_<server>.txt` is no longer produced
+automatically. Use the DBSrv console command
+`exportguildchamp <path> [server]` to render the five city lines from the
+database on demand.
+
 Paths use the platform separator. Linux uses forward slashes and case-sensitive
 file names; Windows keeps its case-insensitive lookup. Log, day-log, chat-log
 and item-log files are created under `./Log`, `./DayLog`, `./chat_log` and
@@ -382,6 +422,7 @@ FIFO in scripted runs.
 |---|---|
 | `status` | Prints the current group, local IP, game-server slots/open state and admin slots. |
 | `readmobbase` | Reloads the `base_mobs` pack for subsequent character creation; a failed reload keeps the previous base set. |
+| `exportguildchamp <path> [server]` | Writes the five city, guild-name and guild-mark lines from the guild tables for the given game-server slot (default 0). It never changes guild state. |
 | `quit` | Graceful shutdown. |
 
 The former window menu has no replacement for window painting; status is text.
@@ -389,8 +430,8 @@ The former window menu has no replacement for window painting; status is text.
 ## Shutdown and exit codes
 
 `quit`, `Ctrl+C`, `SIGINT` and `SIGTERM` use the same path: stop the listeners,
-close the game/admin/redirect links, write guild data and the daily logs, flush
-and close the log file, then exit with status `0`. A boot failure (missing base
+close the game/admin/redirect links, retry any pending guild writes and the
+daily logs, flush and close the log file, then exit with status `0`. A boot failure (missing base
 set, missing/invalid `settings.toml`, server-list mismatch, listener bind
 failure) logs a diagnostic and exits non-zero. Runtime changes (`Sapphire`) are
 persisted to `runtime.toml` as they happen, never on shutdown. Signals are
@@ -476,6 +517,13 @@ TMSrv does not read or write `DBSRV/Run/Admin.txt` and does not read
 `Admin.txt` next to `dbsrv.exe`; the MAC block list moved to
 `settings.toml` (see `tmsrv.security.mac_block` below).
 
+TMSrv also never reads or writes `GuildInfo`, `Guild_<group>_<server>.txt`,
+`Chall_<group>_<server>.txt`, `Trans.txt` or `GuildChamp_<group>_<server>.txt`.
+Guild counters, castle ownership, taxes, challenge bids, fame, relations and
+runtime names arrive from DBSrv. A runtime name is a database override: the
+`guilds.toml` name is the default, and `readguildname` or the 03:00 refresh
+reapplies the pack and then the overrides.
+
 `settings.toml` is required: a missing or invalid document, a missing
 `[tmsrv]`/`local_ip`, an address that is not in `[server_list]`, a listener
 that cannot bind and a DB link that fails both startup attempts each log a
@@ -522,10 +570,12 @@ cd <exe dir>
 Startup order is preserved from the former `WinMain`: configuration, content
 load and apply (mobs, summons, spawns, merchants, rates, level items and castle
 quests), `Reboot`, local address/server group selection, DB link, billing link,
-guild report and the game listener. The DB connect is asynchronous: the first attempt
+guild snapshot and the game listener. The DB connect is asynchronous: the first attempt
 runs immediately, the second one 200 ms later when the first fails, and the
 event loop keeps running between them. If both fail the process performs a
-graceful shutdown and exits non-zero during boot.
+graceful shutdown and exits non-zero during boot. Guild actions remain disabled
+until `_MSG_GuildStateReady` arrives; if the snapshot is rejected or the link
+drops before it, TMSrv discards the staged rows and keeps the gate closed.
 
 ## Console commands
 
@@ -537,8 +587,8 @@ FIFO.
 |---|---|
 | `saveall` | Saves every online character (former menu action). |
 | `reboot` | Starts the legacy `ServerDown` countdown. |
-| `readguild` | Re-reads guild data. |
-| `readguildname` | Rebuilds the guild name tables from the guilds pack; a failed reload keeps the previous names. |
+| `reloadguildstate` | Drops guild readiness and requests a fresh snapshot from DBSrv. Guild actions are refused until the new snapshot is applied. |
+| `readguildname` | Rebuilds the guild name tables from the guilds pack and reapplies database name overrides; a failed reload keeps the previous names. |
 | `readgameconfig` | Re-reads `settings.toml` and refreshes the status snapshot (runtime overrides apply at boot only). |
 | `reloadsecurity` | Re-reads and validates `settings.toml`, then replaces only the MAC block list. A failed reload logs the diagnostic and keeps the previous list; gameplay values are unchanged and no file is written. |
 | `reloadmob` | Reloads the spawns pack and replaces the generator table for subsequent spawns; live mobs keep their copies, and a failed reload keeps the previous generators. |
@@ -553,7 +603,7 @@ never interleave with a timer tick.
 
 `quit`, `Ctrl+C`, `SIGINT` and `SIGTERM` share one path: stop the listener,
 stop the reconnect ladder, send the billing logout record, close the
-client/DB/billing links, write guild data, flush and close the log files, then
+client/DB/billing links, flush and close the log files, then
 exit with status `0`. A boot failure (missing/invalid `settings.toml`, an
 address not in `[server_list]`, listener bind failure, both DB connect attempts
 failed) logs a diagnostic and exits non-zero. Admin-tunable gameplay changes

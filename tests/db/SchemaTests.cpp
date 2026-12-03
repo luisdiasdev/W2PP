@@ -61,16 +61,18 @@ long long InsertCharacter(storage::Database &db, long long accountId, int slot,
 
 } // namespace
 
-TEST_CASE("fresh database migrates to version 1", "[db][schema]")
+TEST_CASE("fresh database migrates to the current version", "[db][schema]")
 {
 	TestDatabase test;
 
-	REQUIRE(test.Version() == 1);
+	REQUIRE(test.Version() == 2);
 
-	storage::Result version = test.Db().Exec("SELECT version FROM schema_migration");
+	storage::Result version = test.Db().Exec(
+		"SELECT version FROM schema_migration ORDER BY version");
 	REQUIRE(version.Ok());
-	REQUIRE(version.Rows() == 1);
+	REQUIRE(version.Rows() == 2);
 	REQUIRE(version.Int32(0, 0) == 1);
+	REQUIRE(version.Int32(1, 0) == 2);
 
 	const char *expected[] = {
 		"schema_migration",
@@ -84,6 +86,12 @@ TEST_CASE("fresh database migrates to version 1", "[db][schema]")
 		"character_extras",
 		"character_celestial_saves",
 		"credential_events",
+		"guild_state",
+		"guild_zone",
+		"guild_info",
+		"guild_relation",
+		"guild_name",
+		"guild_transfer",
 	};
 
 	for (const char *table : expected)
@@ -340,7 +348,7 @@ TEST_CASE("a failing migration keeps the previous version", "[db][schema][migrat
 	TestDatabase test;
 
 	std::vector<storage::MigrationStep> steps = storage::DefaultMigrations();
-	steps.push_back({2, "broken step",
+	steps.push_back({3, "broken step",
 		"CREATE TABLE migration_probe (id integer); "
 		"INSERT INTO table_that_does_not_exist (id) VALUES (1);"});
 
@@ -348,8 +356,8 @@ TEST_CASE("a failing migration keeps the previous version", "[db][schema][migrat
 	int version = 0;
 
 	REQUIRE_FALSE(storage::ApplyMigrations(test.Db(), steps, &error, &version));
-	REQUIRE(error.find("migration 2 (broken step)") != std::string::npos);
-	REQUIRE(storage::CurrentVersion(test.Db(), &error) == 1);
+	REQUIRE(error.find("migration 3 (broken step)") != std::string::npos);
+	REQUIRE(storage::CurrentVersion(test.Db(), &error) == 2);
 
 	storage::Result probe = test.Db().Exec(
 		"SELECT count(*) FROM information_schema.tables "

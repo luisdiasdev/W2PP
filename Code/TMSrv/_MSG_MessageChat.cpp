@@ -16,6 +16,7 @@
 *
 */
 #include "ProcessClientMessage.h"
+#include "GuildState.h"
 
 void Exec_MSG_MessageChat(int conn, char *pMsg)
 {
@@ -64,6 +65,12 @@ void Exec_MSG_MessageChat(int conn, char *pMsg)
 		if (pMob[conn].MOB.GuildLevel != 9)
 			return;
 
+		if (!guildstate::Ready())
+		{
+			SendClientMessage(conn, "Guild state is synchronizing; try again shortly.");
+			return;
+		}
+
 		int Guild = pMob[conn].MOB.Guild;
 
 		for (int i = 0; i < MAX_GUILDZONE; i++)
@@ -91,7 +98,7 @@ void Exec_MSG_MessageChat(int conn, char *pMsg)
 			sprintf(temp, g_pMessageStringTable[169], tax, 0);
 			SendClientMessage(conn, temp);
 
-			CReadFiles::WriteGuild();
+			guildstate::MarkDirty();
 
 			sprintf(temp, "sys,%s", m->String);
 			Log(temp, pUser[conn].AccountName, pUser[conn].IP);

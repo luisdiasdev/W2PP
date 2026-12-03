@@ -115,8 +115,8 @@ std::string ImportReport::Summary() const
 {
 	char buffer[512];
 	std::snprintf(buffer, sizeof(buffer),
-		"accounts=%d characters=%d capsules=%d skipped=%d rejected=%d result=%s",
-		accounts, characters, capsules, skipped, rejected,
+		"accounts=%d characters=%d capsules=%d guild_records=%d skipped=%d rejected=%d result=%s",
+		accounts, characters, capsules, guild_records, skipped, rejected,
 		success ? "complete" : "failed");
 	return buffer;
 }

@@ -292,12 +292,86 @@ CREATE INDEX credential_events_account_idx ON credential_events (account_id, occ
 CREATE SEQUENCE capsule_id_seq AS integer MINVALUE 1 MAXVALUE 65535 START WITH 1;
 )sql";
 
+const char *kVersionTwoSql = R"sql(
+CREATE TABLE guild_state (
+	group_id integer NOT NULL,
+	server_id integer NOT NULL,
+	guild_counter integer NOT NULL DEFAULT 1,
+	revision bigint NOT NULL DEFAULT 0,
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	PRIMARY KEY (group_id, server_id)
+);
+
+CREATE TABLE guild_zone (
+	group_id integer NOT NULL,
+	server_id integer NOT NULL,
+	zone_id smallint NOT NULL,
+	charge_guild integer NOT NULL DEFAULT 0,
+	challenge_guild integer NOT NULL DEFAULT 0,
+	city_tax smallint NOT NULL DEFAULT 10,
+	clan smallint NOT NULL DEFAULT 0,
+	victory smallint NOT NULL DEFAULT 0,
+	challenge_money integer NOT NULL DEFAULT 0,
+	PRIMARY KEY (group_id, server_id, zone_id),
+	CONSTRAINT guild_zone_zone_range CHECK (zone_id BETWEEN 0 AND 4),
+	CONSTRAINT guild_zone_charge_range CHECK (charge_guild BETWEEN 0 AND 65535),
+	CONSTRAINT guild_zone_challenge_range CHECK (challenge_guild BETWEEN 0 AND 65535),
+	CONSTRAINT guild_zone_tax_range CHECK (city_tax BETWEEN 0 AND 20),
+	CONSTRAINT guild_zone_clan_range CHECK (clan BETWEEN -128 AND 255),
+	CONSTRAINT guild_zone_victory_range CHECK (victory BETWEEN 0 AND 4),
+	CONSTRAINT guild_zone_money_range CHECK (challenge_money >= 0)
+);
+
+CREATE TABLE guild_info (
+	group_id integer NOT NULL,
+	guild_id integer NOT NULL,
+	fame smallint NOT NULL DEFAULT 0,
+	clan smallint NOT NULL DEFAULT 0,
+	citizen smallint NOT NULL DEFAULT 0,
+	PRIMARY KEY (group_id, guild_id),
+	CONSTRAINT guild_info_guild_range CHECK (guild_id BETWEEN 0 AND 65535)
+);
+
+CREATE TABLE guild_relation (
+	group_id integer NOT NULL,
+	guild_id integer NOT NULL,
+	kind smallint NOT NULL,
+	target_guild integer NOT NULL,
+	PRIMARY KEY (group_id, guild_id, kind),
+	CONSTRAINT guild_relation_guild_range CHECK (guild_id BETWEEN 0 AND 65535),
+	CONSTRAINT guild_relation_kind_range CHECK (kind IN (0, 1)),
+	CONSTRAINT guild_relation_target_range CHECK (target_guild BETWEEN 0 AND 65535)
+);
+
+CREATE TABLE guild_name (
+	group_id integer NOT NULL,
+	server_id integer NOT NULL,
+	guild_id integer NOT NULL,
+	name bytea NOT NULL,
+	PRIMARY KEY (group_id, server_id, guild_id),
+	CONSTRAINT guild_name_guild_range CHECK (guild_id BETWEEN 0 AND 65535),
+	CONSTRAINT guild_name_width CHECK (octet_length(name) <= 12)
+);
+
+CREATE TABLE guild_transfer (
+	group_id integer NOT NULL,
+	sequence integer NOT NULL,
+	source_conn integer NOT NULL,
+	source_guild integer NOT NULL,
+	PRIMARY KEY (group_id, sequence),
+	CONSTRAINT guild_transfer_sequence_range CHECK (sequence >= 0),
+	CONSTRAINT guild_transfer_conn_range CHECK (source_conn >= 0),
+	CONSTRAINT guild_transfer_guild_range CHECK (source_guild BETWEEN 0 AND 65535)
+);
+)sql";
+
 } // namespace
 
 const std::vector<MigrationStep> &DefaultMigrations()
 {
 	static const std::vector<MigrationStep> steps = {
 		{1, "initial schema", kVersionOneSql},
+		{2, "guild state", kVersionTwoSql},
 	};
 
 	return steps;

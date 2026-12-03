@@ -33,7 +33,6 @@ private:
 	static const char* const IMPORT_ITEM_ERROR_PATH;
 	static const char* const IMPORT_USER_PATH;
 	static const char* const IMPORT_USER2_PATH;
-	static const char* const GUILD_INFO_PATH;
 	static const char* const IMPORT_DONATE_PATH;
 	static const char* const IMPORT_DONATE2_PATH;
 	static const char* const IMPORT_DONATE_ERROR_PATH;
@@ -46,8 +45,6 @@ public:
 	static void UpdateConnectionData();
 	static void ImportItem();
 	static void ImportUser();
-	static void ReadGuildInfo();
-	static void WriteGuildInfo();
 	static void ImportDonate();
 	static void UpdateUser();
 	static void WriteRanking();

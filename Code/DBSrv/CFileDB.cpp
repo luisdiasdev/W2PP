@@ -28,9 +28,11 @@
 #include "Server.h"
 #include "CRanking.h"
 #include "CReadFiles.h"
+#include "GuildState.h"
 #include "../Basedef.h"
 #include "../storage/AccountRepository.h"
 #include "../storage/Database.h"
+#include "../storage/GuildRepository.h"
 #include "../storage/RecordCodec.h"
 #include "../storage/Schema.h"
 #include "../storage/StorageConfig.h"
@@ -349,35 +351,23 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 			return true;
 		}
 
-	case _MSG_GuildZoneReport:
+	case _MSG_GuildStateUpdate:
 		{
-			MSG_GuildZoneReport *m = (MSG_GuildZoneReport*)Msg;
+			MSG_GuildStateUpdate *m = (MSG_GuildStateUpdate*)Msg;
 
-			int srv = m->ID;
+			guildstate::ApplyUpdate(*m, conn);
+		} break;
 
-			if(srv < 0 || srv >= MAX_SERVER)
-				break;
+	case _MSG_GuildStateResync:
+		{
+			guildstate::SendSnapshot(conn);
+		} break;
 
-			for(int i = 0; i < 5; i++)
-				ChargedGuildList[srv][i] = m->Guild[i];
+	case _MSG_GuildName:
+		{
+			MSG_GuildName *m = (MSG_GuildName*)Msg;
 
-			MSG_GuildReport sm;
-
-			sm.Type = _MSG_GuildReport;
-			sm.Size = sizeof(MSG_GuildReport);
-			sm.ID = 0;
-
-			memcpy(sm.ChargedGuildList, ChargedGuildList, sizeof(ChargedGuildList));
-
-			for(int i = 0; i < MAX_SERVER; i++)
-			{
-				if(pUser[i].Mode == USER_EMPTY)
-					continue;
-
-				if(pUser[i].cSock.IsOpen())
-					pUser[i].cSock.SendOneMessage((char*)&sm, sizeof(MSG_GuildReport));
-			}
-
+			guildstate::SaveName(*m);
 		} break;
 
 	case _MSG_War:
@@ -400,6 +390,8 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 
 			g_pGuildWar[myguild] = m->Parm2;
 			//g_pGuildWar[myguild] = when.tm_mday;
+
+			guildstate::SaveRelation(myguild, storage::GuildRelationWar, m->Parm2);
 
 			for(int i = 0; i < MAX_SERVER; i++)
 			{
@@ -435,6 +427,8 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 			g_pGuildAlly[myguild] = m->Ally;
 			//g_pGuildAlly[myguild] = when.tm_mday;
 
+			guildstate::SaveRelation(myguild, storage::GuildRelationAlly, m->Ally);
+
 			for(int i = 0; i < MAX_SERVER; i++)
 			{
 				if(pUser[i].Mode == USER_EMPTY)
@@ -460,6 +454,8 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 
 			GuildInfo[myguild] = m->GuildInfo;
 
+			guildstate::SaveInfo(myguild, m->GuildInfo);
+
 			for(int i = 0; i < MAX_SERVER; i++)
 			{
 				if(pUser[i].Mode == USER_EMPTY)
@@ -471,8 +467,6 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 				if(pUser[i].cSock.IsOpen())
 					SendGuildInfo(i, myguild);
 			}
-
-			CReadFiles::WriteGuildInfo();
 		} break;
 
 	case _MSG_DBUpdateSapphire:
@@ -2701,6 +2695,7 @@ bool CFileDB::InitStorage(const storage::StorageConfig &config, std::string *err
 	}
 
 	repository_.reset(new storage::AccountRepository(*database_, config));
+	guildRepository_.reset(new storage::GuildRepository(*database_));
 
 	return true;
 }

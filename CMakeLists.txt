@@ -139,6 +139,12 @@ add_library(w2pp_storage STATIC
   Code/storage/Records.h
   Code/storage/AccountRepository.cpp
   Code/storage/AccountRepository.h
+  Code/storage/GuildRepository.cpp
+  Code/storage/GuildRepository.h
+  Code/storage/GuildStateLegacy.cpp
+  Code/storage/GuildStateLegacy.h
+  Code/storage/GuildStateImporter.cpp
+  Code/storage/GuildStateImporter.h
   Code/storage/LegacyImporter.cpp
   Code/storage/LegacyImporter.h
   Code/security/PasswordHash.cpp
@@ -319,6 +325,7 @@ set(TMSRV_SOURCES
   Code/TMSrv/CUser.cpp
   Code/TMSrv/CWarTower.cpp
   Code/TMSrv/GetFunc.cpp
+  Code/TMSrv/GuildState.cpp
   Code/TMSrv/imple.cpp
   Code/TMSrv/MobKilled.cpp
   Code/TMSrv/ProcessClientMessage.cpp
@@ -397,6 +404,7 @@ set(TMSRV_HEADERS
   Code/TMSrv/CUser.h
   Code/TMSrv/CWarTower.h
   Code/TMSrv/GetFunc.h
+  Code/TMSrv/GuildState.h
   Code/TMSrv/Language.h
   Code/TMSrv/ProcessClientMessage.h
   Code/TMSrv/ProcessDBMessage.h
@@ -422,6 +430,7 @@ set(DBSRV_SOURCES
   Code/DBSrv/CRanking.cpp
   Code/DBSrv/CReadFiles.cpp
   Code/DBSrv/CUser.cpp
+  Code/DBSrv/GuildState.cpp
   Code/DBSrv/Server.cpp
 )
 
@@ -432,6 +441,7 @@ set(DBSRV_HEADERS
   Code/DBSrv/CRanking.h
   Code/DBSrv/CReadFiles.h
   Code/DBSrv/CUser.h
+  Code/DBSrv/GuildState.h
   Code/DBSrv/Server.h
 )
 
@@ -523,6 +533,7 @@ if(BUILD_TESTING)
     tests/net/ClientLinkTests.cpp
     tests/host/RuntimeTests.cpp
     tests/storage/RecordCodecTests.cpp
+    tests/storage/GuildStateLegacyTests.cpp
     tests/security/SecurityTests.cpp
   )
 
@@ -542,6 +553,7 @@ if(BUILD_TESTING)
     tests/db/SchemaTests.cpp
     tests/db/RepositoryTests.cpp
     tests/db/ConnectionTests.cpp
+    tests/db/GuildRepositoryTests.cpp
     tests/db/ImportTests.cpp
   )
 
@@ -629,6 +641,18 @@ if(BUILD_TESTING)
       TIMEOUT 300
       SKIP_RETURN_CODE 77
     )
+
+    add_test(
+      NAME guild-state-restart
+      COMMAND ${W2PP_PWSH} -NoProfile -ExecutionPolicy Bypass
+              -File "${CMAKE_SOURCE_DIR}/tests/db/run_db_tests.ps1"
+              -Command "& '${CMAKE_SOURCE_DIR}/tests/integration/guild_state_restart.ps1' -ExeDir '$<TARGET_FILE_DIR:dbsrv>' -CommonDir '$<TARGET_FILE_DIR:dbsrv>/../../Common'"
+    )
+    set_tests_properties(guild-state-restart PROPERTIES
+      LABELS "integration;db"
+      TIMEOUT 300
+      SKIP_RETURN_CODE 77
+    )
   elseif(UNIX)
     add_test(
       NAME platform-dependency-check
@@ -687,6 +711,11 @@ if(BUILD_TESTING)
     tests/tools/db_path_probe.cpp
   )
   target_link_libraries(db_path_probe PRIVATE w2pp_core)
+
+  add_executable(guild_probe
+    tests/tools/guild_probe.cpp
+  )
+  target_link_libraries(guild_probe PRIVATE w2pp_core)
 
   # Writes a minimal legacy account/char tree for importer and login smoke
   # tests.

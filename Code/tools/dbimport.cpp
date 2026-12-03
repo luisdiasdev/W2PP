@@ -12,6 +12,8 @@
 #include "../config/Settings.h"
 #include "../storage/AccountRepository.h"
 #include "../storage/Database.h"
+#include "../storage/GuildRepository.h"
+#include "../storage/GuildStateImporter.h"
 #include "../storage/LegacyImporter.h"
 #include "../storage/Schema.h"
 #include "../storage/StorageConfig.h"
@@ -29,9 +31,10 @@ namespace
 void PrintUsage()
 {
 	std::printf(
-		"usage: dbimport --source <legacy root> [options]\n"
+		"usage: dbimport (--source <legacy root> | --guild-state <dir> | --empty) [options]\n"
 		"\n"
 		"  --source <dir>         directory containing account/, char/, capsule/\n"
+		"  --guild-state <dir>    import GuildInfo/Guild_*/Chall_*/Trans.txt from dir\n"
 		"  --settings <file>      settings document (default ./settings.toml)\n"
 		"  --dsn <key=value ...>  libpq keyword/value overrides (host, port, dbname,\n"
 		"                         user, password, sslmode)\n"
@@ -110,6 +113,8 @@ int main(int argc, char **argv)
 		}
 		if (argument == "--source" && i + 1 < argc)
 			options.source = argv[++i];
+		else if (argument == "--guild-state" && i + 1 < argc)
+			options.guild_state = argv[++i];
 		else if (argument == "--settings" && i + 1 < argc)
 			settingsPath = argv[++i];
 		else if (argument == "--dsn" && i + 1 < argc)
@@ -132,7 +137,7 @@ int main(int argc, char **argv)
 		}
 	}
 
-	if (options.source.empty() && !options.empty_store)
+	if (options.source.empty() && !options.empty_store && options.guild_state.empty())
 	{
 		PrintUsage();
 		return 2;
@@ -199,16 +204,39 @@ int main(int argc, char **argv)
 
 	storage::AccountRepository repository(database, storageConfig);
 	storage::LegacyImporter importer(database, repository);
-	storage::ImportReport report = importer.Run(options, &error);
+	storage::ImportReport report;
+
+	if (!options.source.empty() || options.empty_store || !options.legacy_export.empty())
+		report = importer.Run(options, &error);
 
 	for (const std::string &line : report.lines)
 		std::printf("%s\n", line.c_str());
 
-	if (!report.success)
+	if (!options.source.empty() || options.empty_store || !options.legacy_export.empty())
 	{
-		if (!error.empty())
-			std::fprintf(stderr, "dbimport: %s\n", error.c_str());
-		return 1;
+		if (!report.success)
+		{
+			if (!error.empty())
+				std::fprintf(stderr, "dbimport: %s\n", error.c_str());
+			return 1;
+		}
+	}
+
+	if (!options.guild_state.empty())
+	{
+		storage::GuildRepository guilds(database);
+		storage::GuildStateImporter guildImporter(guilds);
+		storage::ImportReport guildReport = guildImporter.Run(options, &error);
+
+		for (const std::string &line : guildReport.lines)
+			std::printf("%s\n", line.c_str());
+
+		if (!guildReport.success)
+		{
+			if (!error.empty())
+				std::fprintf(stderr, "dbimport: %s\n", error.c_str());
+			return 1;
+		}
 	}
 
 	return 0;

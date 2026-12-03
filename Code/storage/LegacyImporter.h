@@ -19,6 +19,7 @@ namespace storage
 struct ImportOptions
 {
 	std::string source;          // directory containing account/, char/, capsule/
+	std::string guild_state;     // directory containing GuildInfo/Guild_*/Chall_*/Trans.txt
 	bool dry_run = false;
 	bool replace = false;
 	std::string report_path;
@@ -31,6 +32,7 @@ struct ImportReport
 	int accounts = 0;
 	int characters = 0;
 	int capsules = 0;
+	int guild_records = 0;
 	int skipped = 0;
 	int rejected = 0;
 	bool success = false;

@@ -10,6 +10,7 @@
 #include "CCastleZakum.h"
 #include "CReadFiles.h"
 #include "CUser.h"
+#include "GuildState.h"
 #include "Language.h"
 #include "ProcessClientMessage.h"
 #include "SendFunc.h"
@@ -210,8 +211,6 @@ void StartGameServices()
 		Log(temp, "-system", 0);
 	}
 
-	GuildZoneReport();
-
 	if (KefraLive == 0)
 	{
 		for (int k = KEFRA_MOB_INITIAL; k < KEFRA_MOB_END; k++)
@@ -290,6 +289,7 @@ void ConnectDBAttempt(int attempt)
 						return;
 
 					DBServerSocket.Detach();
+					guildstate::Reset();
 
 					if (g_runtime == nullptr || g_runtime->IsShuttingDown())
 						return;
@@ -313,6 +313,7 @@ void ConnectDBAttempt(int attempt)
 
 			Log("sys,db server connected", "-system", 0);
 
+			guildstate::Reset();
 			g_dbLadder->ReportSuccess();
 			StartGameServices();
 		},
@@ -474,7 +475,7 @@ void Shutdown()
 	DBServerSocket.Detach();
 	BillServerSocket.Detach();
 
-	CReadFiles::WriteGuild();
+	guildstate::Reset();
 
 	if (fLogFile != NULL)
 	{
@@ -511,17 +512,20 @@ void ConsoleCommand(const std::string &command)
 	{
 		ServerDown = 1;
 	}
-	else if (command == "readguild")
+	else if (command == "reloadguildstate")
 	{
-		CReadFiles::ReadGuild();
-		Log("guild info reloaded", "-system", 0);
+		guildstate::BeginResync();
+		Log("guild state resync requested", "-system", 0);
 	}
 	else if (command == "readguildname")
 	{
 		std::string error;
 
 		if (content::ReloadGuilds(&error))
+		{
+			guildstate::ReapplyNameOverrides();
 			Log("guild names reloaded", "-system", 0);
+		}
 		else
 		{
 			std::string line = "err," + error;
@@ -569,7 +573,7 @@ void ConsoleCommand(const std::string &command)
 	}
 	else
 	{
-		std::printf("commands: saveall, reboot, readguild, readguildname, "
+		std::printf("commands: saveall, reboot, reloadguildstate, readguildname, "
 			"readgameconfig, reloadsecurity, reloadmob, reloadmobmerchant, "
 			"status, quit\n");
 		std::fflush(stdout);

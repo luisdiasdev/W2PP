@@ -32,9 +32,12 @@
 #include "ProcessClientMessage.h"
 #include "ProcessDBMessage.h"
 #include "CWarTower.h"
+#include "GuildState.h"
 
 void ProcessSecTimer()
 {
+	guildstate::Retry();
+
 	if (ServerDown == 120) // two minutes untill the server closes
 	{
 		if (BILLING != 0)

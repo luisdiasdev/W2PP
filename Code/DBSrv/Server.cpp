@@ -39,6 +39,7 @@
 #include "Server.h"
 #include "CRanking.h"
 #include "CReadFiles.h"
+#include "GuildState.h"
 
 int ServerIndex = -1;
 int CurrentTransInfo = 0;
@@ -125,68 +126,6 @@ std::string BuildStatusText()
 
 	return text;
 }
-int ReadTrandGuildInfo()
-{
-	memset(TransGuildConn, 0, MAX_TRANS * sizeof(int));
-	memset(TransGuildIndex, 0, MAX_TRANS * sizeof(int));
-
-	FILE *fp = fopen("Trans.txt", "rt");
-
-	if(fp == NULL)
-		return false;
-
-	int ret = fscanf(fp, "%d", &CurrentTransInfo);
-
-	if(!ret)
-		return false;
-
-	int i = 0;
-
-	for(; i < MAX_TRANS; i++)
-	{
-		int target = 0, conn = 0, index = 0;
-
-		int ret = fscanf(fp, "%d %d %d", &target, &conn, &index);
-
-		if(ret < 0)
-			break;
-
-		if(target != i + MAX_TRANS*2)
-			break;
-
-		TransGuildConn[i] = conn;
-		TransGuildIndex[i] = index;
-	}
-
-	fclose(fp);
-
-	CurrentTransInfo = i;
-
-	return true;
-}
-
-int WriteTransGuildInfo()
-{
-	FILE *fp = fopen("Trans.txt", "wt");
-
-	int ret = fprintf(fp, "%d\n", CurrentTransInfo);
-
-	if(!ret)
-		return false;
-
-	for(int i = 0; i < CurrentTransInfo; i++)
-	{
-		int ret = fprintf(fp, "%d %d %d\n", i + MAX_TRANS*2, TransGuildConn[i], TransGuildIndex[i]);
-
-		if(ret < 0)
-			break;
-	}
-
-	fclose(fp);
-
-	return true;
-}
-
 void ConvertGuildNumber(int group, struct STRUCT_ITEM *sour)
 {
 	unsigned short guildnumber = BASE_GetGuild(sour);
@@ -202,7 +141,7 @@ void ConvertGuildNumber(int group, struct STRUCT_ITEM *sour)
 
 		CurrentTransInfo++;
 
-		WriteTransGuildInfo();
+		guildstate::SaveTransfer(group, i, guildnumber);
 	}
 
 	unsigned short targetguild = (i + MAX_TRANS*2);
@@ -1111,6 +1050,8 @@ void ProcessSecTimer()
 	CReadFiles::ImportUser();
 	CReadFiles::UpdateUser();
 
+	guildstate::FlushPending();
+
 	SecCounter++;
 
 	if(SecCounter % 30 == 0) 
@@ -1160,6 +1101,8 @@ void ProcessSecTimer()
 			{
 				GuildInfo[i].Fame = 0;
 
+				guildstate::SaveInfo(i, GuildInfo[i]);
+
 				for(int j = 0; j < MAX_SERVER; j++)
 				{
 					if(pUser[j].cSock.IsOpen() == false)
@@ -1172,8 +1115,6 @@ void ProcessSecTimer()
 				}
 			}
 		}
-
-		CReadFiles::WriteGuildInfo();
 	}
 }
 

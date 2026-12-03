@@ -10,6 +10,7 @@
 #include "CReadFiles.h"
 #include "CUser.h"
 #include "CRanking.h"
+#include "GuildState.h"
 
 #include "../host/Runtime.h"
 #include "../net/Acceptor.h"
@@ -280,17 +281,7 @@ void AcceptGameConnection(asio::ip::tcp::socket socket, const std::string &peer)
 
 	cFileDB.SendDBSignalParm3(user, 0, _MSG_DBSetIndex, ServerIndex, Sapphire, user);
 
-	for (int i = 0; i < 65536; ++i)
-	{
-		if (GuildInfo[i].Citizen)
-			cFileDB.SendGuildInfo(user, i);
-
-		if (g_pGuildWar[i])
-			cFileDB.SendDBSignalParm2(user, 0, _MSG_War, i, g_pGuildWar[i]);
-
-		if (g_pGuildAlly[i])
-			cFileDB.SendDBSignalParm2(user, 0, _MSG_GuildAlly, i, g_pGuildAlly[i]);
-	}
+	guildstate::SendSnapshot(user);
 
 	if (TransperCharacter)
 		cFileDB.SendDBSignalParm2(user, 0, _MSG_TransperCharacter, 0, 0);
@@ -501,13 +492,43 @@ void ConsoleCommand(const std::string &command)
 			Log("reload mobbase", "-system", 0);
 		}
 	}
+	else if (command.rfind("exportguildchamp ", 0) == 0)
+	{
+		std::string rest = command.substr(strlen("exportguildchamp "));
+		std::string path = rest;
+		int server = 0;
+
+		const std::size_t space = rest.find_last_of(' ');
+
+		if (space != std::string::npos)
+		{
+			const std::string tail = rest.substr(space + 1);
+
+			if (!tail.empty()
+				&& tail.find_first_not_of("0123456789") == std::string::npos)
+			{
+				server = std::atoi(tail.c_str());
+				path = rest.substr(0, space);
+			}
+		}
+
+		while (!path.empty() && (path.back() == ' ' || path.back() == '\t'))
+			path.pop_back();
+
+		std::string error;
+
+		if (!guildstate::ExportGuildChamp(path, server, &error))
+			Log(("err," + error).c_str(), "-system", 0);
+		else
+			Log(("sys,guild champ exported to " + path).c_str(), "-system", 0);
+	}
 	else if (command == "quit" || command == "exit")
 	{
 		g_runtime->RequestShutdown();
 	}
 	else
 	{
-		std::printf("commands: status, readmobbase, quit\n");
+		std::printf("commands: status, readmobbase, exportguildchamp <path> [server], quit\n");
 		std::fflush(stdout);
 	}
 }
@@ -535,8 +556,7 @@ void Shutdown()
 	if (AdminClient.IsOpen())
 		AdminClient.CloseSocket();
 
-	CReadFiles::WriteGuildInfo();
-	WriteTransGuildInfo();
+	guildstate::FlushPending();
 
 	DayLog_ExpLog();
 	DayLog_ItemLog();
@@ -655,8 +675,18 @@ int main(int argc, char **argv)
 	sscanf(matchedAddress.c_str(), "%hhu.%hhu.%hhu.%hhu",
 		&LocalIP[0], &LocalIP[1], &LocalIP[2], &LocalIP[3]);
 
+	{
+		std::string guildError;
+
+		if (!guildstate::Initialize(cFileDB.GuildStore(), ServerIndex,
+				&guildError))
+		{
+			platform::ReportFatal(guildError.c_str(), "GUILD STATE ERROR");
+			return EXIT_FAILURE;
+		}
+	}
+
 	CReadFiles::ImportItem();
-	ReadTrandGuildInfo();
 
 	g_runtime = std::make_unique<host::Runtime>();
 
@@ -697,7 +727,6 @@ int main(int argc, char **argv)
 		});
 
 	ConnectRedirect();
-	CReadFiles::ReadGuildInfo();
 
 	g_runtime->ScheduleTick(
 		std::chrono::milliseconds(1000),

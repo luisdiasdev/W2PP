@@ -32,6 +32,7 @@
 #include "ProcessClientMessage.h"
 #include "ProcessDBMessage.h"
 #include "CReadFiles.h"
+#include "GuildState.h"
 #include "CWarTower.h"
 #include "../config/RuntimeSettings.h"
 #include "../config/Settings.h"
@@ -725,23 +726,6 @@ bool PutItem(int conn, STRUCT_ITEM *item)
 		return false;
 	}
 	return true;
-}
-
-void GuildZoneReport(void)
-{
-	MSG_GuildZoneReport sm;
-	memset(&sm, 0, sizeof(MSG_GuildZoneReport));
-
-	sm.Type = _MSG_GuildZoneReport;
-	sm.Size = sizeof(sm);
-	sm.ID = ServerIndex;
-
-	for (int i = 0; i < MAX_GUILDZONE; i++)
-	{
-		sm.Guild[i] = g_pGuildZone[i].ChargeGuild;
-	}
-
-	DBServerSocket.SendOneMessage((char*)&sm, sizeof(sm));
 }
 
 namespace
@@ -2181,6 +2165,12 @@ int Challange(int conn, int mob, int coin)
 	if (mob < MAX_USER || mob >= MAX_MOB)
 		return 0;
 
+	if (!guildstate::Ready())
+	{
+		SendSay(mob, "Guild state is synchronizing; try again shortly.");
+		return 0;
+	}
+
 	int ZoneChall = pMob[mob].MOB.BaseScore.Level;
 	int Guild = pMob[conn].MOB.Guild;
 
@@ -2262,8 +2252,7 @@ int Challange(int conn, int mob, int coin)
 		g_pGuildZone[ZoneChall].ChallangeGuild = Guild;
 		pChallangerMoney[ZoneChall] = coin;
 
-		CReadFiles::WriteChallanger();
-		CReadFiles::WriteGuild();
+		guildstate::MarkDirty();
 	}
 
 	return 1;
@@ -3396,7 +3385,7 @@ void RegenMob(int conn)
 	if (conn > 0 && conn < MAX_USER)
 	{
 		int Guild = pMob[conn].MOB.Guild;
-		if (CastleState <= 1 || pMob[conn].TargetX != 1046 || pMob[conn].TargetY != 1690 || Guild <= 0 || pMob[conn].MOB.GuildLevel != 9 || Guild == g_pGuildZone[4].ChargeGuild)
+		if (!guildstate::Ready() || CastleState <= 1 || pMob[conn].TargetX != 1046 || pMob[conn].TargetY != 1690 || Guild <= 0 || pMob[conn].MOB.GuildLevel != 9 || Guild == g_pGuildZone[4].ChargeGuild)
 			pUser[conn].CastleStatus = 0;
 		
 		else
@@ -3440,6 +3429,8 @@ void RegenMob(int conn)
 				
 					for (int i = 0; i < MAX_USER; i++)
 						ClearCrown(i);
+
+					guildstate::MarkDirty();
 				}
 			}
 		}
@@ -5216,6 +5207,8 @@ void DecideWinner()
 
 	if(g_pGuildZone[1].ChargeGuild == g_pGuildZone[0].ChargeGuild && g_pGuildZone[2].ChargeGuild == g_pGuildZone[0].ChargeGuild && g_pGuildZone[3].ChargeGuild == g_pGuildZone[0].ChargeGuild)
 		g_pGuildZone[4].ChargeGuild = g_pGuildZone[0].ChargeGuild;
+
+	guildstate::MarkDirty();
 }
 
 void GuildProcess()
@@ -5229,6 +5222,7 @@ void GuildProcess()
 	if (timeinfo->tm_hour == 3 && GuildNameInitialized == 0)
 	{
 		BASE_InitializeGuildName();
+		guildstate::ReapplyNameOverrides();
 		
 		Log("sys,GuildName initialized", "-system", 0);
 		
@@ -5561,6 +5555,8 @@ void GuildProcess()
 									g_pGuildZone[i].Victory++; 
 							}
 
+							guildstate::MarkDirty();
+
 						}
 					}
 					else
@@ -5575,11 +5571,9 @@ void GuildProcess()
 					DecideWinner();
 					ClearGuildPKZone();
 					ClearChallanger();
-					CReadFiles::WriteChallanger();
+					guildstate::MarkDirty();
 					SetArenaDoor(STATE_LOCKED);
 					WeekMode = 4;
-
-					GuildZoneReport();
 				}
 			}
 			else

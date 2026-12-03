@@ -29,6 +29,7 @@ namespace storage
 {
 class Database;
 class AccountRepository;
+class GuildRepository;
 struct StorageConfig;
 }
 
@@ -100,6 +101,7 @@ public:
 	// repository; every game/admin persistence call below goes through it.
 	bool InitStorage			(const storage::StorageConfig &config, std::string *error);
 	storage::AccountRepository *Repository() { return repository_.get(); }
+	storage::GuildRepository *GuildStore() { return guildRepository_.get(); }
 	const std::string &StorageError() const { return storageError_; }
 
 	// Credential/admin helpers backed by the repository.
@@ -112,6 +114,7 @@ public:
 private:
 	std::unique_ptr<storage::Database> database_;
 	std::unique_ptr<storage::AccountRepository> repository_;
+	std::unique_ptr<storage::GuildRepository> guildRepository_;
 	std::string storageError_;
 };
 

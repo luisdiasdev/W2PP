@@ -154,6 +154,82 @@ struct CharacterRecord
 	CelestialRecord celestial[2];
 };
 
+/*
+ * Guild world state. The group/server pair scopes counters, zones and bids;
+ * guild info and relations are scoped to the group and the guild id, which
+ * already embeds the game-server index.
+ */
+
+struct GuildStateRecord
+{
+	int group_id = 0;
+	int server_id = 0;
+	int guild_counter = 1;
+	long long revision = 0;
+};
+
+struct GuildZoneRecord
+{
+	int group_id = 0;
+	int server_id = 0;
+	int zone_id = 0;
+	int charge_guild = 0;
+	int challenge_guild = 0;
+	int city_tax = 10;
+	int clan = 0;
+	int victory = 0;
+	int challenge_money = 0;
+};
+
+struct GuildInfoRecord
+{
+	int group_id = 0;
+	int guild_id = 0;
+	int fame = 0;
+	int clan = 0;
+	int citizen = 0;
+};
+
+enum GuildRelationKind
+{
+	GuildRelationWar = 0,
+	GuildRelationAlly = 1
+};
+
+struct GuildRelationRecord
+{
+	int group_id = 0;
+	int guild_id = 0;
+	int kind = GuildRelationWar;
+	int target_guild = 0;
+};
+
+struct GuildNameRecord
+{
+	int group_id = 0;
+	int server_id = 0;
+	int guild_id = 0;
+	std::vector<unsigned char> name;
+};
+
+struct GuildTransferRecord
+{
+	int group_id = 0;
+	int sequence = 0;
+	int source_conn = 0;
+	int source_guild = 0;
+};
+
+struct GuildGroupState
+{
+	std::vector<GuildStateRecord> states;
+	std::vector<GuildZoneRecord> zones;
+	std::vector<GuildInfoRecord> info;
+	std::vector<GuildRelationRecord> relations;
+	std::vector<GuildNameRecord> names;
+	std::vector<GuildTransferRecord> transfers;
+};
+
 struct AccountRecord
 {
 	long long account_id = 0;

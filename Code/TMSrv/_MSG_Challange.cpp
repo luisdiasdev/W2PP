@@ -17,6 +17,7 @@
 *   Contact at:
 */
 #include "ProcessClientMessage.h"
+#include "GuildState.h"
 
 void Exec_MSG_Challange(int conn, char *pMsg)
 {
@@ -31,6 +32,12 @@ void Exec_MSG_Challange(int conn, char *pMsg)
 
 	if (zone < 0 || zone >= ValidGuild)
 		return;
+
+	if (!guildstate::Ready())
+	{
+		SendSay(target, "Guild state is synchronizing; try again shortly.");
+		return;
+	}
 
 	if (zone != 5)
 	{

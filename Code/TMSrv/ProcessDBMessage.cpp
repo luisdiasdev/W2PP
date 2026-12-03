@@ -27,6 +27,7 @@
 
 #include "CItem.h"
 #include "Server.h"
+#include "GuildState.h"
 #include "ProcessClientMessage.h"
 #include "GetFunc.h"
 #include "SendFunc.h"
@@ -79,7 +80,10 @@ void ProcessDBMessage(char *Msg)
 		{
 						 MSG_STANDARDPARM2 *m = (MSG_STANDARDPARM2*)Msg;
 
-						 DoWar(m->Parm1, m->Parm2);
+						 if (guildstate::Staging())
+							 guildstate::OnWar(*m);
+						 else
+							 DoWar(m->Parm1, m->Parm2);
 
 		} break;
 
@@ -87,7 +91,10 @@ void ProcessDBMessage(char *Msg)
 		{
 							   MSG_STANDARDPARM2 *m = (MSG_STANDARDPARM2*)Msg;
 
-							   DoAlly(m->Parm1, m->Parm2);
+							   if (guildstate::Staging())
+								   guildstate::OnAlly(*m);
+							   else
+								   DoAlly(m->Parm1, m->Parm2);
 
 		} break;
 
@@ -95,15 +102,43 @@ void ProcessDBMessage(char *Msg)
 		{
 							   MSG_GuildInfo *m = (MSG_GuildInfo*)Msg;
 
-							   GuildInfo[m->Guild] = m->GuildInfo;
+							   if (guildstate::Staging())
+								   guildstate::OnGuildInfo(*m);
+							   else if (m->Guild > 0 && m->Guild < 65536)
+								   GuildInfo[m->Guild] = m->GuildInfo;
 
 		} break;
 
-		case _MSG_GuildReport:
+		case _MSG_GuildStateSnapshot:
 		{
-								 MSG_GuildReport *m = (MSG_GuildReport*)Msg;
+							   MSG_GuildStateSnapshot *m = (MSG_GuildStateSnapshot*)Msg;
 
-								 memcpy(ChargedGuildList, m->ChargedGuildList, sizeof(ChargedGuildList));
+							   guildstate::OnSnapshot(*m);
+
+		} break;
+
+		case _MSG_GuildStateReady:
+		{
+							   MSG_GuildStateReady *m = (MSG_GuildStateReady*)Msg;
+
+							   guildstate::OnReady(*m);
+
+		} break;
+
+		case _MSG_GuildStateAck:
+		{
+							   MSG_GuildStateAck *m = (MSG_GuildStateAck*)Msg;
+
+							   guildstate::OnAck(*m);
+
+		} break;
+
+		case _MSG_GuildName:
+		{
+							   MSG_GuildName *m = (MSG_GuildName*)Msg;
+
+							   guildstate::OnName(*m);
+
 		} break;
 
 		case _MSG_NPNotice:
