@@ -1,0 +1,577 @@
+================================================================================
+TMSRV.exe  -  g_MobSlotTable  (int[100] @ 0x074F8668)
+What it is, who writes it, who reads it
+================================================================================
+Target game ............. With Your Destiny (WYD) game server (TMSRV.exe).
+                          NOT Mu Online.
+Artifact analysed ....... binaries/TMSRV.exe  (analysed copy: C:\temp\rea_tmsrv\TMSRV.exe)
+SHA-256 ................. e94e90b501259d34992c2a6218c1639204ce0a44a9c538cac2635c2648dabf72
+Size .................... 2,023,493 bytes   PE32 / i386   (image base 0x00400000)
+Tool .................... Ghidra 12.1.3 through REA, read-only Windows P0 profile
+Method .................. static only (disassembly, decompilation, xrefs,
+                          read_bytes).  Nothing was executed.
+Member names ............. docs/TMSRV_CMOB_FIELDS.txt + docs/TMSRV_STRUCT_MOB.txt
+                          (the supplied 1:1 map of this build); unknowns keep the
+                          map's `unk_<firstAddress>` names.
+Companion documents ...... MobProcessSecTimer_0x004D15D0.txt   (the battle step)
+                          ProcessSecTimer_mobLoops_0x004D0A70.txt (its caller)
+
+Evidence IDs
+  0x004DB410  procedure_info       ev_2a78fac42375468257426fe4149a233026abf48a...
+  0x004DB470  procedure_info       ev_d3ac449de50f33378adade4acb527225cc13e16065...
+  0x004DB470  procedure_pseudo_code ev_8bff5775e4862dac21490b97afd0f83f3ef7c2ab7...
+  0x004579A0  procedure_info       ev_a0888be46ee85e1222ce682bcb6d77c25e9c1651ec...
+  0x004B5230  procedure_pseudo_code ev_4a01c5382c98a09a34dd65dfded378c945b523082b...
+  0x004B13B0  procedure_pseudo_code ev_16ad0f8851d831af782437c9fc11c3c8a1f1cc0d0e...
+
+
+================================================================================
+0.  SHORT ANSWER
+================================================================================
+g_MobSlotTable is a fixed 100-entry table that maps a small *slot number*
+(1..11) to the pMob[] index of the **special / unique monster instance currently
+alive for that slot**.  It exists so that the 1-second timer and a handful of
+engine routines can find "the Khepra", "the tower boss", etc. in O(1) instead
+of scanning 12,800 mob slots.
+
+  * 0x074F8668 : int g_MobSlotTable[100]        (400 bytes, .data/.bss)
+  * pMob[i]    : 0x01FDECA0 + i*0x6BC           element size 0x6BC
+  * reverse map: CMob member `unk_1FDF2D8` at +0x638 (CMob 1592)
+                 0 = not registered, 1..99 = slot number
+
+Only three things ever write it, and only three things ever read it:
+
+  WRITE  0x004DB410(slot, mobIndex)   "register"    - called 11x, all from the
+                                                      mob spawner 0x004579A0
+  WRITE  0x004DB470(mobIndex)         "unregister"  - called 1x, from DeleteMob
+                                                      (0x004B8DC0)
+  WRITE  0x0045BB40                   startup memset(&g_MobSlotTable, 0, 400)
+
+  READ   0x004D0A70  loop 2  (0x004D0C0B)  compares against element [1]
+  READ   0x004D0A70  loop 3  (0x004D0C69, 0x004D0C8A) walks slots 1..99
+  READ   0x004D15D0          (0x004D1851)  compares against element [1]
+
+Plus two *mirror* globals that are written at registration time and used by
+other subsystems: 0x08C7649C (slot 1 = Khepra) and 0x08C761C4 (slot 7).
+Those are not the table, but they are set by the same code path and are the
+reason slots 1 and 7 have visible game behaviour.
+
+Complete xref inventory (nothing else in the image touches these addresses):
+  0x074F8668 : 0x45BD17 (memset, init) | 0x4D0C69, 0x4D0C8A (loop 3)
+               0x4DB43C (register)     | 0x4DB4C3 (unregister)
+  0x074F866C : 0x4D0C0B (loop 2, element [1]) | 0x4D1851 (battle step, [1])
+  +0x638     : 0x4D0BFF (loop 2 read)  | 0x4DB44F (register) | 0x4DB4A7,
+               0x4DB4D7 (unregister)
+
+
+================================================================================
+1.  DECLARATION / LIFETIME
+================================================================================
+Startup, inside the server-init function 0x0045BB40 (which also zeroes the
+other big arrays right next to it):
+
+    0x0045BD17  PUSH 0x074F8668
+    0x0045BD1A  ...             ; memset(&DAT_074f8668, 0, 400)
+    Ghidra: _memset(&DAT_074f8668,0,400);
+
+There is no other initialisation anywhere: the table starts all-zero and is
+filled only by the register function below.  Nothing is restored from DB or
+config; it is pure runtime state.
+
+Layout / index space:
+  * 100 ints.  Entry [0] is never assigned by any caller and never read by any
+    caller (the register function would accept slot 0, no caller passes it, and
+    the unregister function rejects it - see 6.4).
+  * Entries [12]..[99] are never assigned either, so they stay 0 forever; the
+    slot walk in loop 3 still steps over them every second.
+
+
+================================================================================
+2.  THE TWO ACCESSOR FUNCTIONS
+================================================================================
+2.1  Register  -  0x004DB410 (76 bytes, body 0x004DB410-0x004DB45B)
+
+    void RegisterMobSlot(int slot, int mobIndex)          /* __cdecl, 2 args */
+    {
+        if (-1 < slot && slot < 100)              /* 0x004DB420: signed range */
+        {
+            g_MobSlotTable[slot] = mobIndex;      /* 0x004DB43C: 0x074F8668+slot*4 */
+            pMob[mobIndex].unk_1FDF2D8 = slot;    /* 0x004DB44F: CMob +0x638 */
+        }
+    }
+
+    Notes: `mobIndex` is NOT validated (an out-of-range value would write far
+    outside pMob); every observed caller passes a freshly spawned, valid index.
+    The return value is unused.
+
+2.2  Unregister  -  0x004DB470 (120 bytes, body 0x004DB470-0x004DB4E7)
+
+    void UnregisterMobSlot(int mobIndex)                  /* __cdecl, 1 arg */
+    {
+        if (999 < mobIndex && mobIndex < 0x3200)      /* only mobs, not users */
+        {
+            slot = pMob[mobIndex].unk_1FDF2D8;        /* +0x638 */
+            if (0 < slot && slot < 100)
+            {
+                g_MobSlotTable[slot] = 0;             /* 0x004DB4A7 */
+                pMob[mobIndex].unk_1FDF2D8 = 0;       /* 0x004DB4D7 */
+            }
+        }
+    }
+
+    It clears the table entry *named by the dying mob's own +0x638*, not the
+    entry that might point at it.  Consequence in 6.3.
+
+
+================================================================================
+3.  WHERE IT IS SET  #1:  the mob spawner
+================================================================================
+3.1  Chain
+    All 11 register calls live in one function:
+
+        0x004579A0   "CreateMob"  - 7,863 bytes, 1,726 instructions
+                     (no callers via procedure_callers: it is reached through
+                      the jump thunk 0x00401C30, which has 61 call sites in
+                      47 different functions - respawn timers, item summons,
+                      event scripts, DB-driven spawns, ...)
+
+    Signature, from the call sites (`ADD ESP,0xC` after every call) and from
+    the body:
+        void CreateMob(int spawnId, int x, int y)
+            spawnId = index into the mob-prototype/spawn table (stride 0xBB0,
+                      entries starting at 0x00BDEAA4, STRUCT_MOB copy at
+                      0x00BDF068 + spawnId*0xBB0)
+            x, y    = optional spawn position; if both non-zero the mob's
+                      SegmentListX/Y (CMob 1432/1452) are set from it, with a
+                      +-2 randomization unless spawnId == 0x17
+    Early exit: spawnIds 0x17A0, 0x135E, 0x135F never spawn through this path.
+    The function also stores the spawnId into the mob:
+        0x00458386  pMob[idx].GenerateIndex = spawnId;        /* CMob 1500 */
+        (so at runtime `pMob[i].GenerateIndex` identifies which special mob it
+         is - that is exactly how the newer C++ tree recognises KEFRA_BOSS)
+    and bumps the prototype's live counter:
+        0x00459838  prototype[spawnId].count += 1;
+        (DeleteMob decrements it again, 0x004B8DC0)
+
+    The registration block sits at 0x00457F89-0x004580EA, i.e. right after the
+    STRUCT_MOB has been copied into the pMob slot and the mob name has been
+    "cleaned" (bytes '_' 0x5F and '@' 0x40 replaced by spaces, loop at
+    0x00457F1E-0x00457F87).
+
+3.2  Code (reconstructed; addresses are the real ones)
+
+    if (spawnId == 0x18C /* 396 = KEFRA_BOSS */)          /* 0x00457F89 */
+    {
+        RegisterMobSlot(1, idx);                          /* 0x00457F98 */
+        pMob[idx].KhepraLive     = 1;                     /* 0x00457FA9, +0x1FDF2D4,
+                                                             CMob 1588 */
+        g_KhepraMobIndex         = idx;                   /* 0x00457FB6, 0x08C7649C */
+    }
+    else if (spawnId == 0x16A6)                           /* 0x00457FC1 */
+        RegisterMobSlot(2, idx);                          /* 0x00457FD0 */
+    else if (spawnId < 0x1745 || 0x174C < param_1)        /* 0x00457FDD-0x00457FED */
+    {                                                     /* (see 3.4 - bug)  */
+        if (spawnId == 0x1653)      RegisterMobSlot(4, idx);   /* 0x00458011 */
+        else if (spawnId == 0x1654) RegisterMobSlot(5, idx);   /* 0x0045802D */
+        else if (spawnId == 0x1655) RegisterMobSlot(6, idx);   /* 0x00458049 */
+        else if (spawnId == 0x437)                            /* 0x00458056 */
+        {
+            RegisterMobSlot(7, idx);                      /* 0x00458065 */
+            g_TowerMobIndex = idx;                        /* 0x00458070, 0x08C761C4 */
+        }
+        else if (spawnId == 0x9A)   RegisterMobSlot(8, idx);   /* 0x00458087 */
+        else if (spawnId == 0x9B)   RegisterMobSlot(9, idx);   /* 0x004580A0 */
+        else if (spawnId == 0x9C)                             /* 0x004580AA */
+        {
+            RegisterMobSlot(10, idx);                     /* 0x004580B9 */
+            pMob[idx].unk_1FDF338 = 0x3C;                 /* 0x004580CA, +0x1FDF338,
+                                                             CMob 1688 */
+        }
+        else if (spawnId == 0x9F)   RegisterMobSlot(11, idx);  /* 0x004580E5 */
+    }
+    else RegisterMobSlot(3, idx);                         /* 0x00457FF5 */
+
+    (`spawnId` is Ghidra's local_10, [EBP-0x0C]; `idx` is local_30, [EBP-0x30];
+     `param_1` is the incoming first argument, [EBP+0x8], which the relocation
+     code may have overwritten - that is the bug in 3.4.)
+
+3.3  The map
+
+  slot  spawnId   dec     registration-time side effects
+  ----  -------   -----   ------------------------------------------------------
+    1   0x18C       396   pMob[idx].KhepraLive = 1   [+0x634, addr 0x1FDF2D4,
+                                                     CMob 1588]
+                          g_KhepraMobIndex (0x08C7649C) = mob index
+    2   0x16A6     5798   -
+    3   0x1745..0x174C    -
+              5957..5964
+    4   0x1653     5715   -
+    5   0x1654     5716   -
+    6   0x1655     5717   -
+    7   0x437      1079   g_TowerMobIndex (0x08C761C4) = mob index
+    8   0x9A        154   -
+    9   0x9B        155   -
+   10   0x9C        156   pMob[idx].unk_1FDF338 = 0x3C (60)  [+0x698, CMob 1688]
+   11   0x9F        159   -
+    0, 12..99            never registered (stay 0)
+
+3.4  The slot-3 comparison is a source bug (kept as found)
+    Real instructions:
+
+        0x00457FDD  CMP [EBP-0x0C], 0x1745    ; local_10 = ORIGINAL spawnId
+        0x00457FE4  JL  0x00458002           ; < 0x1745 -> try slots 4..11
+        0x00457FE6  CMP [EBP+0x8], 0x174C     ; param_1 = possibly RELOCATED id
+        0x00457FED  JG  0x00458002
+        0x00457FF5  CALL register(3, idx)
+
+    The lower bound tests the original spawn id, the upper bound tests the
+    (possibly re-randomised) `param_1`.  When the relocation branch did not run
+    (the normal case, its flag local_c == 0) the two are the same value and the
+    test degenerates to the intended `0x1745 <= spawnId <= 0x174C`.  When a
+    relocated spawn is involved, the table can be registered for a spawn id
+    outside that window - odd, but bounded (slot 3 is only read by the timer).
+
+3.5  What "spawnId" means here
+    It is the prototype/spawn-table index, not the mob's own name or a
+    hardcoded "mob type": the spawner picks it from the 0xBB0-stride prototype
+    table (0x00BDEAA4 / 0x00BDF068) at runtime.  The table is empty in the image
+    (it is .bss: read_bytes(0x00BDF068) and read_bytes(0x00BDF068+0x18C*0xBB0)
+    both return 32 zero bytes), so the *names* of those 11 monsters cannot be
+    recovered statically - they come from the server's mob data files.
+
+
+================================================================================
+4.  WHERE IT IS CLEARED:  DeleteMob
+================================================================================
+0x004DB470 (unregister) has exactly ONE call site:  0x004B92BC, inside
+DeleteMob (0x004B8DC0).  The relevant part of DeleteMob:
+
+    0x004B8D??  GenerateIndex = pMob[i].GenerateIndex;         /* CMob 1500 */
+                if (999 < i && -1 < GenerateIndex && GenerateIndex < 7000) {
+                    prototype[GenerateIndex].count -= 1;       /* clamp at 0 */
+                    if (pMob[i].KhepraLive /*getter 0x417EF0, +0x634*/ != 0)
+                        Log("sys,khepra delete type : %d, %d", mode, GenerateIndex);
+    0x004B92BC      UnregisterMobSlot(i);                      /* <-- here */
+                    pMob[i].Mode = 0;                          /* 0x1FDF1D4 */
+                    grid[TargetX][TargetY] = 0;                /* 0x034EA550 */
+                    0x004C0460(i, 0);
+                }
+                else Log("sys,err khepra delete");
+
+(0x00417EF0 is a 45-byte thiscall getter: `return *(int*)(this + 0x634);`
+ -> KhepraLive.  DeleteMob and 0x004B13B0 both use it to detect the Khepra.)
+
+So the slot entry lives exactly as long as the monster instance: registered at
+spawn, cleared at deletion.
+
+
+================================================================================
+5.  WHERE IT IS READ  (only three places)
+================================================================================
+5.1  Timer loop 2  -  0x004D0A70, 0x004D0BFF / 0x004D0C0B
+     for (i = (SecCounter % 4) + 1000; i < 0x3200; i += 4)
+         if (pMob[i].unk_1FDF2D8 == 0 || i == g_MobSlotTable[1])
+             if (pMob[i].Mode == 5) BattleStep(i, SecCounter % 4);
+
+     -> registered mobs are SKIPPED by this loop, except the one in slot 1.
+
+5.2  Timer loop 3  -  0x004D0A70, 0x004D0C69 / 0x004D0C8A
+     for (slot = (SecCounter % 2) + 1; slot < 100; slot += 2) {
+         idx = g_MobSlotTable[slot];
+         if (pMob[idx].Mode != 5) continue;      /* idx == 0 reads pMob[0] */
+         if (g_MobSlotTable[slot] == 0) break;
+         BattleStep(idx, SecCounter % 2);
+     }
+
+5.3  Battle step  -  0x004D15D0, 0x004D1851
+     if (battleMode & 0x1000) {
+         if (i == g_MobSlotTable[1]) { ...scripted random skill cycle... }
+         else { ...normal attack... }
+     }
+
+That is the entire consumer set.  Slots 2..11 are consumed only by 5.2; slot 1
+additionally by 5.1 and 5.3; slots 12..99 by 5.2 only (and they are 0).
+
+
+================================================================================
+6.  DERIVED BEHAVIOUR
+================================================================================
+6.1  Registering a mob changes its update rate from 4 s to 2 s.
+     Loop 2 visits a given mob every 4 seconds, loop 3 visits a given slot every
+     2 seconds (on even SecCounter values the slot walk is 1,3,5,...,99, on odd
+     values it is 2,4,6,...,98 - so slot 1 in particular is visited on even
+     seconds).
+     Because loop 2 skips anything with +0x638 != 0, registration *moves* the
+     mob from the 4-second walk into the 2-second walk.  This is the only
+     mechanical effect the table has on the 11 monsters.
+
+6.2  The slot-1 mob (Khepra) can be processed twice in the same second.
+     Loop 2 explicitly re-admits `i == g_MobSlotTable[1]`, and loop 3 also
+     reaches slot 1 on even seconds.  Whenever `idx % 4 == SecCounter % 4` falls
+     on an even second, the battle step runs for Khepra twice in that second
+     (with secPhase = Sec%4 and Sec%2 respectively).  That may well be
+     intentional for a boss, but it is a real consequence of the code shape.
+
+6.3  Stale-unregister hazard (inference from the code, not observed).
+     The unregister clears `g_MobSlotTable[mob.+0x638]` and the dead mob's own
+     +0x638 - it never checks whether that slot still points at the dying mob.
+     If a second instance of the same special spawnId were spawned while the
+     first is still alive:
+         spawn A -> slot 1 = A, A.+0x638 = 1
+         spawn B -> slot 1 = B, B.+0x638 = 1   (A.+0x638 stays 1)
+         A dies  -> slot 1 = 0, A.+0x638 = 0   (B still has +0x638 = 1)
+     B would then be skipped by loop 2 (+0x638 != 0) and invisible to loop 3
+     (slot is 0) until it dies - i.e. it would stop being battle-processed,
+     and 0x08C7649C / 0x08C761C4 would still point at it.  Whether duplicate
+     spawns of these ids can actually happen depends on the spawn scripts, which
+     are data-driven; that is not proven here.
+
+6.4  Asymmetry between the two accessors.
+     Register accepts slot 0 (`-1 < slot < 100`), unregister requires
+     `0 < slot < 100`.  A registration with slot 0 would therefore be
+     permanent (the mob would be excluded from loop 2 with an unusable
+     "+0x638 == 0" marker).  No caller passes 0, so this is latent only.
+
+6.5  No locking / no bounds check on mobIndex in the register function; the
+     table is only ever touched from the single-threaded 1-second timer path and
+     from DeleteMob, all inside the same server thread.
+
+
+================================================================================
+7.  WHAT THE SLOTS MEAN IN GAME TERMS
+================================================================================
+7.1  slot 1 = KHEPRA (the desert boss / world boss)
+     Four independent pieces of evidence:
+       a) the spawnId that triggers slot 1 is 0x18C = 396, and the newer in-tree
+          source defines `#define KEFRA_BOSS 396` (Code/Basedef.h:418);
+       b) the spawner sets pMob.KhepraLive = 1 for it (CMob 1588 - the member
+          the supplied CMob map already names "KhepraLive"), and DeleteMob /
+          0x004B13B0 test that flag through the getter 0x00417EF0;
+       c) 0x004B13B0 periodically logs
+              sprintf(..., "sys,khepra hp data %d : %u", g_KhepraMobIndex,
+                      pMob[g_KhepraMobIndex].CountHpDamage /* CMob 1608 */);
+          while the Khepra mob is alive (Mode != 0) and has accumulated damage;
+       d) DeleteMob logs "sys,khepra delete type : %d, %d" for it.
+     The newer source additionally gates the boss on a weekday/hour window
+     (ProcessSecMinTimer.cpp:602) and the desert coordinates 2364/3924 appear in
+     its Kefra code (GetFunc.cpp:880) - consistent with a weekly world boss.
+
+7.2  slot 7 = the mob of the recurring "tower" event
+     The event state machine 0x004B5230 (phases in 0x08C761C0, clock 0x00AACD38)
+     spawns it explicitly:
+         g_TowerMobIndex = 0;                    /* 0x08C761C4 = 0 */
+         CreateMob(0x437, 0, 0);                 /* -> slot 7, sets 0x08C761C4 */
+         pMob[g_TowerMobIndex].Clan = 0;                      /* 0x1FDECB0 */
+         pMob[g_TowerMobIndex].ServerTowerId = <event id> + 1; /* CMob 1656 */
+     and awards +10 Fame (CMob 776) to matching participants afterwards,
+     moving everybody else out via 0x004C0FE0.  Also, while the phase is 2, a
+     16-bit member of the mob's score is bumped by 300 every 5 seconds:
+         *(short *)(&DAT_01fdece2 + idx*0x6bc) += 300;      /* 0x004B6238 area */
+     i.e. MOB.CurrentScore + 0x02 (STRUCT_SCORE is not part of the supplied
+     map, so that member is unnamed; a max-stat buff is the obvious reading).
+     The spawnId is 0x437 = 1079; the newer source has `#define GTORRE 1078`
+     next to it in Basedef.h - one less, so the naming correspondence is
+     *suggestive but not proven* (the two builds' spawn tables may differ by one
+     entry).  `ServerTowerId` is the stronger hint: this is the tower-event mob.
+
+7.3  slots 2..6 and 8..11
+     Nothing in the image names them.  Their spawnIds are 0x16A6, 0x1745..0x174C,
+     0x1653, 0x1654, 0x1655, 0x9A, 0x9B, 0x9C, 0x9F; they have no mirror global,
+     no extra flag, and no log string, so all we can say is:
+       * they are monsters whose spawn table entries are special enough to get a
+         reserved slot (i.e. an update rate of 2 s instead of 4 s and/or an O(1)
+         handle in the timer),
+       * slot 10's spawn additionally gets pMob.unk_1FDF338 (CMob 1688) = 60,
+       * the ids 0x9A..0x9F are a contiguous group (154..159) and 0x1653..0x1655
+         a contiguous group (5715..5717) - i.e. families of related monsters
+         (a boss plus attendants, or several difficulty variants).
+
+
+================================================================================
+8.  UNRESOLVED / NEXT STEPS
+================================================================================
+* The 11 monster names cannot be recovered from the image (prototype table is
+  .bss, filled from the server's data files at boot).  Reading the server's mob
+  data files (or memory at runtime, e.g. dumping 0x00BDF068 + id*0xBB0, 16 bytes
+  per STRUCT_MOB name) would immediately name all of them.
+* Why exactly these 11 (and not, say, every boss) get a slot is not knowable
+  from the code alone; the determining factor is the 2-s update rate and the
+  engine handles.  Whether slots 2..11 are also special-cased *elsewhere* via
+  pMob.GenerateIndex (not via the table) was not checked exhaustively - a scan
+  for `GenerateIndex == 0x16A6` style compares was not done.
+* 6.3's duplicate-spawn scenario depends on data-driven spawn scripts.
+* The 0x08C761C4 (=slot 7) consumer in 0x0045E200 and in the 16 KB 0x004BADF0
+  was not decompiled (0x0045E200 exceeded the decompiler deadline; 0x004BADF0
+  is 16 KB).  Only 0x004B5230 and 0x004B13B0 were read in full.
+
+
+================================================================================
+9.  ADDRESS INDEX
+================================================================================
+  0x074F8668           g_MobSlotTable[100]  (memset args at 0x0045BD17)
+  0x074F866C           g_MobSlotTable[1]    (read at 0x004D0C0B, 0x004D1851)
+  0x08C7649C           g_KhepraMobIndex     (written 0x00457FB6)
+  0x08C761C4           g_TowerMobIndex      (written 0x00458070, 0x004B63xx)
+  0x08C761C0           tower-event phase (0, 1, 2)     - consumer 0x004B5230
+  0x08C75F58           global event flag (unrelated to this table; see the
+                       companion documents)
+
+  0x004DB410           RegisterMobSlot(slot, mobIndex)     76 bytes
+  0x004DB470           UnregisterMobSlot(mobIndex)        120 bytes
+  0x004579A0           CreateMob(spawnId, x, y)         7,863 bytes
+                        registration block 0x00457F89-0x004580EA
+                        GenerateIndex store      0x00458386
+                        prototype live counter   0x00459838
+  0x004B8DC0           DeleteMob(mobIndex, mode)        1,380 bytes
+                        unregister call          0x004B92BC
+  0x00417EF0           CMob::GetKhepraLive()  (thiscall, 45 bytes,
+                        `return *(int*)(this+0x634)`)
+  0x004D0A70           timer mob loops (loop 2 skip, loop 3 slot walk)
+  0x004D15D0           battle step (slot-1 special case)
+  0x004B5230           tower-event state machine (spawns slot 7)
+  0x004B13B0           "sys,khepra hp data" reporter
+
+  CMob members involved
+    +0x638  unk_1FDF2D8   slot number (0 = unregistered)      CMob 1592
+    +0x634  KhepraLive    getter target at 0x00417EF0          CMob 1588
+                        (0x00417EF0 reads +0x634; the register code writes
+                         +0x1FDF2D4, i.e. 0x634 - same member, the map's
+                         byte offset 1588 = 0x634)
+    +0x5DC  GenerateIndex spawnId of the mob                  CMob 1500
+    +0x698  unk_1FDF338   set to 60 for slot 10               CMob 1688
+    +0x640  unk_1FDF2E0   bumped by the tower event           CMob 1600
+
+
+================================================================================
+APPENDIX A - verbatim Ghidra output for the pieces quoted above
+================================================================================
+A.1  0x004DB410  RegisterMobSlot            (evidence ev_2a78fac4...)
+
+void FUN_004db410(int param_1,int param_2)
+{
+  int iVar1;
+  undefined4 *puVar2;
+  undefined4 local_44 [16];
+
+  puVar2 = local_44;
+  for (iVar1 = 0x10; iVar1 != 0; iVar1 = iVar1 + -1) {
+    *puVar2 = 0xcccccccc;
+    puVar2 = puVar2 + 1;
+  }
+  if ((-1 < param_1) && (param_1 < 100)) {
+    *(int *)(&DAT_074f8668 + param_1 * 4) = param_2;
+    *(int *)(&DAT_01fdf2d8 + param_2 * 0x6bc) = param_1;
+  }
+  return;
+}
+
+A.2  0x004DB470  UnregisterMobSlot          (evidence ev_8bff5775...)
+
+void FUN_004db470(int param_1)
+{
+  int iVar1;
+  undefined4 *puVar2;
+  undefined4 local_48 [17];
+
+  puVar2 = local_48;
+  for (iVar1 = 0x11; iVar1 != 0; iVar1 = iVar1 + -1) {
+    *puVar2 = 0xcccccccc;
+    puVar2 = puVar2 + 1;
+  }
+  if ((((999 < param_1) && (param_1 < 0x3200)) &&
+      (iVar1 = *(int *)(&DAT_01fdf2d8 + param_1 * 0x6bc), 0 < iVar1)) && (iVar1 < 100)) {
+    *(undefined4 *)(&DAT_074f8668 + iVar1 * 4) = 0;
+    *(undefined4 *)(&DAT_01fdf2d8 + param_1 * 0x6bc) = 0;
+  }
+  return;
+}
+
+A.3  registration block of 0x004579A0  (as printed by Ghidra, entity names
+     unchanged; `local_10` = spawnId, `local_34` = new pMob index)
+
+          if (local_10 == 0x18c) {
+            thunk_FUN_004db410(1,local_34);
+            *(undefined4 *)(&DAT_01fdf2d4 + local_34 * 0x6bc) = 1;
+            DAT_08c7649c = local_34;
+          }
+          else if (local_10 == 0x16a6) {
+            thunk_FUN_004db410(2,local_34);
+          }
+          else if ((local_10 < 0x1745) || (0x174c < param_1)) {
+            if (local_10 == 0x1653) {
+              thunk_FUN_004db410(4,local_34);
+            }
+            else if (local_10 == 0x1654) {
+              thunk_FUN_004db410(5,local_34);
+            }
+            else if (local_10 == 0x1655) {
+              thunk_FUN_004db410(6,local_34);
+            }
+            else if (local_10 == 0x437) {
+              thunk_FUN_004db410(7,local_34);
+              DAT_08c761c4 = local_34;
+            }
+            else if (local_10 == 0x9a) {
+              thunk_FUN_004db410(8,local_34);
+            }
+            else if (local_10 == 0x9b) {
+              thunk_FUN_004db410(9,local_34);
+            }
+            else if (local_10 == 0x9c) {
+              thunk_FUN_004db410(10,local_34);
+              *(undefined4 *)(&DAT_01fdf338 + local_34 * 0x6bc) = 0x3c;
+            }
+            else if (local_10 == 0x9f) {
+              thunk_FUN_004db410(0xb,local_34);
+            }
+          }
+          else {
+            thunk_FUN_004db410(3,local_34);
+          }
+
+A.4  0x004B13B0  Khepra reporter (excerpt)
+
+  if (((DAT_005a11f0 != DAT_00aacd38) &&
+      (DAT_005a11f0 = DAT_00aacd38, *(int *)(&DAT_01fdf1d4 + DAT_08c7649c * 0x6bc) != 0)) &&
+     (DAT_08c7649c != 0)) {
+    local_c = *(int *)(&DAT_01fdf2e8 + DAT_08c7649c * 0x6bc);
+    iVar3 = thunk_FUN_00417ef0();
+    if ((iVar3 != 0) && (0 < local_c)) {
+      FUN_004e3f40(&DAT_0882f518,"sys,khepra hp data %d : %u",DAT_08c7649c,local_c);
+      thunk_FUN_004b7b00(&DAT_0882f518,"-system",0);
+    }
+  }
+
+A.5  0x004B8DC0  DeleteMob, around the unregister call
+
+        local_78 = *(int *)(&DAT_01fdf27c + param_1 * 0x6bc);      /* GenerateIndex */
+        if ((((999 < param_1) && (-1 < local_78)) && (local_78 < 7000)) &&
+           (*(int *)(&DAT_00bdeaac + local_78 * 0xbb0) =
+                 *(int *)(&DAT_00bdeaac + local_78 * 0xbb0) + -1,
+           *(int *)(&DAT_00bdeaac + local_78 * 0xbb0) < 0)) {
+          *(undefined4 *)(&DAT_00bdeaac + local_78 * 0xbb0) = 0;
+        }
+        iVar1 = thunk_FUN_00417ef0();
+        if (iVar1 != 0) {
+          FUN_004e3f40(&DAT_0882f518,"sys,khepra delete type : %d, %d",param_2,local_78);
+          thunk_FUN_004b7b00(&DAT_0882f518,"-system",0);
+        }
+        thunk_FUN_004db470(param_1);
+        *(undefined4 *)(&DAT_01fdf1d4 + param_1 * 0x6bc) = 0;
+        ...
+
+================================================================================
+APPENDIX B - raw address -> CMob member map used here
+================================================================================
+  raw address (i = 0)      offset   member
+  ----------------------   ------   -------------------------------------------
+  0x01FDF1D4               +0x534   Mode                 (CMob 1332)
+  0x01FDF154               +0x4B4   Affect[]             (CMob 1204)
+  0x01FDF27C               +0x5DC   GenerateIndex        (CMob 1500)
+  0x01FDF2D4               +0x634   KhepraLive           (CMob 1588)
+  0x01FDF2D8               +0x638   unk_1FDF2D8  (slot)  (CMob 1592)
+  0x01FDF2E0               +0x640   unk_1FDF2E0          (CMob 1600)
+  0x01FDF2E8               +0x648   CountHpDamage        (CMob 1608)
+  0x01FDF318               +0x678   ServerTowerId        (CMob 1656)
+  0x01FDF338               +0x698   unk_1FDF338          (CMob 1688)
+================================================================================

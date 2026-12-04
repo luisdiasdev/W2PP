@@ -1,0 +1,524 @@
+================================================================================
+TMSRV.exe  -  0x004D0A70  (mob loops of the 1-second timer)
+Decompiled / annotated C reconstruction  -  caller of 0x004D15D0
+================================================================================
+Target game ............. With Your Destiny (WYD) game server (TMSRV.exe).
+                          NOT Mu Online.  The in-tree C++ sources share shape and
+                          some identifiers with MU-family emulators, but the game,
+                          tables and protocol are WYD.
+
+Artifact analysed ....... binaries/TMSRV.exe  (analysed copy: C:\temp\rea_tmsrv\TMSRV.exe)
+SHA-256 ................. e94e90b501259d34992c2a6218c1639204ce0a44a9c538cac2635c2648dabf72
+Size .................... 2,023,493 bytes   PE32 / i386   (image base 0x00400000)
+Tool .................... Ghidra 12.1.3 through REA, read-only Windows P0 profile
+Function body ........... 0x004D0A70 - 0x004D0D89  (794 bytes, 44 basic blocks,
+                          contiguous, RET at 0x004D0D89)
+Ghidra symbol ........... FUN_004d0a70   (image is stripped: no symbols, no PDB)
+Signature ............... void FUN_004d0a70(void)   - __cdecl, no arguments
+Companion document ...... MobProcessSecTimer_0x004D15D0.txt  (the per-mob
+                          battle step this function calls twice)
+
+Evidence IDs
+  procedure_info(0x004D0A70)       ev_3229ed5670afcf1b9ac0fac6bc344da1...
+  procedure_pseudo_code(0x004D0A70) ev_702e1853ee57e4092f2fbdb2038d0f855a...
+  procedure_info(0x004D0E50)       ev_fe964d8b3e3c624becad8091ebfd3492...
+  procedure_pseudo_code(0x004D1F10) ev_a7dbaf0b1b28cb1b7c280858b72fb8bd0...
+  The parent function 0x004AF390 was only inspected (no dossier kept).
+Reference used for names  Code/TMSrv/ProcessSecMinTimer.cpp + CMob.cpp.
+                          Anything taken from there is marked [OLD-SRC].
+                          Everything else was read from the disassembly.
+
+
+================================================================================
+0.  METHOD / SCOPE
+================================================================================
+* Full disassembly (about 300 instructions) + Ghidra decompilation, then a hand
+  reconstruction.  Every constant, comparison direction and call argument below
+  was read back from the listing (addresses are quoted so it can be re-checked).
+* Static analysis only; nothing was executed.
+* Compiler artefacts in this body (present in every function of this build):
+    - 0x004D0A79-0x004D0A86 : 0x58-byte frame pre-filled with 0xCCCCCCCC
+    - 0x004D0D7F-0x004D0D89 : `CMP EBP,ESP ; CALL 0x004E46A0` (__chkesp) and a
+      store of 0x004D0D86 into [EBP-4] (exception state).  Ghidra shows this as
+      `local_8 = 0x4d0d86; __chkesp(); return;` - ignore it.
+  They are omitted from the reconstruction.
+
+
+================================================================================
+1.  WHERE THIS FUNCTION SITS
+================================================================================
+    FUN_004af390      1-second timer body (6,570 bytes / 262 blocks; reads and
+                      increments the global SecCounter at 0x08C7632C - confirmed
+                      at 0x004AF75E/0x004AF767 "MOV/read-modify-write 0x08C7632C"
+                      and 0x004AF941, 0x004B08F6 "re-read")
+        |
+        +-- (one call, 0x004B08F1, through thunk 0x004019C9)
+        v
+    FUN_004d0a70      THIS FUNCTION - the mob part of the second
+        |             (it walks pMob[] from index 1000 upwards: MAX_USER = 1000,
+        |              MAX_MOB = 0x3200 = 12800 in this build)
+        |
+        +-- loop 1  -> 0x004D0E50  (i, phase, bank)   "standing-by" mob processor
+        +-- loop 2  -> 0x004D15D0  (i, SecCounter%4)  battle step   [Mob...15D0.txt]
+        +-- loop 3  -> 0x004D15D0  (i, SecCounter%2)  battle step   (same function)
+        +-- loop 4  -> 0x004D1F10  (i, x, y, 1)       deferred-attack resolution
+
+All four loops are plain array walks over the same global mob array; this
+function is the "mob" half of the 1-second timer (the user half lives elsewhere
+in FUN_004af390).
+
+Callees of record (REA procedure_callees): 0x004013C0 (thunk -> 0x004D15D0),
+0x004018AC (thunk -> 0x004D1F10), 0x00401C85 (thunk -> 0x004D0E50),
+0x004E46A0 (__chkesp).
+
+
+================================================================================
+2.  GLOBAL STATE
+================================================================================
+pMob[i] = 0x01FDECA0 + i * 0x6BC        (element size 1724 bytes, same as in the
+                                         companion document)
+
+  0x08C7632C  int   SecCounter (the 1-second tick counter)
+  0x074F8668  int[100] g_MobSlotTable  (slot -> mob index; zeroed at start-up by
+                   `memset(&DAT_074f8668,0,400)` in 0x0045BB40; filled by
+                   0x004DB410(slot, mobIndex) which also writes the slot number
+                   into pMob[mobIndex].unk_1FDF2D8 [+0x638])
+  0x074F866C  int   g_MobSlotTable[1] (the literal address, see the companion doc)
+  0x08C75F58  int   global event/feature flag - see section 4.1 (its only uses in
+                   the image are 0x42B1EE, 0x431148, 0x43114E, 0x4507A9,
+                   0x45086B, 0x4521B4, 0x4D0AF8 (this function) and 0x4D25B9)
+
+  CMob members used here.  Names are from the supplied 1:1 map
+  (docs/TMSRV_CMOB_FIELDS.txt / docs/TMSRV_STRUCT_MOB.txt); the [offset] in
+  brackets is the byte offset inside CMob, so the address of the member for
+  mob i is 0x01FDECA0 + i*0x6BC + offset.
+
+    SkillBonus      [+0x2E4] STRUCT_MOB member (byte 740).  This function does
+                            not touch it; 0x004D1F10 reads its HIGH byte as a
+                            delay in ticks and 0x004D1E20 compares its LOW byte
+                            with rand()%100 (see 4.4) - i.e. for mobs these
+                            STRUCT_MOB slots carry the mob's attack parameters.
+    Mode            [+0x534] 4 = peace / standing-by, 5 = combat (CMob 1332)
+    QuestFlag       [+0x62C] STRUCT_MOB member (byte 1580).  0x004D0E50
+                            validates it as 0 < v < 0x2D and uses it as a table
+                            index (loop 1)
+    unk_1FDF2D8     [+0x638] CMob 1592, marked `unk` in the map.  This function
+                            tests it as "registered in the slot table"; the
+                            writer 0x004DB410 stores the slot number here.
+    ItemUser        [+0x664] CMob 1636 - a mob/user index (0 or 1..999 in
+                            practice).  Written by 0x004D2250 (close attack).
+    ItemSummoner    [+0x668] CMob 1640 - written as 3 by 0x004D2250, used here
+                            as a countdown (the map's name suggests it was meant
+                            as "summoner of the item", the binary uses it as a
+                            timer - both roles are documented below).
+    unk_1FDF33C     [+0x69C] CMob 1692 ("Possivelmente um Count").  Proven here
+                            to be the deferred-attack countdown (0 = idle,
+                            1..0x64 = active).
+    unk_1FDF340     [+0x6A0] CMob 1696 ("Possivelmente uma PosX") - deferred
+                            attack position X
+    unk_1FDF344     [+0x6A4] CMob 1700 ("Possivelmente uma PosY") - deferred
+                            attack position Y
+
+
+================================================================================
+3.  RECONSTRUCTED C
+================================================================================
+Non-obvious constants are annotated with the address they come from.
+
+--------------------------------------------------------------------------------
+void sub_4D0A70(void)
+{
+    int phase, tmp, window, bank;   /* [EBP-0x04] .. [EBP-0x10] */
+    int i;                          /* [EBP-0x14] */
+    int idx;                        /* [EBP-0x18] */
+    int slot;                       /* reuses [EBP-0x14] in loop 3 (see note) */
+
+    /* ---------------------------------------------------------------- *
+     * 0x004D0A88-0x004D0AD2 : stagger values, all derived from SecCounter
+     * ---------------------------------------------------------------- */
+    phase  = g_SecCounter % 6;                       /* 0x004D0A94 DIV 6   */
+    window = (g_SecCounter / 6) % 0x40;              /* 0x004D0AAE DIV 0x40 */
+    tmp    = window % 16;       /* 0x004D0AB6 AND 0x8000000F + sign fixup,
+                                   i.e. a signed "% 16" on a value 0..63  */
+    bank   = window / 16;       /* 0x004D0AC6-0x004D0ACF  CDQ/AND 0xF/SAR 4 */
+
+    /* ================================================================ *
+     * LOOP 1 - mobs in "peace / standing-by" mode, one sixth per second
+     * ================================================================ */
+    for (i = phase + 1000; i < 0x3200; i += 6)       /* 0x004D0AD5-0x004D0AF2 */
+    {
+        /* --- 4.1  ItemUser/ItemSummoner countdown (only while the flag is on) */
+        if (g_EventFlag /*0x08C75F58*/ != 0)                       /* 0x004D0AF8 */
+        {
+            if ((int)pMob[i].ItemUser > 0)                      /* 0x004D0B0A */
+            {
+                if ((int)pMob[i].ItemSummoner > 0)                  /* 0x004D0B1C */
+                {
+                    pMob[i].ItemSummoner -= 1;                      /* 0x004D0B40 */
+                    if (pMob[i].ItemSummoner <= 0)                  /* 0x004D0B4F */
+                    {
+                        pMob[i].ItemUser = 0;                   /* 0x004D0B61 */
+                        pMob[i].ItemSummoner = 0;                   /* 0x004D0B74 */
+                    }
+                }
+            }
+        }
+
+        /* --- the standing-by processor, skipped while an attack is pending */
+        if (pMob[i].Mode == 4)                                     /* 0x004D0B87 */
+        {
+            if ((unsigned)pMob[i].unk_1FDF33C == 0)                /* 0x004D0B9E */
+                sub_004D0E50(i, tmp, bank);                        /* 0x004D0BB8 */
+        }
+    }
+
+    /* ================================================================ *
+     * LOOP 2 - combat mobs that are NOT registered in the slot table
+     *          (plus the one special mob in slot 1), one quarter per second
+     * ================================================================ */
+    phase = g_SecCounter % 4;                        /* 0x004D0BD1 DIV 4 */
+    for (i = phase + 1000; i < 0x3200; i += 4)       /* 0x004D0BD9-0x004D0BF4 */
+    {
+        if (pMob[i].unk_1FDF2D8 != 0)                 /* 0x004D0BFF */
+        {
+            if (i != g_MobSlotTable[1])               /* 0x004D0C0B */
+                continue;
+        }
+        if (pMob[i].Mode != 5)                        /* 0x004D0C1E */
+            continue;
+
+        sub_004D15D0(i, phase);                       /* 0x004D0C31 */
+    }
+
+    /* ================================================================ *
+     * LOOP 3 - combat mobs registered in the slot table, one half per second
+     *          (the table walk is over SLOTS, not over mob indices)
+     * ================================================================ */
+    phase = g_SecCounter % 2;                        /* 0x004D0C47 DIV 2 */
+    for (i = phase + 1; i < 100; i += 2)             /* 0x004D0C4C-0x004D0C64 */
+    {
+        idx = g_MobSlotTable[i];                      /* 0x004D0C69 */
+
+        if (pMob[idx].Mode != 5)                      /* 0x004D0C7C  (see 5.2) */
+            continue;
+
+        if (g_MobSlotTable[i] == 0)                   /* 0x004D0C8A */
+            break;
+
+        sub_004D15D0(idx, phase);                     /* 0x004D0C9E */
+    }
+
+    /* ================================================================ *
+     * LOOP 4 - resolve deferred attacks (every second, whole mob array)
+     * ================================================================ */
+    phase = g_SecCounter % 1;                        /* 0x004D0CAF DIV 1 - see 5.1 */
+    for (i = phase + 1000; i < 0x3200; i++)          /* 0x004D0CB9-0x004D0CD7 */
+    {
+        if (i < 0x3200)                              /* 0x004D0CDD duplicate guard */
+        {
+            if (pMob[i].unk_1FDF33C == 0)                    /* 0x004D0CF4 */
+                continue;
+            if ((unsigned)pMob[i].unk_1FDF33C > 0x64)        /* 0x004D0D06 */
+                continue;
+            if (pMob[i].Mode == 0)                           /* 0x004D0D1A */
+                continue;
+
+            sub_004D1F10(i, pMob[i].unk_1FDF340,             /* 0x004D0D4B */
+                            pMob[i].unk_1FDF344, 1);
+
+            pMob[i].unk_1FDF33C -= 1;                        /* 0x004D0D6E */
+        }
+    }
+}
+
+
+================================================================================
+4.  WHAT EACH LOOP DOES
+================================================================================
+4.1  Loop 1 - peace mobs + the ItemUser/ItemSummoner timer
+----------------------------------------------------------
+`g_EventFlag` (0x08C75F58) gates a per-mob pair:
+    ItemUser     [+0x664] a mob/user index (0x0042B1D0 validates `0 < v &&
+                          v < 1000`, i.e. a *user* slot, and compares it with
+                          the mob's current target / with pMob[..].Summoner),
+    ItemSummoner [+0x668] used by this loop purely as a small countdown (0..3).
+Producer: 0x004D2250 (the close-attack routine) does, when the flag is set and
+the attacker condition holds (attacker Clan == 4, attacker is a summon of a user
+slot 1..999 whose per-user record passes a test, target is a mob):
+        pMob[target].ItemUser     = attackerSummonerSlot;
+        pMob[target].ItemSummoner = 3;
+(0x004D25B9-0x004D25F4).  Consumers: this loop (decrement by 1 every 6 seconds,
+clear both at <= 0) and 0x0042B1D0 (an item-use path that takes a different
+branch while ItemUser/ItemSummoner are live).  Interpretation of the game
+concept is inferred, not proven; the map's field names suggest "item-summoned
+mob remembers its owner for a few ticks".  All of it is inert while
+0x08C75F58 == 0.
+
+Then, for every mob in Mode 4 ("peace" / standing by) with no pending attack,
+0x004D0E50(i, tmp, bank) runs the standing-by processor:
+    * HP == 0                         -> log "err,standingby processer delete hp
+                                         zero mob %d %s" + DeleteMob(i,1)
+    * QuestFlag [+0x62C] in 1..0x2C   -> with tmp==0, play the entry indexed by
+                                         QuestFlag from the table at
+                                         &DAT_00baf9ac + bank*0x60 + QuestFlag*
+                                         0xDDC (via 0x0044BC50)
+    * 0x004AC330(i)                   -> the same periodic (8 s) mob tick that
+                                         0x004D15D0 calls
+    * flags = 0x004171F0()            -> thiscall, i.e. a CMob method.  Its result
+      is dispatched exactly like CMob::StandingByProcessor() [OLD-SRC]:
+          0x10000000 -> treat low 28 bits as an enemy: 0x004BA980(i,enemy) then
+                        add that enemy to i's (and its leader's) PartyList[]
+          1          -> walk packet (GetAction+BASE_GetSpeed+GridMulticast)
+          0x10       -> animation from table &DAT_00bdeb08[dir*0x50 + sub*0xBB0]
+          0x100      -> DeleteMob(i, 3)
+          0x1000     -> 0x0041ABC0(this) then walk packet
+          2          -> DoTeleport(i, NextX, NextY, 0)
+      So 0x004171F0 = CMob::StandingByProcessor() (identification by matching
+      return-value set + dispatch shape, same technique used for BattleProcessor).
+
+The two extra arguments are a scheduler: tmp = (SecCounter/6) % 16 and
+bank = ((SecCounter/6) % 64) / 16 in 0..3.  0x004D0E50 only acts on tmp == 0,
+so each peace mob plays its animation once per 16*6 = 96 seconds, rotating
+through 4 animation banks.  This is a pure cosmetic/idle animation scheduler.
+
+4.2  Loop 2 - the ordinary combat walk
+--------------------------------------
+Every 4th of a second, one quarter of the mob array (i % 4 == SecCounter % 4) is
+visited.  A mob is skipped if it is registered in the slot table
+(unk_1FDF2D8 [+0x638] != 0),
+except for the single mob stored in g_MobSlotTable[1] (0x074F866C) which is
+processed here as well.  Mobs in Mode 5 (combat) are handed to 0x004D15D0.
+
+4.3  Loop 3 - registered (summoned/event) combat mobs
+------------------------------------------------------
+Walks the *slot table* itself, odd/even halves alternating with SecCounter%2
+(so each slot is visited once every 2 seconds), dereferences the mob index and
+calls the same battle step 0x004D15D0.  This is how mobs that are excluded from
+loop 2 (unk_1FDF2D8 != 0) still get their battle update.
+
+4.4  Loop 4 - deferred attacks
+-------------------------------
+Every second the whole mob array is scanned for a live "pending attack":
+    unk_1FDF33C in 1..0x64, Mode != 0
+and 0x004D1F10(i, unk_1FDF340, unk_1FDF344, 1) is executed, then the countdown is
+decremented.  The producer 0x004D1F10 itself sets these fields when called with
+flag == 0:
+        delay = ((s16)pMob[i].MOB.SkillBonus) >> 8;   /* 0x004D1F10 */
+        if (flag == 0 && delay != 0 && delay < 0x65) {
+            pMob[i].unk_1FDF33C = delay;
+            pMob[i].unk_1FDF340 = x;
+            pMob[i].unk_1FDF344 = y;
+        }
+So unk_1FDF33C is a wind-up timer: the mob announces an attack (packet 0x14/0x367,
+area list, can kill 0-HP mobs) and the damage/effect is re-executed with flag 1
+once per second until the timer runs out.  This also explains the guard at the
+top of the battle step (0x004D15D0: `if (unk_1FDF33C != 0) return;`) - a mob
+with a pending attack does not start a new one.
+
+
+================================================================================
+5.  ODDITIES FOUND IN THE BINARY (preserved on purpose)
+================================================================================
+5.1  `SecCounter % 1` - loop 4 really divides by 1.
+     At 0x004D0CAF: `MOV ECX,1 ; DIV ECX`, then EDX (= 0) is stored into the
+     phase variable and added to 1000.  The compiler only emits a DIV when the
+     original source contained a division/modulo, so the 2015 source literally
+     wrote something like `for (i = SecCounter % 1 + MAX_USER; ...)`.  It is
+     always 0, i.e. dead code in the original, not a decompiler artefact
+     (Ghidra prints it faithfully as `local_8 = DAT_08c7632c % 1`).
+
+5.2  Loop 3 dereferences pMob[0] when a table slot is empty.
+     The order is: `idx = table[slot]; if (pMob[idx].Mode != 5) continue;
+     if (table[slot] == 0) break;`  - the zero test comes *after* the Mode test,
+     so an empty slot reads pMob[0].Mode (index 0 = a valid array element, just
+     not a mob).  If pMob[0].Mode happens to be 5 the loop breaks one iteration
+     later than intended; otherwise it just continues.  A latent ordering bug in
+     the original source, harmless in practice.
+
+5.3  Loop 4 has the loop bound twice (`i < 0x3200` at 0x004D0CD0 and again at
+     0x004D0CDD); the second test is the source's own duplicate condition.
+
+5.4  Loop 1's countdown block is compiled with signed compares (`JLE`/`JG`) while
+     the unk_1FDF33C guard uses unsigned compares (`JBE`); the reconstruction above
+     keeps both kinds where they occur.
+
+5.5  Ghidra reports "Removing unreachable block (ram,0x004d0abe)" - that is the
+     0x004D0AB3-0x004D0AC2 sign-fixup sequence of the signed `% 16` (loop 1's
+     `tmp`).  It is reachable only for negative inputs, which cannot occur here,
+     so nothing is missing from the reconstruction.
+
+
+================================================================================
+6.  DIFFERENCES vs Code/TMSrv/ProcessSecMinTimer.cpp  [OLD-SRC]
+================================================================================
+The newer C++ timer keeps all of this inline inside ProcessSecTimer() and has
+been restructured.  Concrete deltas observed in the binary:
+
+1. Two separate battle loops (loop 2 over the array, loop 3 over the slot table)
+   exists here; the newer source has a single mob loop.
+2. The peace-mode processor is a separate function (0x004D0E50) driven by a
+   %6-stride loop and by CMob::StandingByProcessor() (0x004171F0); in the newer
+   source that logic lives in CMob::StandingByProcessor() called from a
+   different place (ProcessSecMinTimer.cpp:1354 area uses its flags).
+3. The deferred-attack machinery (unk_1FDF33C/340/344, loop 4, 0x004D1F10 with
+   an explicit re-entry flag) has no counterpart in the newer source, which
+   attacks immediately.
+4. The ItemUser/ItemSummoner pair (+0x664/+0x668) and the global flag 0x08C75F58 are not
+   present in the newer source at all.
+5. The slot table g_MobSlotTable / unk_1FDF2D8 registration is likewise absent from
+   the newer source; there the mob loops simply run over the whole array.
+
+This all points the same way: the 2015 build is the *original* C-style WYD
+server, and Code/TMSrv is a later C++ rewrite that dropped or moved these
+mechanics.
+
+
+================================================================================
+7.  OPEN QUESTIONS
+================================================================================
+* g_EventFlag (0x08C75F58): what enables it, and what the feature is.  It is
+  set/read by start-up code via 0x0044F3F0 / 0x00451400 and read by the item-use
+  path 0x0042B1D0 and the attack path 0x004D2250.  Its name is unknown.
+* Absolute meaning of the ItemUser/ItemSummoner pair (+0x664/+0x668).  The
+  producer/consumer behaviour is documented above; the game concept is inferred.
+  Note also that the map names the pair after "item + summoner" while the binary
+  uses ItemSummoner as a 3-tick countdown - the original intent is not proven.
+* QuestFlag (+0x62C, STRUCT_MOB byte 1580) is used here as an index into the
+  animation/quest table at 0x00BAF9AC (4 banks x 0x60 header, records of 0xDDC
+  bytes); that table and 0x00BDEB08 are only identified by their use.
+* 0x004D0E50 / 0x004D1F10 / 0x004D2250 original function names are not
+  recoverable (stripped image); the names used here are descriptive.
+* The parent FUN_004AF390 was only spot-checked (SecCounter handling, the call to
+  this function, and the fact that it is the biggest function referencing
+  SecCounter).  A full decompilation of the 6.5 KB ProcessSecTimer body was NOT
+  done as part of this document.
+
+
+================================================================================
+APPENDIX A - Ghidra pseudocode verbatim
+(evidence ev_702e1853ee57e4092f2fbdb2038d0f855a9d180677fc0b2e23cb201d0f7ce218)
+================================================================================
+/* WARNING: Removing unreachable block (ram,0x004d0abe) */
+
+void FUN_004d0a70(void)
+
+{
+  int iVar1;
+  undefined4 *puVar2;
+  undefined4 local_5c [16];
+  int local_1c;
+  int local_18;
+  int local_14;
+  uint local_10;
+  uint local_c;
+  uint local_8;
+
+  puVar2 = local_5c;
+  for (iVar1 = 0x16; iVar1 != 0; iVar1 = iVar1 + -1) {
+    *puVar2 = 0xcccccccc;
+    puVar2 = puVar2 + 1;
+  }
+  local_8 = DAT_08c7632c % 6;
+  local_c = (uint)(((ulonglong)DAT_08c7632c / 6) % 0x40);
+  local_10 = local_c & 0x8000000f;
+  local_14 = (int)local_c >> 4;
+  for (local_18 = local_8 + 1000; local_18 < 0x3200; local_18 = local_18 + 6) {
+    if ((((DAT_08c75f58 != 0) && (0 < *(int *)(&DAT_01fdf304 + local_18 * 0x6bc))) &&
+        (0 < *(int *)(&DAT_01fdf308 + local_18 * 0x6bc))) &&
+       (*(int *)(&DAT_01fdf308 + local_18 * 0x6bc) = *(int *)(&DAT_01fdf308 + local_18 * 0x6bc) + -1
+       , *(int *)(&DAT_01fdf308 + local_18 * 0x6bc) < 1)) {
+      *(undefined4 *)(&DAT_01fdf304 + local_18 * 0x6bc) = 0;
+      *(undefined4 *)(&DAT_01fdf308 + local_18 * 0x6bc) = 0;
+    }
+    if ((*(int *)(&DAT_01fdf1d4 + local_18 * 0x6bc) == 4) &&
+       (*(int *)(&DAT_01fdf33c + local_18 * 0x6bc) == 0)) {
+      thunk_FUN_004d0e50(local_18,local_10,local_14);
+    }
+  }
+  local_8 = DAT_08c7632c % 4;
+  for (local_18 = local_8 + 1000; local_18 < 0x3200; local_18 = local_18 + 4) {
+    if (((*(int *)(&DAT_01fdf2d8 + local_18 * 0x6bc) == 0) || (local_18 == DAT_074f866c)) &&
+       (*(int *)(&DAT_01fdf1d4 + local_18 * 0x6bc) == 5)) {
+      thunk_FUN_004d15d0(local_18,local_8);
+    }
+  }
+  local_8 = DAT_08c7632c % 2;
+  for (local_18 = local_8 + 1; local_18 < 100; local_18 = local_18 + 2) {
+    local_1c = *(int *)(&DAT_074f8668 + local_18 * 4);
+    if (*(int *)(&DAT_01fdf1d4 + local_1c * 0x6bc) == 5) {
+      if (*(int *)(&DAT_074f8668 + local_18 * 4) == 0) break;
+      thunk_FUN_004d15d0(local_1c,local_8);
+    }
+  }
+  local_8 = 0;
+  for (local_18 = 1000; (local_18 < 0x3200 && (local_18 < 0x3200)); local_18 = local_18 + 1) {
+    if (((*(int *)(&DAT_01fdf33c + local_18 * 0x6bc) != 0) &&
+        (*(uint *)(&DAT_01fdf33c + local_18 * 0x6bc) < 0x65)) &&
+       (*(int *)(&DAT_01fdf1d4 + local_18 * 0x6bc) != 0)) {
+      thunk_FUN_004d1f10(local_18,*(undefined4 *)(&DAT_01fdf340 + local_18 * 0x6bc),
+                         *(undefined4 *)(&DAT_01fdf344 + local_18 * 0x6bc),1);
+      *(int *)(&DAT_01fdf33c + local_18 * 0x6bc) = *(int *)(&DAT_01fdf33c + local_18 * 0x6bc) + -1;
+    }
+  }
+  local_8 = 0x4d0d86;
+  __chkesp();
+  return;
+}
+
+Note: Ghidra renders the two unsigned DIV chains of loop 1's scheduler as a
+64-bit `(ulonglong)` division and prints the `% 16` as a raw `AND 0x8000000f`;
+the disassembly (0x004D0A88-0x004D0AD2) is a pair of plain 32-bit unsigned
+divisions.  Section 3 gives the correct reading.
+
+
+================================================================================
+APPENDIX B - instruction index
+================================================================================
+0x004D0A70  prologue, 0x58-byte 0xCC-filled frame
+0x004D0A88  phase  = SecCounter % 6            (DIV 6, remainder -> [EBP-4])
+0x004D0A99  window = (SecCounter / 6) % 0x40   (two DIVs -> [EBP-8])
+0x004D0AB3  tmp    = window % 16               (AND 0x8000000F + sign fixup)
+0x004D0AC6  bank   = window / 16               (CDQ / AND 0xF / SAR 4)
+0x004D0AD5  loop 1 init: i = phase + 1000, step 6, bound 0x3200
+0x004D0AF8  event flag test      0x004D0B0A marker > 0     0x004D0B1C countdown > 0
+0x004D0B40  countdown -= 1       0x004D0B4F countdown <= 0 0x004D0B61/0x004D0B74 clear both
+0x004D0B87  Mode == 4 test       0x004D0B9E unk_1FDF33C == 0 (unsigned)
+0x004D0BB8  call 0x004D0E50 (thunk 0x00401C85)  args (i, tmp, bank)
+0x004D0BD1  phase = SecCounter % 4 ; loop 2 init (step 4)
+0x004D0BFF  unk_1FDF2D8 != 0     0x004D0C0B compare with g_MobSlotTable[1]
+0x004D0C1E  Mode == 5 test       0x004D0C31 call 0x004D15D0(i, phase)
+0x004D0C47  phase = SecCounter % 2 ; loop 3 init (i = phase+1, step 2, bound 100)
+0x004D0C69  idx = g_MobSlotTable[i]   0x004D0C7C pMob[idx].Mode == 5
+0x004D0C8A  g_MobSlotTable[i] == 0 -> break   0x004D0C9E call 0x004D15D0(idx, phase)
+0x004D0CAF  phase = SecCounter % 1  (DIV 1)  0x004D0CB9 loop 4 init (step 1)
+0x004D0CDD  duplicate bound test
+0x004D0CF4  unk_1FDF33C == 0      0x004D0D06 unk_1FDF33C <= 0x64 (unsigned)
+0x004D0D1A  Mode != 0              0x004D0D4B call 0x004D1F10(i, unk_1FDF340, unk_1FDF344, 1)
+0x004D0D6E  unk_1FDF33C -= 1
+0x004D0D79  epilogue (__chkesp)
+================================================================================
+
+================================================================================
+APPENDIX C - address -> CMob member map used by this document
+================================================================================
+Appendix A (Ghidra output) and Appendix B (instruction index) still show raw
+addresses; this is the translation used in sections 2-5.
+Base: pMob[i] = 0x01FDECA0 + i * 0x6BC   (docs/TMSRV_CMOB_FIELDS.txt)
+
+  raw address (i = 0)      offset   member
+  ----------------------   ------   -------------------------------------------
+  0x01FDEF84               +0x2E4   MOB.SkillBonus       (STRUCT_MOB byte 740)
+  0x01FDF1D4               +0x534   Mode                 (CMob 1332)
+  0x01FDF2CC               +0x62C   MOB.QuestFlag        (STRUCT_MOB byte 1580)
+  0x01FDF2D8               +0x638   unk_1FDF2D8          (CMob 1592)
+  0x01FDF304               +0x664   ItemUser             (CMob 1636)
+  0x01FDF308               +0x668   ItemSummoner         (CMob 1640)
+  0x01FDF33C               +0x69C   unk_1FDF33C          (CMob 1692)
+  0x01FDF340               +0x6A0   unk_1FDF340          (CMob 1696)
+  0x01FDF344               +0x6A4   unk_1FDF344          (CMob 1700)
+
+Globals
+  0x08C7632C   SecCounter (int, 1 s tick)
+  0x074F8668   g_MobSlotTable[100] (int; element [1] = 0x074F866C)
+  0x08C75F58   event/feature flag (name unknown)
+================================================================================

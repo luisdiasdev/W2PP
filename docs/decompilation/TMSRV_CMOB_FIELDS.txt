@@ -1,0 +1,170 @@
+class CMob									// 1724 size original da CMob 7.56
+{
+public:										//O size original da STRUCT_MOB na TMSrv 7.56 é 756 bytes
+	STRUCT_MOB MOB;							//0 - 755		//1FDECA0 addr inicial da pMob na TMSrv 7.56		- CORRETO -		TMSrv 7.57 7D84AC0 - STRUCT_MOB 100% Mapeada
+
+	int Hold;								//756 -	759		//1FDEF94											- CORRETO -		TMSrv 7.57 7D84EC0 - 1024 - 1027 - 0x400
+
+	int ChatBlockTime;						//760 - 763		//1FDEF98											- CORRETO -		TMSrv 7.57 7D84EC4
+	int NightmareTicket;					//764 - 767		//1FDEF9C (escritura do pesadelo para celestial+)	- CORRETO -		TMSrv 7.57 
+
+	int Mileage;							//768 - 771		//1FDEFA0 addr da Mileage na TMSrv 7.56				- CORRETO -		TMSrv 7.57  //guarda a quantia de cash que tem na conta
+
+	int unk_1FDEFA4;						//772 - 775		//1FDEFA4															TMSrv 7.57 
+
+	int Fame;								//776 - 779		//1FDEFA8 addr da Fama na TMSrv 7.56				- CORRETO -		TMSrv 7.57 7D8514C
+	int KefraTicket;						//780 - 783		//1FDEFAC addr da KefraTicket na TMSrv 7.56			- CORRETO -		TMSrv 7.57 7D84ED8
+
+	int unk_1FDEFB0;						//784 - 787		//1FDEFB0 alguma coisa haver com a fada do vale						TMSrv 7.57 7D84EDC
+
+	STRUCT_AFFECT SaveAffect[MAX_AFFECT];	//788 - 915		//1FDEFB4 - é uma STRUCT_AFFECT e é usada na save and quit talvez para salvar os affects do celestial ou algo assim - addr 004B859D
+
+	char isChatBlock;						//916			//1FDF034 - 0 chat sem bloqueio - 1 chat bloqueado	- CORRETO -		TMSrv 7.57 7D84FE0 - 1312 - 0x520
+
+	char CristalQuest;						//917			//1FDF035											- CORRETO -		TMSrv 7.57 7D84FE1 - 1313 - 0x521 
+															//verificação do andamento da quest dos cristais chama a função 00414E70(CristalQuest, i) i = 0; i < 4; i++
+															//00414ED0 provavelmente a função que seta o uso do cristal										(1 << i) & CristalQuest
+															//(0: Não iniciou a quest - 1: usou o cristal Elime - 2: usou o cristal Silphed - 4: usou o cristal Thelion - 8: usou o cristal Noas)
+
+	char isArchBlockedLvl;					//918			//1FDF036											- CORRETO -		TMSrv 7.57 7D84FE2 - 1314 - 0x522
+	char ArchLvlandFuryStone;				//919			//1FDF037											- CORRETO -		TMSrv 7.57 7D84FE3 - 1315 - 0x523
+															//valor vai de 1 a 8 - lvl do arch quando o celestial foi criado ate o 5 + resets pedra da furia 6 a 8
+
+	char unk_1FDF038;						//920			//1FDF038 - relacionado a bloqueio de lvl
+	char isBlockedLvl;						//921			//1FDF039 - relacionado a bloqueio de lvl			- CORRETO -		TMSrv 7.57 7D84FE5 - 1317 - 0x525
+	char unk_1FDF03A;						//922			//1FDF03A - relacionado a bloqueio de lvl
+	char unk_1FDF03B;						//923			//1FDF03B - relacionado a bloqueio de lvl
+	char unk_1FDF03C;						//924			//1FDF03C - relacionado a bloqueio de lvl
+	char isHardCore;						//925			//1FDF03D - Relacionado ao Hardcore					- CORRETO -		TMSrv 7.57 7D84FE9 - 1321 - 0x529
+	char soulType;							//926			//1FDF03E - salva a config da Soul vai de 1 - 10	- CORRETO -		TMSrv 7.57 7D84FEA - 1322 - 0x52A
+
+	char isGodOrSub;						//927			//1FDF03F - celestial:0 sub:1						- CORRETO -		TMSrv 7.57 7D84FEB -
+
+	//size da Struct que salva as infos do celestial e do sub é 68 bytes na 756 e 96 bytes na 757+
+	STRUCT_SUBCLASSINFO saveSubClassInfo[2];//932 - 1067	//1FDF044 - Salva as Infos do Cele e do Sub			- CORRETO -		TMSrv 7.57 7D84FF0 - 
+    
+    int unk_1FDF0E0;						//1088 - 1091	//1FDF0E0											- CORRETO -		TMSrv 7.57 7D850C4 - 
+
+	STRUCT_AFFECT Affect[MAX_AFFECT];		//1204 - 1331	//1FDF154 addr da Affect na TMSrv 7.56				- CORRETO -		TMSrv 7.57 7D85148 - 1672 - 1927 - 0x688
+
+	//Originalmente na TMSrv 7.56 tem 1332 bytes antes da variavel Mode ou seja do 0 ao 1331 - TMSrv 7.57 tem 2084 bytes antes da variavel Mode ou seja do 0 ao 2083
+	
+	int Mode;								//1332 - 1335	//1FDF1D4 addr da Mode na TMSrv1.7					- CORRETO -		TMSrv 7.57 7D852E4 - 2084 - 2087 - 0x824
+	int Leader;								//1336 - 1339	//1FDF1D8 addr da Leader na TMSrv1.7				- CORRETO -		TMSrv 7.57 7D852E8 - 2088 - 2091 - 0x828
+
+    int Formation;							//1340 - 1343	//1FDF1DC addr da Formation na TMSrv1.7				- CORRETO -		TMSrv 7.57 7D852EC - 2092 - 2095 - 0x82C
+	int RouteType;							//1344 - 1347	//1FDF1E0 addr da RouteType na TMSrv1.7				- CORRETO -		TMSrv 7.57 7D852F0 - 2096 - 2099 - 0x830
+	int LastX;								//1348 - 1351	//1FDF1E4 addr da LastX na TMSrv1.7					- CORRETO -		TMSrv 7.57 7D852F4 - 2100 - 2103 - 0x834
+	int LastY;								//1352 - 1355	//1FDF1E8 addr da LastY na TMSrv1.7					- CORRETO -		TMSrv 7.57 7D852F8 - 2104 - 2107 - 0x838
+	int LastTime;							//1356 - 1359	//1FDF1EC addr da LastTime na TMSrv1.7				- CORRETO -		TMSrv 7.57 7D852FC - 2108 - 2111 - 0x83C
+	int LastSpeed;							//1360 - 1363	//1FDF1F0 addr da LastSpeed na TMSrv1.7				- CORRETO -		TMSrv 7.57 7D85300 - 2112 - 2115 - 0x840
+
+	int TargetX;							//1364 - 1367	//1FDF1F4 addr da targetX na TMSrv1.7				- CORRETO -		TMSrv 7.57 7D85304 - 2116 - 2119 - 0x844
+	int TargetY;							//1368 - 1371	//1FDF1F8 addr da TargetY na TMSrv1.7				- CORRETO -		TMSrv 7.57 7D85308 - 2120 - 2123 - 0x848
+
+	int NextX;								//1372 - 1375	//1FDF1FC addr da NextX na TMSrv1.7					- CORRETO -		TMSrv 7.57 7D8530C - 2124 - 2127 - 0x84C
+	int NextY;								//1376 - 1379	//1FDF200 addr da NextY na TMSrv1.7					- CORRETO -		TMSrv 7.57 7D85310 - 2128 - 2131 - 0x850
+	int NextAction;							//1380 - 1383	//1FDF204 addr da NextAction na TMSrv1.7			- CORRETO -		TMSrv 7.57 7D85314 - 2132 - 2135 - 0x854
+	char Route[MAX_ROUTE];					//1384 - 1407	//1FDF208 addr da Route na TMSrv1.7					- CORRETO -		TMSrv 7.57 7D85318 - 2136 - 2159 - 0x858
+	int WaitSec;							//1408 - 1411	//1FDF220 addr da WaitSec na TMSrv1.7				- CORRETO -		TMSrv 7.57 7D85330 - 2160 - 2163 - 0x870
+	
+	int PosX;								//1412 - 1415	//1FDF224 addr da PosX na TMSrv1.7
+	int PosY;								//1416 - 1419	//1FDF228 addr da PosY na TMSrv1.7
+	
+	int Segment;							//1420 - 1423	//1FDF22C addr da Segment na TMSrv 7.56				- CORRETO -		TMSrv 7.57 7D8526C - 1964 - 1967 - 0x7AC
+	int SegmentX;							//1424 - 1427	//1FDF230 addr da SegmentX na TMSrv 7.56			- CORRETO -		TMSrv 7.57 7D85270 - 1968 - 1971 - 0x7B0
+	int SegmentY;							//1428 - 1431	//1FDF234 addr da SegmentY na TMSrv 7.56			- CORRETO -		TMSrv 7.57 7D85274 - 1972 - 1975 - 0x7B4
+	int SegmentListX[MAX_SEGMENT];			//1432 - 1451	//1FDF238 addr da SegmentListX na TMSrv 7.56		- CORRETO -		TMSrv 7.57 7D85278 - 1976 - 1995 - 0x7B8
+	int SegmentListY[MAX_SEGMENT];			//1452 - 1471	//1FDF24C addr da SegmentListY na TMSrv 7.56		- CORRETO -		TMSrv 7.57 7D8528C - 1996 - 2015 - 0x7CC
+	int SegmentWait[MAX_SEGMENT];			//1472 - 1491	//1FDF260 addr da SegmentWait na TMSrv 7.56			- CORRETO -		TMSrv 7.57 7D852A0 - 2016 - 2035 - 0x7E0
+	int SegmentDirection;					//1492 - 1495	//1FDF274 addr da SegmentRange na TMSrv 7.56		- CORRETO -		TMSrv 7.57 7D852B4 - 2036 - 2039 - 0x7F4
+	int SegmentProgress;					//1496 - 1499	//1FDF278 addr da SegmentDirection na TMSrv 7.56	- CORRETO -		TMSrv 7.57 7D852B8 - 2040 - 2043 - 0x7F8
+
+	int GenerateIndex;						//1500 - 1503	//1FDF27C addr da GenerateIndex na TMSrv 7.56		- CORRETO -		TMSrv 7.57 7D852BC - 2044 - 2047 - 0x7FC
+	unsigned short CurrentTarget;			//1504 - 1505	//1FDF280 addr da CurrentTarget na TMSrv 7.56		- CORRETO -		TMSrv 7.57 7D852C0 - 2048 - 2049 - 0x800
+	unsigned short EnemyList[MAX_ENEMY];	//1506 - 1513	//1FDF282 addr da EnemyList na TMSrv 7.56			- CORRETO -		TMSrv 7.57 7D852C2 - 2050 - 2057 - 0x802
+	short PartyList[MAX_PARTY];				//1514 - 1537	//1FDF28A addr da PartyList na TMSrv 7.56			- CORRETO -		TMSrv 7.57 7D852CA - 2058 - 2081 - 0x80A
+
+	short unk_1FDF2A2;						//1538 - 1539	//1FDF2A2
+
+	int WeaponDamage;						//1540 - 1543	//1FDF2A4 addr da WeaponDamage na TMSrv 7.56		- CORRETO -		TMSrv 7.57 7D85334 - 2164 - 2167 - 0x874
+
+	int Summoner;							//1544 - 1547	//1FDF2A8 addr da Summoner na TMSrv 7.56			- CORRETO -		TMSrv 7.57 7D85338 - 2168 - 2171 - 0x878
+	int PotionCount;						//1548 - 1551	//1FDF2AC addr da PotionCount na TMSrv 7.56							TMSrv 7.57 7D8533C - 2172 - 2175 - 0x87C
+
+	int GuildDisable;						//1552 - 1555	//1FDF2B0 addr da GuildDisable na TMSrv 7.56		- CORRETO -		TMSrv 7.57 7D85340 - 2176 - 2179 - 0x880
+	
+	int DropBonus;							//1556 - 1559	//1FDF2B4 addr da DropBonus na TMSrv 7.56			- CORRETO -		TMSrv 7.57 7D85344 - 2180 - 2183 - 0x884
+	int ExpBonus;							//1560 - 1563	//1FDF2B8 addr da ExpBonus na TMSrv 7.56			- CORRETO -		TMSrv 7.57 7D85348 - 2184 - 2187 - 0x888
+
+	int Range;								//1564 - 1567	//1FDF2BC addr da Range na TMSrv 7.56				- CORRETO -		TMSrv 7.57 7D8534C - 2188 - 2191 - 0x88C
+
+	int unk_1FDF2C0;						//1568 - 1571	//1FDF2C0															TMSrv 7.57 7D85350 - 2192 - 2195 - 0x890
+	int unk_1FDF2C4;						//1572 - 1575	//1FDF2C4															TMSrv 7.57 7D85354 - 2196 - 2199 - 0x894
+
+	int MobFace;							//1576 - 1579	//1FDF2C8 addr da MobFace na TMSrv 7.56				- CORRETO -		TMSrv 7.57 7D85358 - 2200 - 2203 - 0x898
+											//Calculo é feito com MobFace % 10 < 5 Mortal ou Transformações do BM retorna 0
+											//> 5 verifica no Learn se tem soul se nao tiver retorna 1
+											//se tiver soul retorna 2
+
+	int QuestFlag;							//1580 - 1583	//1FDF2CC recebe o valor 0 na CreateMob - Relacionado com QUESTs	TMSrv 7.57 7D8535C - 2204 - 2207 - 0x89C
+
+	BOOL KhepraLive;						//1588 - 1591	//1FDF2D4											- CORRETO -		TMSrv 7.57 7D85360 - 2208 - 2211 - 0x8A0
+	int unk_1FDF2D8;						//1592 - 1595	//1FDF2D8											- CORRETO -		TMSrv 7.57 7D85364 - 2212 - 2215 - 0x8A4
+	int unk_1FDF2DC;						//1596 - 1599	//1FDF2DC											- CORRETO -		TMSrv 7.57 7D85368 - 2212 - 2215 - 0x8A8
+	int unk_1FDF2E0;						//1600 - 1603	//1FDF2E0											- CORRETO -		TMSrv 7.57 7D8536C - 2212 - 2215 - 0x8AC
+
+	int ServerKingdom;						//1584 - 1587	//1FDF2D0											- CORRETO -		TMSrv 7.57 7D85380 - 2236 - 2239 - 0x8BC
+
+	int ForceDamage;						//1604 - 1607	//1FDF2E4											- CORRETO -		TMSrv 7.57 7D85370 - 2224 - 2227 - 0x8B0
+	int TmpSpeed;							//1644 - 1647	//1FDF30C											- CORRETO -		TMSrv 7.57 7D85374 - 2228 - 2231 - 0x8B4
+	int CurTime;							//1648 - 1651	//1FDF310											- CORRETO -		TMSrv 7.57 7D85378 - 2232 - 2235 - 0x8B8
+
+	int unk_7D85384;						//Descobrir o que é	parece um timer													TMSrv 7.57 7D85384 - 2240 - 2243 - 0x8C0
+
+	int CountHpDamage;						//1608 - 1611	//1FDF2E8											- CORRETO -		TMSrv 7.57 7D85398 - 2264 - 2267 - 0x8D8
+	int countHP;							//1612 - 1615	//1FDF2EC											- CORRETO -		TMSrv 7.57 7D8539C - 2268 - 2271 - 0x8DC
+	int countMP;							//1616 - 1619	//1FDF2F0											- CORRETO -		TMSrv 7.57 7D853A0 - 2272 - 2275 - 0x8E0
+
+	int PerfBonus;							//1620 - 1623	//1FDF2F4											- CORRETO -		TMSrv 7.57 7D853A4 - 2276 - 2279 - 0x8E4
+	int AbsBonus;							//1624 - 1627	//1FDF2F8											- CORRETO -		TMSrv 7.57 7D853A8 - 2280 - 2283 - 0x8E8
+
+	int unk_1FDF2FC;						//1628 - 1631	//1FDF2FC															TMSrv 7.57 7D853AC - 2284 - 2287 - 0x8EC
+	int SummonType;							//1632 - 1635	//1FDF300											- CORRETO -		TMSrv 7.57 7D853B0 - 2288 - 2291 - 0x8F0
+	int ItemUser;							//1636 - 1639	//1FDF304											- CORRETO -		TMSrv 7.57 7D853B4 - 2292 - 2295 - 0x8F4
+	int ItemSummoner;						//1640 - 1643	//1FDF308											- CORRETO -		TMSrv 7.57 7D853B8 - 2296 - 2299 - 0x8F8
+
+	short DamagePvP;						//																	- CORRETO -		TMSrv 7.57 7D853BC - 2300 - 2301 - 0x8FC
+	short DefensePvP;						//																	- CORRETO -		TMSrv 7.57 7D853BE - 2302 - 2303 - 0x8FE
+	short MobList[MAX_PARTY];				//																	- CORRETO -		TMSrv 7.57 7D853C0 - 2304 - 2327 - 0x900 Proximo é o nAffectInfo
+	
+	int unk_1FDF314;						//1652 - 1655	//1FDF314											- CORRETO -
+	int ServerTowerId;						//1656 - 1659	//1FDF318											- CORRETO -
+	char Tab[MAX_TAB_LENGTH];				//1660 - 1687	//1FDF31C											- CORRETO -		TMSrv 7.57  - 1928 - 1953 - 0x788        (1FDF334 -> MAX_TAB_LENGTH - 2 = 0) (1FDF335 -> MAX_TAB_LENGTH - 1 = 0) define o fim do buffer do Tab
+
+	int unk_1FDF338;						//1688 - 1691	//1FDF338											- CORRETO -
+	int unk_1FDF33C;						//1692 - 1695	//1FDF33C											- CORRETO -		TMSrv 7.57 7D85388 - Possivelmente um Count
+	int unk_1FDF340;						//1696 - 1699	//1FDF340											- CORRETO -		Possivelmente uma PosX
+	int unk_1FDF344;						//1700 - 1703	//1FDF344											- CORRETO -		Possivelmente uma PosY
+	int unk_1FDF348;						//1704 - 1707	//1FDF348											- CORRETO -
+
+	int nAffectInfo;						//1708 - 1711	//1FDF34C											- CORRETO -		TMSrv 7.57 7D853D8 - 2328 - 2331 - 0x918
+		/*	//0 off - 1 on
+			Bit 0 : Controle de Mana	(1 << 0)
+			Bit 1 : Imunidade			(1 << 1)
+			Bit 2 : Encantar Gelo		(1 << 2)
+			Bit 3 : Possuido			(1 << 3)
+			Bit 4 : Toxina da Serpente	(1 << 4)
+			Bit 5 : Evasão Aprimorada	(1 << 5)
+			Bit 6 : Invisibilidade		(1 << 6)
+			Bit 7 : Velocidade			(1 << 7)
+			Bit 8 :						(1 << 8)
+			Bit 9 : Cancel				(1 << 9)
+			Bit 10 : Congelado			(1 << 10)
+			Bit 11 : Invuneravel		(1 << 11)
+			Bit 12 : Flash				(1 << 12)	*/
+
+	short nSkillDalay;						//1712 - 1713	//1FDF350											- CORRETO -		TMSrv 7.57 7D853DC - 2332 - 2333 - 0x91C
+	int Accuracy;							//1716 - 1719	//1FDF354											- CORRETO -		TMSrv 7.57 7D853E0 - 2334 - 2337 - 0x91E
+	int Evasion;							//1720 - 1723	//1FDF358											- CORRETO -		TMSrv 7.57 7D853E4 - 2338 - 2343 - 0x922
+};

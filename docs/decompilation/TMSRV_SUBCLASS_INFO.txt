@@ -1,0 +1,14 @@
+struct STRUCT_SUBCLASSINFO
+{
+	unsigned int saveLearnedSkill;			// 1FDF044 - CORRETO -		TMSrv 7.57 7D84FF0 -  -  -  - salva o Learn do celestial/subcelestial
+	unsigned int saveNLearnedSkill;			// 757+    - CORRETO -		TMSrv 7.57 7D84FF4 -  -  -  - salva o Learn2 do celestial/subcelestial
+
+	STRUCT_ITEM saveFace;					// 1FDF048 - CORRETO -		TMSrv 7.57 7D84FF8 -  -  -  - salva Face do personagem
+	STRUCT_SCORE saveBaseScore;				// 1FDF050 - CORRETO -		TMSrv 7.57 7D85000 -  -  -  - salva a BaseScore
+
+	long long saveExp;						// 1FDF06C - CORRETO -		TMSrv 7.57 7D85030 - salva a Exp	(int na 756-)
+	char saveSkillBar[20];					// 1FDF070 - CORRETO -		TMSrv 7.57 7D85038 - salva a SkilBar1[4] e a SkillBar2[16]
+
+	unsigned short saveScoreBonus;			// 1FDF084 - CORRETO -		TMSrv 7.57 7D8504C - salva os pontos de Score que ainda nao foram distribuidos
+	unsigned short saveSkillBonus;			// 1FDF086 - CORRETO -		TMSrv 7.57 7D8504E - salva os pontos para compra de skills
+};

@@ -1,0 +1,51 @@
+struct STRUCT_MOB
+{
+	char MobName[NAME_LENGTH];				// Nome do MOB/NPC/Player														1FDECA0 byte 0 a 15 dentro da STRUCT_MOB da TMSrv 1.7
+
+	char Clan;								// Reino ou Grupo do MOB/NPC/Player												1FDECB0 byte 16 dentro da STRUCT_MOB da TMSrv 1.7
+	char Merchant;							// Identificador da merchant													1FDECB1 byte 17 dentro da STRUCT_MOB da TMSrv 1.7
+
+	unsigned short Guild;					// Identificador da Guild do MOB/NPC/Player										1FDECB2 byte 18 a 19 dentro da STRUCT_MOB da TMSrv 1.7
+	char Class;								// Identificador da classe do MOB/NPC/Player									1FDECB4 byte 20 dentro da STRUCT_MOB da TMSrv 1.7
+	unsigned char Rsv;						// AffectInfo																	1FDECB5 byte 21 dentro da STRUCT_MOB da TMSrv 1.7
+	short Quest;							// QuestInfo																	1FDECB6 byte 22 a 23 dentro da STRUCT_MOB da TMSrv 1.7
+
+	int Coin;								// Gold atual do MOB/NPC/Player													1FDECB8 byte 24 a 27 dentro da STRUCT_MOB da TMSrv 1.7
+	unsigned int Exp;						// Experiencia atual do MOB/NPC/Player											1FDECBC byte 28 a 31 dentro da STRUCT_MOB da TMSrv 1.7
+
+	short SPX;								// Ultima posição X salva com a Gema Estelar									1FDECC0 byte 32 a 33 dentro da STRUCT_MOB da TMSrv 1.7
+	short SPY;								// Ultima posição Y salva com a Gema Estelar									1FDECC2 byte 34 a 35 dentro da STRUCT_MOB da TMSrv 1.7
+
+	STRUCT_SCORE BaseScore;					// Status base																	1FDECC4 byte 36 a 63 dentro da STRUCT_MOB da TMSrv 1.7
+	STRUCT_SCORE CurrentScore;				// Status atual																	1FDECE0 byte 64 a 91 dentro da STRUCT_MOB da TMSrv 1.7
+
+	STRUCT_ITEM Equip[MAX_EQUIP];			// Itens equipados no personagem												1FDECFC byte 92 a 219 dentro da STRUCT_MOB da TMSrv 1.7
+	STRUCT_ITEM Inventory[MAX_INVENTORY];	// Itens do inventario															1FDED7C	byte 220 a 731 dentro da STRUCT_MOB da TMSrv 1.7
+
+	unsigned int LearnedSkill;				// Skills Aprendidas - Dividido em 4 categorias (00 _ 00 _ 00 _ 00)				1FDEF7C byte 732 dentro da STRUCT_MOB da TMSrv 1.7
+
+	unsigned short ScoreBonus;				// Pontos de Status (Força, Inteligencia, Dextreza, Constituição)				1FDEF80 byte 736 dentro da STRUCT_MOB da TMSrv 1.7
+	unsignes short SpecialBonus;			// Pontos de Apreendizagem (Aprender Arma, Especial1, Especial2, Especial3)		1FDEF82 byte 738 dentro da STRUCT_MOB da TMSrv 1.7
+	unsignes short SkillBonus;				// Pontos de Skill																1FDEF84 byte 740 dentro da STRUCT_MOB da TMSrv 1.7
+
+	char Critical;							// Chance de Hits Criticos														1FDEF86 byte 742 dentro da STRUCT_MOB da TMSrv 1.7
+	char SaveMana;							//																				1FDEF87 byte 743 dentro da STRUCT_MOB da TMSrv 1.7
+
+	char SkillBar1[4];						// Salva o id de 4 skills da barra 1																			
+	//char SkillBar1[0];																									1FDEF88 byte 744 dentro da STRUCT_MOB da TMSrv 1.7
+	//char SkillBar1[1];																									1FDEF89 byte 745 dentro da STRUCT_MOB da TMSrv 1.7
+	//char SkillBar1[2];																									1FDEF8A byte 746 dentro da STRUCT_MOB da TMSrv 1.7
+	//char SkillBar1[3];																									1FDEF8B byte 747 dentro da STRUCT_MOB da TMSrv 1.7
+
+	char GuildLevel;						// Identifica se o Player é membrou ou lider do clan							1FDEF8C byte 748 dentro da STRUCT_MOB da TMSrv 1.7
+	unsigned char Magic;					// multiplicador de dano magico													1FDEF8D byte 749 dentro da STRUCT_MOB da TMSrv 1.7
+
+	char RegenHP;							// Regeneração de HP															1FDEF8E byte 750 dentro da STRUCT_MOB da TMSrv 1.7
+	char RegenMP;							// Regeneração de MP															1FDEF8F byte 751 dentro da STRUCT_MOB da TMSrv 1.7
+
+	char Resist[4];							// Identifica as resistencias Sagrado - Trovão - Fogo - Gelo
+	//char Resist[0];																										1FDEF90 byte 752 dentro da STRUCT_MOB da TMSrv 1.7
+	//char Resist[1];																										1FDEF91 byte 753 dentro da STRUCT_MOB da TMSrv 1.7
+	//char Resist[2];																										1FDEF92 byte 754 dentro da STRUCT_MOB da TMSrv 1.7
+	//char Resist[3];																										1FDEF93 byte 755 dentro da STRUCT_MOB da TMSrv 1.7
+}

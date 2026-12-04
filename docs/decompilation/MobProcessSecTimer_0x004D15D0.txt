@@ -1,0 +1,993 @@
+================================================================================
+TMSRV.exe  -  0x004D15D0  (per-mob battle step, "battleprocessor delete hp 0")
+Decompiled / annotated C reconstruction
+================================================================================
+Target game ............. With Your Destiny (WYD) game server (TMSRV.exe).
+                          NOTE: this is NOT Mu Online.  The newer in-tree C++
+                          source resembles the MU family of server emulators,
+                          but the protocol, tables and game logic here are WYD.
+                          Do not carry MU assumptions over.
+
+Artifact analysed ....... binaries/TMSRV.exe  (analysed copy: C:\temp\rea_tmsrv\TMSRV.exe)
+SHA-256 ................. e94e90b501259d34992c2a6218c1639204ce0a44a9c538cac2635c2648dabf72
+Size .................... 2,023,493 bytes   PE32 / i386   (image base 0x00400000)
+Tool .................... Ghidra 12.1.3 through REA (provider "ghidra",
+                          read-only Windows P0 profile: no database mutations)
+Function body ........... 0x004D15D0 - 0x004D1C76  (1,703 bytes, 67 basic blocks,
+                          single contiguous range, RET at 0x004D1C76)
+Ghidra symbol ........... FUN_004d15d0   (no symbols/PDB in the image)
+Evidence IDs ............ procedure_info  ev_ade0b218c66c0c5bfd8644cec8675ad7...
+                          pseudocode      ev_0d243d0c9526bf534b05034505547f28...
+                          (full IDs in section 10)
+Member names ............. docs/TMSRV_CMOB_FIELDS.txt + docs/TMSRV_STRUCT_MOB.txt
+                          (the supplied 1:1 map of this build).  All 116 address
+                          annotations in those two files were re-checked against
+                          base 0x01FDECA0 and against this binary's accesses.
+Function names ........... Code/TMSrv/ProcessSecMinTimer.cpp + Code/TMSrv/CMob.cpp
+                          Anything taken from that (much newer) source is marked
+                          [OLD-SRC].  All addresses, offsets, comparisons and
+                          control flow below come from the binary itself and
+                          were verified instruction by instruction.
+Appendices ............... A = Ghidra pseudocode (verbatim)
+                          B = per-statement instruction index
+                          C = raw address -> CMob member map
+
+
+================================================================================
+0.  SCOPE / METHOD
+================================================================================
+* The whole function was disassembled (607 instructions) and decompiled, then
+  hand-checked: every "if", every constant, every store target and every call
+  argument in the reconstruction below was read back from the assembly.
+* Constants and offsets that appear in the code are quoted verbatim as hex so
+  the reader can re-verify them in any disassembler.
+* Where the binary and the old C++ source disagree, the binary wins and the
+  disagreement is recorded (section 8).
+* This is static analysis only. Nothing was executed; strings/globals were read
+  from the static image (REA read_bytes / xrefs).
+* The function is *not* ProcessSecTimer() itself - see section 1.
+
+
+================================================================================
+1.  WHAT THIS FUNCTION IS
+================================================================================
+The string you located, "err,battleprocessor delete hp 0 idx:%d, leader:%d
+fol0:%d fol1:%d" (static dump at 0x0058F1B0, referenced from 0x004D1663),
+lives in a *per-mob* helper, not in the 1-second timer itself.
+
+Verified call chain (all references read from the image):
+
+  FUN_004af390   (~6.5 KB, 262 blocks, increments the global SecCounter at
+                 0x08C7632C -> this is the 1-second timer body, i.e. the
+                 ProcessSecTimer equivalent)
+      -> FUN_004d0a70   (794 bytes: the mob section of the timer)
+             -> 0x004D15D0   <- THE FUNCTION DECOMPILED HERE
+
+  FUN_004af390 -> FUN_004d0a70 : one direct call, through thunk 0x004019C9
+  FUN_004d0a70 -> 0x004D15D0   : two call sites, through thunk 0x004013C0
+                                 (0x004D0C31 and 0x004D0C9E)
+  There are no other references to 0x004D15D0 in the image (single xref:
+  0x004013C0 = "JMP 0x004d15d0").
+
+The two call sites in FUN_004d0a70 explain both arguments:
+
+  0x004D0C31:  for (i = (SecCounter % 4) + 1000; i < 0x3200; i += 4)
+                   if ((pMob[i].Slot0x638 == 0 || i == g_MobSlotTable[1]) &&
+                       pMob[i].Mode == 5 /*MOB_COMBAT*/)
+                       sub_4D15D0(i, SecCounter % 4);
+
+  0x004D0C9E:  for (i = (SecCounter % 2) + 1; i < 100; i += 2)
+               {   idx = g_MobSlotTable[i];
+                   if (pMob[idx].Mode == 5 /*MOB_COMBAT*/)
+                   {   if (g_MobSlotTable[i] == 0) break;
+                       sub_4D15D0(idx, SecCounter % 2);   }   }
+
+Constants: mob indices start at MAX_USER = 1000 (0x3E8) and MAX_MOB = 0x3200
+(12800) in this build.  g_MobSlotTable is an int[100] at 0x074F8668, zeroed at
+start-up (`memset(&DAT_074f8668, 0, 400)` in the server-init function
+0x0045BB40) and filled by 0x004DB410(slot, mobIndex) which also stores `slot`
+into unk_1FDF2D8 of that mob (+0x638, CMob byte 1592 - the supplied map still
+marks this member `unk`).  "g_MobSlotTable[1]" is the literal address
+0x074F866C used by this function.
+
+So in the newer source this logic is the body of the per-mob loop inside
+ProcessSecTimer() (ProcessSecMinTimer.cpp, roughly lines 1487-1952), factored
+out into its own function in the 2015 build.  Anything below labelled
+[OLD-SRC] is the same statement as found in that file; the binary was still
+checked independently.
+
+
+================================================================================
+2.  SIGNATURE / FRAME / COMPILER ARTEFACTS
+================================================================================
+      void sub_4D15D0(int index, int secPhase)
+          index     = [EBP+0x08]   pMob[] slot, >= 1000 at both call sites
+          secPhase  = [EBP+0x0C]   loop phase (SecCounter % 4 or % 2)
+
+Plain cdecl, no `this` (a "thiscall" build would take ECX; ECX is immediately
+reused as the DIV divisor).  Return value: none (void).
+
+Compiler artefacts present in the body - these are NOT application logic:
+  * 0x004D15DC-0x004D15EC : `sub esp,0x10C` frame filled with 0xCCCCCCCC
+                            (MSVC /RTC-style stack initialisation, debug build).
+  * 0x004D1C63-0x004D1C76 : epilogue `POP EDI/ESI/EBX`, `CMP EBP,ESP`,
+                            `CALL 0x004E46A0` (= __chkesp), and a store of
+                            0x004D1C73 into [EBP-0x04] (exception-state slot).
+                            Ghidra renders these as `local_8 = 0x4d1c73;
+                            __chkesp(); return;` - ignore them.
+Local variables (Ghidra names -> meaning, all in the 0x10C frame):
+  [EBP-0x04] local_8   processAffect flag
+  [EBP-0x08] local_c   target (CurrentTarget snapshot)
+  [EBP-0x0C] local_10  leader
+  [EBP-0x10] local_14  targetLeader
+  [EBP-0x14] local_18  guild
+  [EBP-0x18] local_1c  targetGuild
+  [EBP-0x1C] local_20  battleMode (BattleProcessor() result)
+  [EBP-0x20] local_24  rand()%100 (computed unconditionally)
+  [EBP-0x24] local_28  rand()%100 (boss branch only)
+  [EBP-0x28] local_2c  target (attack branch)
+  various               MSG_Action buffers at [EBP-0x60], [EBP-0x98],
+                        [EBP-0xCC]; Ghidra splits them into local_xx pieces.
+
+
+================================================================================
+2b.  CALLING CONVENTION AND CLASS MEMBERSHIP  (is this CMob::something?)
+================================================================================
+Answer: NO.  0x004D15D0 is a C-style free function with an explicit mob
+index - it is not a member function of CMob, not __thiscall, and not virtual.
+
+Six independent observations:
+
+ a) No `this` is ever read.  The prologue (0x004D15D0-0x004D15DC) is
+    PUSH EBP / MOV EBP,ESP / SUB ESP,0x10C / PUSH EBX,ESI,EDI, and the first
+    use of ECX is `MOV ECX,8 ; DIV ECX` at 0x004D15F5 (SecCounter % 8).  ECX
+    (the __thiscall this-pointer register) is destroyed immediately and never
+    saved to a frame slot.  Ghidra agrees: its pseudocode for this function
+    shows no `in_ECX` variable, while it does synthesise `int in_ECX;` for the
+    real CMob methods analysed here (0x0041A760, 0x0041AEF0).
+
+ b) All inputs are stack arguments: [EBP+0x08] = index, [EBP+0x0C] = secPhase.
+    A member function would take `this` in ECX and only then the stack args.
+
+ c) At both call sites the caller passes no `this`.  At 0x004D0C29-0x004D0C31
+    it does `MOV ECX,[EBP-4]` (SecCounter%4) -> PUSH -> PUSH index -> CALL,
+    so at entry ECX holds the *phase* (0..3).  At 0x004D0C96-0x004D0C9E the
+    last ECX assignment is `MOV ECX,[EBP-0x14]` (the slot number, 1..99).
+    In both cases a __thiscall `this` would be a tiny integer, i.e. nonsense -
+    the callee would fault immediately.  It does not, because it never reads
+    ECX before overwriting it.
+
+ d) The epilogue is a plain `RET` with no operand at 0x004D1C76, and the
+    callers do `ADD ESP,8` afterwards -> __cdecl (a __stdcall member would end
+    with `RET 8`).
+
+ e) No data reference points at 0x004D15D0 - the only xref in the whole image
+    is the linker-style jump thunk 0x004013C0 (`JMP 0x004d15d0`), which itself
+    has exactly two callers (0x004D0C31, 0x004D0C9E).  So it is not in a vtable
+    and has no function-pointer users either.
+
+ f) The body recomputes `&pMob[index]` itself, over and over:
+    `MOV EAX,[EBP+8] ; IMUL EAX,EAX,0x6BC ; ... [EAX+0x1FDE...]`
+    (e.g. 0x004D1617, 0x004D162D, 0x004D16AE, 0x004D16D8, 0x004D1714 ...).
+    A member function would just use `this`.  This routine is written against
+    the pMob[] mirror (the user/mob index space) exactly like the rest of the
+    2015 C-style code, so the original signature was almost certainly
+    something like
+
+        void BattleProcessor(int index, int secPhase);     (name unknown)
+
+    The `index` is needed because the routine walks *both* pMob[index] and
+    pMob[CurrentTarget] through the same 0x6BC stride, and also indexes
+    pUser-ish arrays.
+
+For contrast, the member functions this routine calls ARE __thiscall and DO
+receive ECX = 0x01FDECA0 + index*0x6BC (verified at 0x004D17A1, 0x004D17CC,
+0x004D19A1, 0x004D1AA9, 0x004D1B3A, 0x004D1C11):
+
+    0x00418070  CMob::RemoveEnemyList(short)          [OLD-SRC name]
+    0x00417890  CMob::BattleProcessor()               [OLD-SRC name]
+    0x0041A760  CMob::GetTargetPosDistance(int)       [OLD-SRC name]
+    0x0041AEF0  CMob::GetTargetPos(int)               [OLD-SRC name]
+
+So the 2015 build keeps the mob state in a global array and drives it with
+free functions taking an index; the newer C++ tree moved the same code into
+CMob methods.  That is a refactor, not a decompiler artefact.
+
+See the companion document ProcessSecTimer_mobLoops_0x004D0A70.txt for the
+caller (the mob section of the 1-second timer) and for the full loop that
+feeds this function.
+
+
+================================================================================
+3.  GLOBAL STATE USED
+================================================================================
+pMob[0] starts at 0x01FDECA0, element size 0x6BC (1724)
+i.e.  field address = 0x1FDECA0 + index * 0x6BC + fieldOffset
+
+Confirmation of the base: the compiler passes ECX = 0x1FDECA0 + index*0x6BC as
+`this` for the member calls (0x004D17A1, 0x004D17CC, 0x004D19A1, 0x004D1AA9,
+0x004D1B3A, 0x004D1C11), and 0x01FDECB2 (= base+0x12) is read as the mob's
+16-bit guild id, which is MOB.Guild in the supplied TMSRV_STRUCT_MOB.txt.
+
+The member names used from here on come from the user-supplied 1:1 map:
+  docs/TMSRV_STRUCT_MOB.txt   (STRUCT_MOB, 756 bytes, with absolute
+                               addresses for every member)
+  docs/TMSRV_CMOB_FIELDS.txt  (CMob, 1724 bytes = 0x6BC, every member with
+                               byte offsets and absolute addresses)
+Every address this function touches was checked against that map and they
+all agree (CMob size 0x6BC, Mode 1332 = 0x534, PartyList 1514 = 0x5EA,
+GuildDisable 1552 = 0x610, CurrentScore 64 = 0x040, Guild 18 = 0x012, ...).
+Members the map still marks `unk_<first address>` keep exactly that name.
+
+  offset   member (docs/)                        width  evidence (this binary)
+  ------   -------------------------------------  -----  ---------------------------
+  +0x012   MOB.Guild                             u16    0x004D171F, 0x004D174D
+  +0x040   MOB.CurrentScore (address of)         struct 0x004D1A22, 0x004D1B2D, 0x004D1C0B
+  +0x04C   MOB.CurrentScore.Hp                   s16    0x004D1622
+  +0x534   Mode                                  int    never read by this body
+  +0x538   Leader                                int    0x004D16E1, 0x004D16FF
+  +0x554   TargetX                               int    0x004D19BE, 0x004D19DE
+  +0x558   TargetY                               int    0x004D19DE
+  +0x55C   NextX                                 int    0x004D19B8, 0x004D19D8
+  +0x560   NextY                                 int    0x004D19D8
+  +0x5E0   CurrentTarget                         u16    0x004D16B7, 0x004D1937,
+                                                          0x004D1984, 0x004D1A8C
+  +0x5EA   PartyList[0]                          s16    0x004D1647 (log argument)
+  +0x5EC   PartyList[1]                          s16    0x004D1636 (log argument)
+  +0x610   GuildDisable                          int    0x004D1732, 0x004D1760
+  +0x640   unk_1FDF2E0                           int    0x004D1866, 0x004D1886,
+                                                          0x004D1904, 0x004D1919
+  +0x69C   unk_1FDF33C                           int    0x004D17B5
+
+Two notes on the members the supplied map still calls unknown:
+  * unk_1FDF2E0 (+0x640): only 0 and 7 are ever written by this function, and 7
+    is echoed into the 0x14/0x36A packet.  Game meaning unknown.
+  * unk_1FDF33C (+0x69C): the map annotates it "Possivelmente um Count".  The
+    companion document (ProcessSecTimer_mobLoops_0x004D0A70.txt) proves what it
+    counts: it is the wind-up counter of a deferred attack.  0x004D1F10 sets it
+    (flag 0) together with the attack position in unk_1FDF340/unk_1FDF344, the
+    4th loop of 0x004D0A70 re-runs the attack with flag 1 and decrements it, and
+    this function refuses to start a new action while it is non-zero.
+
+CORRECTION against the first revision of this file: I had guessed STRUCT_SCORE
+was 0x18 bytes (12 x 16-bit) with BaseScore at +0x028.  Per TMSRV_STRUCT_MOB.txt
+it is 0x1C (28) bytes, BaseScore at +0x024 (byte 36) and CurrentScore at +0x040
+(byte 64) - which is exactly the address this function passes to BASE_GetSpeed,
+so the map confirms itself here.  The 16-bit value at CurrentScore+0x0C is the
+current HP (read as a zero-extended 16-bit quantity at 0x004D1622).  STRUCT_SCORE
+itself is not part of the supplied map, so the member name `Hp` at +0x0C is the
+name used by the in-tree C++ source (older listings call the same slot Life);
+only the 16-bit read/write at +0x04C is proven by the binary.
+
+Other globals:
+  0x08C7632C  int   SecCounter (the 1-second tick counter)
+  0x0882F518  char[] shared text/format buffer (`temp` [OLD-SRC])
+  0x074F8668  int[100] mob-slot table; element [1] = 0x074F866C
+  0x0058F1B0  char[] "err,battleprocessor delete hp 0 idx:%d, leader:%d fol0:%d fol1:%d"
+  0x00584054  char[] "-system"
+
+MSG_Action layout observed in this binary (0x34 bytes), recovered from the
+callee that fills it (GetAction = 0x00428AF0) and from DoTeleport (0x004C3C20):
+
+  +0x00  s16  Type          = 0x34
+  +0x02  --   (untouched padding / unimplemented field)
+  +0x04  s16  SubType       = 0x36C
+  +0x06  s16  Index         = mob index
+  +0x08  int  Tick/Time     = g_Time (0x08C76270)
+  +0x0C  s16  PosX          = pMob[index].TargetX
+  +0x0E  s16  PosY          = pMob[index].TargetY
+  +0x10  int  Effect        GetAction:1, DoTeleport:1, this function:0 (=walking)
+  +0x14  int  Speed         GetAction:2, this function: BASE_GetSpeed()
+  +0x18  char Route[24]     GetAction: Route[0]=0, this function: Route[0]=0
+  +0x30  s16  TargetX       = 1st x/y argument of GetAction
+  +0x32  s16  TargetY       = 2nd x/y argument of GetAction
+
+  (Route[] must be 24 bytes because TargetX lands on +0x30; MAX_ROUTE is 24 in
+   the current source too.  Corroborates the reconstruction.)
+
+
+================================================================================
+4.  RECONSTRUCTED C
+================================================================================
+Names ending in [OLD-SRC] are borrowed from Code/TMSrv/ProcessSecMinTimer.cpp /
+CMob.cpp because the binary has no symbols and the code matches semantically.
+Member names follow docs/TMSRV_CMOB_FIELDS.txt + docs/TMSRV_STRUCT_MOB.txt
+(the supplied 1:1 map of this build).  Members that map still marks
+`unk_<firstAddress>` keep that name; no field_<offset> placeholders are
+left in this document.
+
+--------------------------------------------------------------------------------
+void sub_4D15D0(int index, int secPhase)
+{
+    int processAffect;   /* [EBP-0x04] */
+    int target;          /* [EBP-0x08] */
+    int leader;          /* [EBP-0x0C] */
+    int targetLeader;    /* [EBP-0x10] */
+    int guild;           /* [EBP-0x14] */
+    int targetGuild;     /* [EBP-0x18] */
+    int battleMode;      /* [EBP-0x1C] */
+    int dice;            /* [EBP-0x20] / [EBP-0x24] / [EBP-0x28] */
+    MSG_Action sm;       /* 0x34-byte action packet built on this frame */
+
+    /* ---------------------------------------------------------------------
+       0x004D15EE-0x004D1617 :  processAffect = (secPhase == SecCounter % 8)
+       (DIV by 8, compare, store 0/1 - exactly as emitted here)
+       --------------------------------------------------------------------- */
+    processAffect = (secPhase == (g_SecCounter % 8));
+
+    /* ---------------------------------------------------------------------
+       0x004D1617-0x004D1697 :  dead mob -> log + delete, and LEAVE.
+       NOTE: 16-bit load, zero extended, TEST/JG  =>  this is an "== 0" test on
+       an unsigned 16-bit value (a signed "<= 0" test would emit MOVSX + JLE).
+       NOTE 2: unlike the newer source, the binary does NOT write 0 into the
+       HP field before logging (no store to +0x04C anywhere in the body).
+       --------------------------------------------------------------------- */
+    if (pMob[index].MOB.CurrentScore.Hp == 0)          /* +0x04C, s16/u16 */
+    {
+        sprintf(g_szTempBuffer,                           /* 0x004E3F40 */
+                "err,battleprocessor delete hp 0 idx:%d, leader:%d fol0:%d fol1:%d",
+                index,
+                pMob[index].Leader,                       /* +0x538 */
+                pMob[index].PartyList[0],                 /* +0x5EA */
+                pMob[index].PartyList[1]);                /* +0x5EC */
+        Log(g_szTempBuffer, "-system", 0);                /* 0x004B7B00 */
+        DeleteMob(index, 1);                              /* 0x004B8DC0 */
+        return;
+    }
+
+    /* ---------------------------------------------------------------------
+       0x004D169C-0x004D16AB :  per-mob 8-second tick.
+       The gate fires exactly once per 8 seconds for every mob
+       (call site 1 visits a mob every 4 s with secPhase = SecCounter%4,
+        call site 2 every 2 s with secPhase = SecCounter%2).
+       --------------------------------------------------------------------- */
+    if (processAffect)
+        sub_004AC330(index);          /* periodic per-mob effect tick [OLD-SRC:
+                                         ProcessAffect(index)] */
+
+    /* ---------------------------------------------------------------------
+       0x004D16AE-0x004D17A7 :  drop the current target from the enemy list
+       when it is on the same side (same leader, or same guild; guild 0 == 0
+       is normalised to 0xFFFFFFFF so that "no guild" never matches).
+       --------------------------------------------------------------------- */
+    target = pMob[index].CurrentTarget;                   /* +0x5E0, s16 */
+    if (target > 0 && target < 0x3200 /* MAX_MOB */)      /* signed compares */
+    {
+        leader = pMob[index].Leader;                      /* +0x538 */
+        if (leader == 0)
+            leader = index;
+
+        targetLeader = pMob[target].Leader;
+        if (targetLeader == 0)
+            targetLeader = target;
+
+        guild = pMob[index].MOB.Guild;                     /* +0x012, u16 */
+        if (pMob[index].GuildDisable)                      /* +0x610 */
+            guild = 0;
+
+        targetGuild = pMob[target].MOB.Guild;
+        if (pMob[target].GuildDisable)
+            targetGuild = 0;
+
+        if (guild == 0 && targetGuild == 0)
+            guild = 0xFFFFFFFF;                            /* -1 */
+
+        if (leader == targetLeader || guild == targetGuild)
+            pMob[index].RemoveEnemyList(target);           /* thiscall 0x00418070,
+                                                              arg = s16 target */
+    }
+
+    /* ---------------------------------------------------------------------
+       0x004D17AC-0x004D17C3 :  pending-action guard.
+       Unsigned compare + JBE: any non-zero value returns immediately.
+       --------------------------------------------------------------------- */
+    if (pMob[index].unk_1FDF33C != 0)
+        return;
+
+    /* ---------------------------------------------------------------------
+       0x004D17C3-0x004D17E7 :  ask the mob AI, and pre-roll one die
+       (the die is rolled unconditionally; the boss path rolls a second one)
+       --------------------------------------------------------------------- */
+    battleMode = pMob[index].BattleProcessor();            /* thiscall 0x00417890 */
+    dice = rand() % 100;                                   /* 0x004E46F0 */
+
+    /* ---- 0x004D17EA-0x004D1802 : 0x20 = remove the mob ------------------ */
+    if (battleMode & 0x20)
+    {
+        DeleteMob(index, 3);
+        return;
+    }
+
+    /* ---- 0x004D1807-0x004D1839 : 0x10000 = random idle animation --------
+       (rand() & 1) == 0  ->  parity test as emitted (AND 0x80000001 + fixup)
+       --------------------------------------------------------------------- */
+    if (battleMode & 0x10000)
+    {
+        if ((rand() & 1) == 0)
+            sub_00448EA0(index, 0x0E, 1);      /* broadcast MSG 0x14:0x36A */
+        return;
+    }
+
+    /* ---- 0x004D183E-0x004D1965 : 0x1000 = attack -----------------------
+       Special case: if this mob is the one registered in g_MobSlotTable[1]
+       (literal 0x074F866C) it plays a random "skill show" cycle instead of a
+       normal attack.
+       --------------------------------------------------------------------- */
+    if (battleMode & 0x1000)
+    {
+        if (index == g_MobSlotTable[1])                    /* 0x074F866C */
+        {
+            if (pMob[index].unk_1FDF2E0 == 0)
+            {
+                dice = rand() % 100;
+                if (dice < 5)          sub_004C8B60(index, 3);
+                else if (dice < 0x32)  sub_004C8B60(index, 0);   /* 50 */
+                else if (dice < 0x3C)  sub_004C8B60(index, 2);   /* 60 */
+                else if (dice < 0x50)  sub_004C8A40(index);      /* 80 */
+                else
+                {
+                    pMob[index].unk_1FDF2E0 = 7;
+                    sub_00448EA0(index, 7, 1);
+                }
+            }
+            else
+            {
+                sub_004C8B60(index, 1);
+                pMob[index].unk_1FDF2E0 = 0;
+            }
+        }
+        else
+        {
+            target = pMob[index].CurrentTarget;             /* re-read */
+            if (target > 0 && target < 0x3200)
+                sub_004D1E20(index, target);    /* melee/ranged attack helper */
+        }
+        return;
+    }
+
+    /* ---- 0x004D196A-0x004D1A70 : 0x100 = strafe / keep-distance move ----
+       Packet construction order as emitted: Effect, Speed, Route[0] zeroing.
+       --------------------------------------------------------------------- */
+    if (battleMode & 0x100)
+    {
+        pMob[index].GetTargetPosDistance(pMob[index].CurrentTarget);
+                                                        /* thiscall 0x0041A760 */
+        if (pMob[index].NextX == pMob[index].TargetX &&  /* +0x55C == +0x554 */
+            pMob[index].NextY == pMob[index].TargetY)    /* +0x560 == +0x558 */
+            return;
+
+        GetAction(index, pMob[index].NextX, pMob[index].NextY, &sm);
+                                                        /* 0x00428AF0 */
+        sm.Route[0] = 0;                                /* byte  +0x18 */
+        sm.Speed    = BASE_GetSpeed(&pMob[index].MOB.CurrentScore);
+                                                        /* dword +0x14, 0x00404260 */
+        sm.Effect   = 0;                                /* dword +0x10 */
+        GridMulticast(index, pMob[index].NextX, pMob[index].NextY, &sm);
+                                                        /* 0x00448160 */
+        return;
+    }
+
+    /* ---- 0x004D1A75-0x004D1B85 : 1 = move towards target --------------- */
+    if (battleMode & 1)
+    {
+        pMob[index].GetTargetPos(pMob[index].CurrentTarget);
+                                                        /* thiscall 0x0041AEF0 */
+        if (pMob[index].NextX == pMob[index].TargetX &&
+            pMob[index].NextY == pMob[index].TargetY)
+            return;
+
+        GetAction(index, pMob[index].NextX, pMob[index].NextY, &sm);
+        sm.Route[0] = 0;                                /* byte  +0x18 */
+        sm.Speed    = BASE_GetSpeed(&pMob[index].MOB.CurrentScore);
+        sm.Effect   = 0;                                /* dword +0x10 */
+        GridMulticast(index, pMob[index].NextX, pMob[index].NextY, &sm);
+        return;
+    }
+
+    /* ---- 0x004D1B8A-0x004D1BC2 : 2 = teleport step --------------------- */
+    if (battleMode & 2)
+    {
+        DoTeleport(index, pMob[index].NextX, pMob[index].NextY, 0);
+        return;                                         /* 0x004C3C20, 4 args */
+    }
+
+    /* ---- 0x004D1BC7-0x004D1C60 : 0x10 = walk animation -----------------
+       Difference from the branches above: the byte at +0x18 (Route[0]) is NOT
+       cleared here - the compiler emits only two stores in this branch.
+       --------------------------------------------------------------------- */
+    if (battleMode & 0x10)
+    {
+        GetAction(index, pMob[index].NextX, pMob[index].NextY, &sm);
+        sm.Speed  = BASE_GetSpeed(&pMob[index].MOB.CurrentScore);
+        sm.Effect = 0;
+        GridMulticast(index, pMob[index].NextX, pMob[index].NextY, &sm);
+        return;
+    }
+    /* fall through to the epilogue: nothing to do this second */
+}
+
+
+================================================================================
+5.  BRANCH / FLAG MAP (with instruction addresses)
+================================================================================
+0x004D15EE  processAffect = (secPhase == SecCounter % 8)
+0x004D1622  HP == 0                       -> log "err,battleprocessor delete hp 0",
+                                             DeleteMob(index,1), return
+0x004D16A6  processAffect                 -> 0x004AC330(index)
+0x004D16B7  CurrentTarget in (0,0x3200)   -> leader/guild comparison block
+0x004D1798    leader==targetLeader ||
+              guild==targetGuild          -> pMob[index].RemoveEnemyList(target)
+0x004D17B5  unk_1FDF33C != 0              -> return
+0x004D17CC  battleMode = BattleProcessor(); dice = rand()%100
+0x004D17F2  0x20      -> DeleteMob(index,3), return
+0x004D1812  0x10000   -> if ((rand()&1)==0) sub_00448EA0(index,0x0E,1); return
+0x004D1848  0x1000    -> boss-slot branch or sub_004D1E20(index,target); return
+0x004D1975  0x100     -> GetTargetPosDistance + walk packet; return
+0x004D1A7D  0x1       -> GetTargetPos + walk packet; return
+0x004D1B92  0x2       -> DoTeleport(index,NextX,NextY,0); return
+0x004D1BCF  0x10      -> walk packet (without the Route[0] store); return
+0x004D1C63  epilogue
+
+Flag values produced by the callee 0x00417890 (identical set to
+CMob::BattleProcessor() [OLD-SRC], which returns 0 / 1 / 2 / 16 / 32 / 256 /
+4096 / 0x10000):  the handling of 256 (0x100) and 16 (0x10) matches the newer
+source statements, so 0x00417890 = CMob::BattleProcessor() is a strong
+identification, not a guess.
+
+
+================================================================================
+6.  CALLEE REFERENCE
+================================================================================
+addr        thunk       reconstructed name / behaviour
+----------  ----------  ------------------------------------------------------
+0x004E3F40  direct      sprintf(char *dst, const char *fmt, ...) - formatting
+                        into 0x0882F518.
+0x004B7B00  0x004015D7  Log(char *msg, char *tag, int ip)  [OLD-SRC]
+                        called as Log(buffer, "-system", 0).
+0x004B8DC0  0x00401B90  DeleteMob(int index, int mode)  [OLD-SRC]
+                        (index,1) on the HP==0 path, (index,3) on flag 0x20.
+0x004AC330  0x004011C7  per-mob periodic tick, 8 s period. 16 KB of pseudocode;
+                        touches pMob fields, effect/state updates and sends
+                        packets.  Identified only semantically [OLD-SRC:
+                        ProcessAffect(index)] - NOT verified field by field.
+0x00418070  0x0040117C  CMob::RemoveEnemyList(short TargetId), thiscall
+                        (ECX = &pMob[index], stack arg = CurrentTarget).
+0x00417890  0x0040159B  int CMob::BattleProcessor(), thiscall, no args.
+                        Returns a bit mask (see section 5).
+0x00448EA0  0x00401B45  sub_448EA0(index, w1, w2) - builds the 0x14/0x36A
+                        view packet {Type=0x14, SubType=0x36A, index,
+                        w1, w2, 0} and broadcasts it with
+                        sub_448F50(pMob[index].TargetX, ...TargetY, pkt, 0).
+                        Two call shapes used here: (index,0x0E,1) and
+                        (index,7,1).
+0x004C8B60  0x0040113B  sub_4C8B60(index, variant 0..3) - mob "skill show":
+                        loops over 8 fixed offsets from 0x005A1368, calls
+                        0x004A9AB0(...,0xD,0x14,...) and 0x004C8DF0, sends a
+                        0x14/0x367 packet via 0x0044BFA0, and for every mob
+                        found with HP == 0 calls 0x004BADF0 (kill) and
+                        writes 0 into its HP field.
+                        variant 4/9/0/0 with params 0xFFFF/0x6F/0x6E/0x70
+                        depending on the variant.
+0x004C8A40  0x00401A91  sub_4C8A40(index) - resets a run of state slots
+                        (0x018C..0x019E and 0x1461..0x1464 via 0x004579A0)
+                        and broadcasts a 0x14/0x36A packet with (7,1).
+0x004D1E20  0x00401C53  sub_4D1E20(index, target) - attack dispatcher:
+                        if ((s8)pMob[index][0x2EB] < 0 ||
+                             (s8)pMob[index][0x2EB] == 0x1B ||
+                             ((u8)(s16)pMob[index][0x2E4]) <= rand()%100)
+                             -> 0x004D2250(index, target)      (close attack)
+                        else -> 0x004D1F10(index, pMob[target].TargetX,
+                                           pMob[target].TargetY, 0) (ranged)
+0x0041A760  0x00401168  CMob::GetTargetPosDistance(int tz), thiscall
+                        [OLD-SRC]. Computes NextX/NextY from the mob's own
+                        TargetX/TargetY towards pMob[tz].TargetX/TargetY with a
+                        0..1 random offset, a path routine (0x0042A950 /
+                        0x00410E40) and a height/collision test using
+                        0x034EA550.
+0x0041AEF0  0x00401050  CMob::GetTargetPos(int tz), thiscall [OLD-SRC];
+                        same family as above (the two functions are nearly
+                        identical in shape).
+0x00428AF0  0x00401339  GetAction(index, x, y, MSG_Action *out) [OLD-SRC];
+                        fills the 0x34-byte packet documented in section 3.
+0x00404260  0x00401429  BASE_GetSpeed(STRUCT_SCORE *score) [OLD-SRC];
+                        `b = score[7] & 0xF; if (b == 0) b = 1; if (b > 7) b = 7;
+                         return b;`  (byte read at CurrentScore+7)
+0x00448160  0x004011D6  GridMulticast(index, x, y, void *pkt) - confirmed by
+                        its own error string "err,GridMulticast mobidx,pos"
+                        (logged through 0x004B7B00).
+0x004C3C20  0x00401A19  DoTeleport(index, x, y, int type) [OLD-SRC, older 4-arg
+                        form]: resolves the destination (0x0042A950 when
+                        type==0, else 0x0042A400), builds a MSG_Action with
+                        Effect(+0x10)=1, GridMulticasts it, then resets three
+                        per-user dwords at 0x0752C574/78/7C.
+
+
+================================================================================
+7.  WHAT WAS TAKEN FROM THE OLD SOURCE (explicit list)
+================================================================================
+Verified against the binary, used only for naming / intent:
+
+  [OLD-SRC 1] CMob::BattleProcessor() (CMob.cpp:208).  The complete set of
+              return values there (0,1,2,16,32,256,4096,0x10000) matches the
+              flags this function tests, and the two movement branches
+              (0x100, 1) are statement-for-statement the same.  => the flag
+              meanings in section 5 are from that function, confirmed by the
+              binary's own structure.
+  [OLD-SRC 2] The HP==0 block with the identical sprintf() text
+              (ProcessSecMinTimer.cpp:1515) plus DeleteMob(index,1).
+  [OLD-SRC 3] The leader/guild/RemoveEnemyList block
+              (ProcessSecMinTimer.cpp:1534-1560).
+  [OLD-SRC 4] The movement branches with GetTargetPosDistance / GetTargetPos,
+              GetAction, BASE_GetSpeed, sm.Effect = 0, GridMulticast
+              (ProcessSecMinTimer.cpp:1899-1952).  Note: the old source also
+              calls GetEmptyMobGrid() before GetAction in these branches - the
+              binary does NOT (no such call exists in the body), so that call
+              is not part of this build's behaviour.
+  [OLD-SRC 5] Behavioural names only: GetAction / GridMulticast /
+              BASE_GetSpeed / DeleteMob / RemoveEnemyList / DoTeleport /
+              ProcessAffect.  (The *field* names no longer depend on the old
+              source: they come from the supplied docs/ map - see section 3.)
+
+Everything else (offsets, widths, comparisons, constants 5/0x32/0x3C/0x50,
+0x0E, 7, 1, 3, 0x3200, the three packet branches, the unk_1FDF33C guard,
+g_MobSlotTable[1], unk_1FDF2E0 state machine) is read directly from the binary.
+
+
+================================================================================
+8.  BEHAVIOURAL DIFFERENCES vs the newer in-tree source
+================================================================================
+These are places where Code/TMSrv/ProcessSecMinTimer.cpp does something the
+2015 binary does not (or vice versa). They matter if the C++ tree is meant to
+reproduce the original server:
+
+1. No `pMob[index].MOB.CurrentScore.Hp = 0;` before the "delete hp 0" log.
+   The binary only logs and deletes (section 4, 0x004D1622).
+2. The HP test is `== 0` on a zero-extended 16-bit load (TEST/JG), not the
+   source's `<= 0` signed test, and there is no clamping of negative HP.
+3. No GetEmptyMobGrid(index, &NextX, &NextY) call in the three movement
+   branches.
+4. Flag 0x10000 is handled here with `if ((rand() & 1) == 0) send(0x0E,1)`.
+   The newer source uses that flag for the "Pista[6] mob counter + DeleteMob"
+   logic inside the *first* (user) loop instead.
+5. Flag 0x1000 contains an extra special case for the mob registered in
+   g_MobSlotTable[1] (random skill cycle driven by unk_1FDF2E0, values 0/7)
+   which has no counterpart in the newer source, and delegates the normal
+   attack to a separate function (0x004D1E20) instead of inlining the whole
+   attack block (village check, GetAttack, GetInHalf debug file, etc.).
+6. Flag 0x100 / 1 branches additionally zero the byte at MSG_Action+0x18
+   (Route[0]); the 0x10 branch does not.
+7. The 8-second affect tick is time-gated (`SecCounter % 8 == secPhase`),
+   not index-gated (`index % 16 == Sec16`).
+
+
+================================================================================
+9.  OPEN QUESTIONS / UNKNOWNS (as of this analysis)
+================================================================================
+* unk_1FDF33C (+0x69C) - RESOLVED in the follow-up pass (see the companion
+  document ProcessSecTimer_mobLoops_0x004D0A70.txt): it is the wind-up counter
+  of a deferred attack. 0x004D1F10(index, x, y, flag) sets it (when flag == 0)
+  from the high byte of MOB.SkillBonus (+0x2E4) together with the attack
+  position (unk_1FDF340/unk_1FDF344 = +0x6A0/+0x6A4); the 4th loop of the caller re-runs 0x004D1F10 with
+  flag == 1 once per second and decrements it.  0x004D15D0 therefore refuses to
+  start a new battle action while an attack is being resolved.
+* unk_1FDF2E0 (+0x640) - only 0 and 7 are ever written here; 7 is echoed to the
+  0x14/0x36A packet. Semantics unknown (client view/animation state?).
+* Why the special case compares `index` with g_MobSlotTable[1] (0x074F866C),
+  i.e. element 1 of the 100-entry slot table. The compiler resolved a named
+  global to that address; the original identifier is unknown. (For contrast,
+  the caller tests `pMob[i].unk_1FDF2D8 == 0` - unk_1FDF2D8 is the slot number
+  written by 0x004DB410 - so the table maps slot -> mob index and unk_1FDF2D8 (+0x638) holds
+  the reverse mapping.)
+* Names of 0x00448EA0 / 0x004C8B60 / 0x004C8A40 / 0x004D1E20 / 0x004AC330.
+  Their behaviour is summarised in section 6, but the original function names
+  are not recoverable from the stripped image.
+* STRUCT_MOB / STRUCT_AFFECT / CMob sizes of this build were only partially
+  derived (packed, STRUCT_SCORE = 12 x 16-bit at +0x028 / +0x040,
+  pMob stride 0x6BC, Mob.Mode at +0x534). The Affect[] array offset was not
+  needed for this function and was not determined.
+
+
+================================================================================
+10.  EVIDENCE
+================================================================================
+Artifact identity
+  path      C:\temp\rea_tmsrv\TMSRV.exe   (copy of binaries/TMSRV.exe,
+            copied off the exFAT volume E: because Ghidra has trouble there)
+  sha256    e94e90b501259d34992c2a6218c1639204ce0a44a9c538cac2635c2648dabf72
+  format    pe / executable / x86
+  provider  ghidra 12.1.3 (import_mode ephemeral-source-immutable,
+            annotation_policy read-only Windows P0)
+
+REA evidence records produced while answering this question
+  ev_ade0b218c66c0c5bfd8644cec8675ad73f1a0bcee67ac6ccf4ff7adf1923987a
+            procedure_info(0x004D15D0)  - entry, length 1703, 67 blocks, locals
+  ev_0d243d0c9526bf534b05034505547f28ddcdc3f316811df345bb3737183b2974
+            procedure_pseudo_code(0x004D15D0) - Ghidra pseudocode (Appendix A)
+
+Facts quoted in this document that do not come from those two records were read
+with: procedure_assembly(0x004D15D0), read_bytes(0x0058F1B0),
+read_bytes(0x00584054), xrefs(0x004D15D0 / 0x074F866C / 0x074F8668 /
+0x01FDF2D8 / 0x01FDF2E0 / 0x08C7632C), inspect_native_instruction(the 16 thunks
+used by this body), resolve_containing_procedure(0x004D0C31),
+procedure_pseudo_code(0x004D0A70 / 0x00428AF0 / 0x0041A760 / 0x0041AEF0 /
+0x004C3C20 / 0x00448EA0 / 0x004C8A40 / 0x004C8B60 / 0x004D1E20 / 0x004DB410 /
+0x00404260 / 0x004AC330 / 0x00448160), procedure_info(0x004AF390).
+
+Limitations of this evidence
+  * Static analysis of a shipped artifact only; nothing was executed or
+    observed at run time.
+  * Ghidra pseudocode is a derived representation, not original source; the
+    reconstruction in section 4 is a hand-translation of the disassembly.
+  * Addresses and offsets are bound to this exact SHA-256. A different build
+    will almost certainly move them.
+  * The Windows Ghidra profile is read-only; no names/comments were written
+    into a database (so nothing here depends on prior annotations).
+
+
+================================================================================
+APPENDIX A - Ghidra pseudocode, verbatim (evidence
+ev_0d243d0c9526bf534b05034505547f28ddcdc3f316811df345bb3737183b2974)
+================================================================================
+void FUN_004d15d0(int param_1,uint param_2)
+
+{
+  uint uVar1;
+  int iVar2;
+  undefined4 *puVar3;
+  undefined4 local_110 [16];
+  undefined1 local_d0 [16];
+  undefined4 local_c0;
+  undefined4 local_bc;
+  undefined1 local_9c [16];
+  undefined4 local_8c;
+  undefined4 local_88;
+  undefined1 local_84;
+  int local_68;
+  undefined1 local_64 [16];
+  undefined4 local_54;
+  undefined4 local_50;
+  undefined1 local_4c;
+  int local_30;
+  int local_2c;
+  int local_28;
+  int local_24;
+  uint local_20;
+  uint local_1c;
+  uint local_18;
+  int local_14;
+  int local_10;
+  int local_c;
+  uint local_8;
+
+  puVar3 = local_110;
+  for (iVar2 = 0x43; iVar2 != 0; iVar2 = iVar2 + -1) {
+    *puVar3 = 0xcccccccc;
+    puVar3 = puVar3 + 1;
+  }
+  local_8 = (uint)(param_2 == DAT_08c7632c % 8);
+  if (*(short *)(&DAT_01fdecec + param_1 * 0x6bc) == 0) {
+    FUN_004e3f40(&DAT_0882f518,"err,battleprocessor delete hp 0 idx:%d, leader:%d fol0:%d fol1:%d",
+                 param_1,*(undefined4 *)(&DAT_01fdf1d8 + param_1 * 0x6bc),
+                 (int)*(short *)(&DAT_01fdf28a + param_1 * 0x6bc),
+                 (int)*(short *)(&DAT_01fdf28c + param_1 * 0x6bc));
+    thunk_FUN_004b7b00(&DAT_0882f518,"-system",0);
+    thunk_FUN_004b8dc0(param_1,1);
+  }
+  else {
+    if (local_8 != 0) {
+      thunk_FUN_004ac330(param_1);
+    }
+    local_c = (int)*(short *)(&DAT_01fdf280 + param_1 * 0x6bc);
+    if ((0 < local_c) && (local_c < 0x3200)) {
+      local_10 = *(int *)(&DAT_01fdf1d8 + param_1 * 0x6bc);
+      if (local_10 == 0) {
+        local_10 = param_1;
+      }
+      local_14 = *(int *)(&DAT_01fdf1d8 + local_c * 0x6bc);
+      if (*(int *)(&DAT_01fdf1d8 + local_c * 0x6bc) == 0) {
+        local_14 = local_c;
+      }
+      local_18 = (uint)*(ushort *)(&DAT_01fdecb2 + param_1 * 0x6bc);
+      if (*(int *)(&DAT_01fdf2b0 + param_1 * 0x6bc) != 0) {
+        local_18 = 0;
+      }
+      local_1c = (uint)*(ushort *)(&DAT_01fdecb2 + local_c * 0x6bc);
+      if (*(int *)(&DAT_01fdf2b0 + local_c * 0x6bc) != 0) {
+        local_1c = 0;
+      }
+      if ((local_18 == 0) && (local_1c == 0)) {
+        local_18 = 0xffffffff;
+      }
+      if ((local_10 == local_14) || (local_18 == local_1c)) {
+        thunk_FUN_00418070(CONCAT22((short)((uint)(local_c * 0x6bc) >> 0x10),
+                                    *(short *)(&DAT_01fdf280 + param_1 * 0x6bc)));
+      }
+    }
+    if (*(int *)(&DAT_01fdf33c + param_1 * 0x6bc) == 0) {
+      local_20 = thunk_FUN_00417890();
+      local_24 = FUN_004e46f0();
+      local_24 = local_24 % 100;
+      if ((local_20 & 0x20) == 0) {
+        if ((local_20 & 0x10000) == 0) {
+          if ((local_20 & 0x1000) == 0) {
+            if ((local_20 & 0x100) == 0) {
+              if ((local_20 & 1) == 0) {
+                if ((local_20 & 2) == 0) {
+                  if ((local_20 & 0x10) != 0) {
+                    thunk_FUN_00428af0(param_1,*(undefined4 *)(&DAT_01fdf1fc + param_1 * 0x6bc),
+                                       *(undefined4 *)(&DAT_01fdf200 + param_1 * 0x6bc),local_d0);
+                    local_bc = thunk_FUN_00404260(&DAT_01fdece0 + param_1 * 0x6bc);
+                    local_c0 = 0;
+                    thunk_FUN_00448160(param_1,*(undefined4 *)(&DAT_01fdf1fc + param_1 * 0x6bc),
+                                       *(undefined4 *)(&DAT_01fdf200 + param_1 * 0x6bc),local_d0);
+                  }
+                }
+                else {
+                  thunk_FUN_004c3c20(param_1,*(undefined4 *)(&DAT_01fdf1fc + param_1 * 0x6bc),
+                                     *(undefined4 *)(&DAT_01fdf200 + param_1 * 0x6bc),0);
+                }
+              }
+              else {
+                local_68 = (int)*(short *)(&DAT_01fdf280 + param_1 * 0x6bc);
+                thunk_FUN_0041aef0(local_68);
+                if ((*(int *)(&DAT_01fdf1fc + param_1 * 0x6bc) !=
+                     *(int *)(&DAT_01fdf1f4 + param_1 * 0x6bc)) ||
+                   (*(int *)(&DAT_01fdf200 + param_1 * 0x6bc) !=
+                    *(int *)(&DAT_01fdf1f8 + param_1 * 0x6bc))) {
+                  thunk_FUN_00428af0(param_1,*(undefined4 *)(&DAT_01fdf1fc + param_1 * 0x6bc),
+                                     *(undefined4 *)(&DAT_01fdf200 + param_1 * 0x6bc),local_9c);
+                  local_84 = 0;
+                  local_88 = thunk_FUN_00404260(&DAT_01fdece0 + param_1 * 0x6bc);
+                  local_8c = 0;
+                  thunk_FUN_00448160(param_1,*(undefined4 *)(&DAT_01fdf1fc + param_1 * 0x6bc),
+                                     *(undefined4 *)(&DAT_01fdf200 + param_1 * 0x6bc),local_9c);
+                }
+              }
+            }
+            else {
+              local_30 = (int)*(short *)(&DAT_01fdf280 + param_1 * 0x6bc);
+              thunk_FUN_0041a760(local_30);
+              if ((*(int *)(&DAT_01fdf1fc + param_1 * 0x6bc) !=
+                   *(int *)(&DAT_01fdf1f4 + param_1 * 0x6bc)) ||
+                 (*(int *)(&DAT_01fdf200 + param_1 * 0x6bc) !=
+                  *(int *)(&DAT_01fdf1f8 + param_1 * 0x6bc))) {
+                thunk_FUN_00428af0(param_1,*(undefined4 *)(&DAT_01fdf1fc + param_1 * 0x6bc),
+                                   *(undefined4 *)(&DAT_01fdf200 + param_1 * 0x6bc),local_64);
+                local_4c = 0;
+                local_50 = thunk_FUN_00404260(&DAT_01fdece0 + param_1 * 0x6bc);
+                local_54 = 0;
+                thunk_FUN_00448160(param_1,*(undefined4 *)(&DAT_01fdf1fc + param_1 * 0x6bc),
+                                   *(undefined4 *)(&DAT_01fdf200 + param_1 * 0x6bc),local_64);
+              }
+            }
+          }
+          else if (param_1 == DAT_074f866c) {
+            if (*(int *)(&DAT_01fdf2e0 + param_1 * 0x6bc) == 0) {
+              local_28 = FUN_004e46f0();
+              local_28 = local_28 % 100;
+              if (local_28 < 5) {
+                thunk_FUN_004c8b60(param_1,3);
+              }
+              else if (local_28 < 0x32) {
+                thunk_FUN_004c8b60(param_1,0);
+              }
+              else if (local_28 < 0x3c) {
+                thunk_FUN_004c8b60(param_1,2);
+              }
+              else if (local_28 < 0x50) {
+                thunk_FUN_004c8a40(param_1);
+              }
+              else {
+                *(undefined4 *)(&DAT_01fdf2e0 + param_1 * 0x6bc) = 7;
+                thunk_FUN_00448ea0(param_1,*(undefined4 *)(&DAT_01fdf2e0 + param_1 * 0x6bc),1);
+              }
+            }
+            else {
+              thunk_FUN_004c8b60(param_1,1);
+              *(undefined4 *)(&DAT_01fdf2e0 + param_1 * 0x6bc) = 0;
+            }
+          }
+          else {
+            local_2c = (int)*(short *)(&DAT_01fdf280 + param_1 * 0x6bc);
+            if ((0 < local_2c) && (local_2c < 0x3200)) {
+              thunk_FUN_004d1e20(param_1,local_2c);
+            }
+          }
+        }
+        else {
+          uVar1 = FUN_004e46f0();
+          uVar1 = uVar1 & 0x80000001;
+          if ((int)uVar1 < 0) {
+            uVar1 = (uVar1 - 1 | 0xfffffffe) + 1;
+          }
+          if (uVar1 == 0) {
+            thunk_FUN_00448ea0(param_1,0xe,1);
+          }
+        }
+      }
+      else {
+        thunk_FUN_004b8dc0(param_1,3);
+      }
+    }
+  }
+  local_8 = 0x4d1c73;
+  __chkesp();
+  return;
+}
+
+================================================================================
+APPENDIX B - instruction index of the reconstructed statements
+================================================================================
+0x004D15D0  entry
+0x004D15EE  processAffect computation (DIV 8 on 0x08C7632C)
+0x004D1617  IMUL index,0x6BC ; read word [EAX+0x1FDECEC] ; TEST/JG
+0x004D162D  sprintf argument marshalling (leader, fol0, fol1)
+0x004D1668  CALL sprintf (0x004E3F40)
+0x004D1681  CALL Log     (thunk 0x004015D7 -> 0x004B7B00)
+0x004D168F  CALL DeleteMob (thunk 0x00401B90 -> 0x004B8DC0)  args (index,1)
+0x004D16A6  CALL 0x004AC330 (periodic tick)                   arg (index)
+0x004D16B7  target = word [..+0x1FDF280]
+0x004D16E1  leader = dword [..+0x1FDF1D8]
+0x004D171F  guild  = word [..+0x1FDECB2]
+0x004D1732  GuildDisable test [..+0x1FDF2B0]
+0x004D1798  RemoveEnemyList (thunk 0x0040117C -> 0x00418070), ECX=ECX+0x1FDECA0
+0x004D17B5  unk_1FDF33C test (CMP dword [..+0x1FDF33C],0 / JBE)
+0x004D17D2  BattleProcessor (thunk 0x0040159B -> 0x00417890)
+0x004D17DA  rand()%100
+0x004D17FA  DeleteMob(index,3)
+0x004D1831  sub_448EA0(index,0x0E,1)
+0x004D1851  compare index with 0x074F866C
+0x004D1866  unk_1FDF2E0 test
+0x004D1895  second rand()%100 (boss path)
+0x004D18B1  sub_4C8B60(index,3)      0x004D18C7 sub_4C8B60(index,0)
+0x004D18DD  sub_4C8B60(index,2)      0x004D18F1 sub_4C8A40(index)
+0x004D1904  unk_1FDF2E0 = 7 ; 0x004D1924 sub_448EA0(index,7,1)
+0x004D1875  sub_4C8B60(index,1) ; 0x004D1886 unk_1FDF2E0 = 0
+0x004D1937  target re-read ; 0x004D195D sub_4D1E20(index,target)
+0x004D1984  target (0x100 branch) ; 0x004D19A1 GetTargetPosDistance (0x0041A760)
+0x004D19B8  NextX/NextY vs TargetX/TargetY
+0x004D1A13  GetAction (thunk 0x00401339 -> 0x00428AF0)
+0x004D1A1B  byte [sm+0x18] = 0 ; 0x004D1A2E BASE_GetSpeed ; 0x004D1A39 [sm+0x10] = 0
+0x004D1A68  GridMulticast (thunk 0x004011D6 -> 0x00448160)
+0x004D1A93  target (0x1 branch) ; 0x004D1AA9 GetTargetPos (0x0041AEF0)
+0x004D1AC0  NextX/NextY vs TargetX/TargetY
+0x004D1B1E  GetAction ; 0x004D1B26 [sm+0x18] = 0 ; 0x004D1B3A BASE_GetSpeed ;
+            0x004D1B48 [sm+0x10] = 0 ; 0x004D1B7D GridMulticast
+0x004D1BBA  DoTeleport (thunk 0x00401A19 -> 0x004C3C20) args (index,NextX,NextY,0)
+0x004D1C00  GetAction (0x10 branch) ; 0x004D1C18 BASE_GetSpeed ; 0x004D1C20 [sm+0x14]
+            0x004D1C26 [sm+0x10]=0 ; 0x004D1C5B GridMulticast
+0x004D1C63  epilogue
+================================================================================
+
+================================================================================
+APPENDIX C - address -> CMob member map used by this document
+================================================================================
+The Ghidra pseudocode in Appendix A and the instruction index in Appendix B
+still show raw addresses; this table is the translation that section 3-5 use.
+Base: pMob[i] = 0x01FDECA0 + i * 0x6BC   (via docs/TMSRV_CMOB_FIELDS.txt)
+
+  raw address (i = 0)      offset   CMob / STRUCT_MOB member
+  ----------------------   ------   -------------------------------------------
+  0x01FDECB2               +0x012   MOB.Guild            (STRUCT_MOB, byte 18)
+  0x01FDECE0               +0x040   MOB.CurrentScore     (STRUCT_MOB, byte 64)
+  0x01FDECEC               +0x04C   MOB.CurrentScore.Hp  (CurrentScore + 0x0C)
+  0x01FDF1D4               +0x534   Mode                 (CMob 1332)
+  0x01FDF1D8               +0x538   Leader               (CMob 1336)
+  0x01FDF1F4               +0x554   TargetX              (CMob 1364)
+  0x01FDF1F8               +0x558   TargetY              (CMob 1368)
+  0x01FDF1FC               +0x55C   NextX                (CMob 1372)
+  0x01FDF200               +0x560   NextY                (CMob 1376)
+  0x01FDF280               +0x5E0   CurrentTarget        (CMob 1504)
+  0x01FDF28A               +0x5EA   PartyList[0]         (CMob 1514)
+  0x01FDF28C               +0x5EC   PartyList[1]         (CMob 1516)
+  0x01FDF2B0               +0x610   GuildDisable         (CMob 1552)
+  0x01FDF2E0               +0x640   unk_1FDF2E0          (CMob 1600)
+  0x01FDF33C               +0x69C   unk_1FDF33C          (CMob 1692)
+
+Globals used by this function
+  0x08C7632C   SecCounter          (int, incremented once per second)
+  0x0882F518   shared sprintf/log text buffer
+  0x074F8668   g_MobSlotTable[100] (int; element [1] = 0x074F866C)
+  0x0058F1B0   "err,battleprocessor delete hp 0 idx:%d, leader:%d fol0:%d fol1:%d"
+  0x00584054   "-system"
+================================================================================
