@@ -46,6 +46,12 @@ connect_timeout_seconds = 10
 statement_timeout_ms = 5000
 lock_timeout_ms = 2000
 
+# Optional admin-IP allowlist for the NP admin port. Each entry is a dotted-quad
+# IPv4 address; at most 10 entries, duplicates are rejected, and an absent or
+# empty list admits no admin address. DBSrv no longer reads Admin.txt. The list
+# is applied at boot and `reloadsecurity` re-reads it without a restart.
+admin_ips = ["127.0.0.1"]
+
 [dbsrv.redirect]
 # The redirect client password is never stored here. Set
 # W2PP_REDIRECT_PASSWORD when redirect is enabled.

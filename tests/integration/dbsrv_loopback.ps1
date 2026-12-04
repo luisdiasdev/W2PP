@@ -33,12 +33,8 @@ $pgDatabase = if ($env:W2PP_PG_DATABASE) { $env:W2PP_PG_DATABASE } else { "w2pp"
 $pgUser = if ($env:W2PP_PG_USER) { $env:W2PP_PG_USER } else { "w2pp" }
 $pgSslMode = if ($env:W2PP_PG_SSLMODE) { $env:W2PP_PG_SSLMODE } else { "prefer" }
 
-$redirectListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-$redirectListener.Start()
-$redirectPort = $redirectListener.LocalEndpoint.Port
-$redirectAccept = $redirectListener.AcceptTcpClientAsync()
-
-$settings = @"
+function Write-DbSettings([string]$AdminLine = "") {
+    $text = @"
 config_version = 1
 
 [[server_list.groups]]
@@ -51,6 +47,7 @@ port = $pgPort
 database = "$pgDatabase"
 user = "$pgUser"
 sslmode = "$pgSslMode"
+$AdminLine
 
 [dbsrv.redirect]
 enabled = true
@@ -62,7 +59,15 @@ client_id = "test"
 local_ip = "127.0.0.1"
 "@
 
-Set-Content -Path (Join-Path $ExeDir "settings.toml") -Value $settings -Encoding ascii
+    Set-Content -Path (Join-Path $ExeDir "settings.toml") -Value $text -Encoding ascii
+}
+
+$redirectListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+$redirectListener.Start()
+$redirectPort = $redirectListener.LocalEndpoint.Port
+$redirectAccept = $redirectListener.AcceptTcpClientAsync()
+
+Write-DbSettings 'admin_ips = ["127.0.0.1"]'
 $env:W2PP_REDIRECT_PASSWORD = "test"
 
 $check = Start-Process -FilePath $exe -ArgumentList "--check-settings" `
@@ -91,11 +96,14 @@ if ($LASTEXITCODE -ne 0) { throw "content-pack build --client failed" }
 
 [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "AttributeMap.dat"), (New-Object byte[] (1024 * 1024)))
 
-Set-Content -Path (Join-Path $ExeDir "Admin.txt") -Value "0 127 0 0 1" -Encoding ascii
+# A conflicting legacy file must be ignored: the settings allowlist is the only
+# source. If DBSrv still read this file, loopback would not be admitted below.
+Set-Content -Path (Join-Path $ExeDir "Admin.txt") -Value "0 10 1 2 3" -Encoding ascii
 
 $server = Start-Process -FilePath $exe -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
 
 $results = @()
+$consoleServer = $null
 
 function Connect-Loopback([int]$Port, [int]$TimeoutMs = 3000) {
     $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
@@ -125,16 +133,18 @@ function Read-WithTimeout([System.Net.Sockets.TcpClient]$Client, [int]$TimeoutMs
 try {
     $game = Connect-Loopback 7514
     if ($game -eq $null) { throw "DB port 7514 did not accept a loopback connection" }
+    Start-Sleep -Milliseconds 500
     Send-InitCode $game
-    Start-Sleep -Milliseconds 300
+    Start-Sleep -Milliseconds 800
     $gameRead = Read-WithTimeout $game
     $results += [pscustomobject]@{ Test = "game accept"; Passed = ($gameRead -gt 0); Detail = "$gameRead bytes" }
     $game.Close()
 
     $admin = Connect-Loopback 8895
     if ($admin -eq $null) { throw "admin port 8895 did not accept a loopback connection" }
+    Start-Sleep -Milliseconds 500
     Send-InitCode $admin
-    Start-Sleep -Milliseconds 300
+    Start-Sleep -Milliseconds 800
     $adminRead = Read-WithTimeout $admin
     $results += [pscustomobject]@{ Test = "admin accept"; Passed = ($adminRead -gt 0); Detail = "$adminRead bytes" }
     $admin.Close()
@@ -173,32 +183,117 @@ try {
         $results += [pscustomobject]@{ Test = "unknown IP rejection"; Passed = $true; Detail = "skipped (no non-loopback IPv4)" }
     }
 
+    if ($lan -ne $null) {
+        $adminOuter = $null
+        try {
+            $adminOuter = [System.Net.Sockets.TcpClient]::new()
+            $adminOuter.Connect($lan.ToString(), 8895)
+            Start-Sleep -Milliseconds 300
+            $adminOuterRead = Read-WithTimeout $adminOuter 1000
+            $results += [pscustomobject]@{ Test = "unlisted admin rejection"; Passed = ($adminOuterRead -eq 0); Detail = "$adminOuterRead bytes from $($lan.ToString())" }
+        } catch {
+            $results += [pscustomobject]@{ Test = "unlisted admin rejection"; Passed = $true; Detail = "connection refused" }
+        } finally {
+            if ($adminOuter -ne $null) { $adminOuter.Close() }
+        }
+    } else {
+        $results += [pscustomobject]@{ Test = "unlisted admin rejection"; Passed = $true; Detail = "skipped (no non-loopback IPv4)" }
+    }
+
     if (-not $server.HasExited) { $server.Kill(); $server.WaitForExit() }
     Start-Sleep -Milliseconds 500
 
-    $commands = Join-Path $ExeDir "console-commands.txt"
-    $consoleOut = Join-Path $ExeDir "console.out"
-    $consoleErr = Join-Path $ExeDir "console.err"
-    Set-Content -Path $commands -Value "status`nreadmobbase`nquit" -Encoding ascii
-    Remove-Item $consoleOut, $consoleErr -ErrorAction SilentlyContinue
+    # Empty allowlist: the legacy Admin.txt still whitelists loopback, so this
+    # also proves the file is not read. reloadsecurity then adds loopback and
+    # an invalid document keeps the old list active.
+    Set-Content -Path (Join-Path $ExeDir "Admin.txt") -Value "0 127 0 0 1" -Encoding ascii
+    Write-DbSettings ""
 
-    $env:W2PP_FORCE_CONSOLE = "1"
-    $batch = Join-Path $ExeDir "run-console.bat"
-    Set-Content -Path $batch -Value "@echo off`r`n`"$exe`" < `"$commands`"" -Encoding ascii
-    $console = Start-Process -FilePath $env:ComSpec -ArgumentList "/c", $batch `
-        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden `
-        -RedirectStandardOutput $consoleOut -RedirectStandardError $consoleErr
-    Remove-Item Env:\W2PP_FORCE_CONSOLE -ErrorAction SilentlyContinue
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $exe
+    $psi.WorkingDirectory = $ExeDir
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables["W2PP_FORCE_CONSOLE"] = "1"
 
-    $exited = $console.WaitForExit(10000)
-    if (-not $exited) { $console.Kill() }
-    $consoleOutput = if (Test-Path $consoleOut) { Get-Content $consoleOut -Raw } else { "" }
-    $consoleOk = $exited -and ($console.ExitCode -eq 0) -and ($consoleOutput -match "server group")
-    $results += [pscustomobject]@{ Test = "console commands"; Passed = $consoleOk; Detail = "exit=$($console.ExitCode) status=$($consoleOutput -match 'server group')" }
+    $consoleServer = [System.Diagnostics.Process]::new()
+    $consoleServer.StartInfo = $psi
+    [void]$consoleServer.Start()
+
+    $consoleOutTask = $consoleServer.StandardOutput.ReadToEndAsync()
+    $consoleErrTask = $consoleServer.StandardError.ReadToEndAsync()
+
+    $probe = Connect-Loopback 8895 15000
+    if ($probe -eq $null) {
+        $results += [pscustomobject]@{ Test = "empty admin allowlist"; Passed = $false; Detail = "admin port did not accept" }
+    } else {
+        $probe.Close()
+        Start-Sleep -Milliseconds 300
+
+        $emptyClient = Connect-Loopback 8895
+        $emptyRead = if ($emptyClient -ne $null) { Read-WithTimeout $emptyClient 1500 } else { -1 }
+        if ($emptyClient -ne $null) { $emptyClient.Close() }
+        $results += [pscustomobject]@{ Test = "empty admin allowlist rejects loopback"; Passed = ($emptyRead -eq 0); Detail = "$emptyRead bytes" }
+
+        Write-DbSettings 'admin_ips = ["127.0.0.1"]'
+        $consoleServer.StandardInput.WriteLine("reloadsecurity")
+        $consoleServer.StandardInput.Flush()
+        Start-Sleep -Milliseconds 800
+
+        $added = Connect-Loopback 8895
+        $addedRead = 0
+        if ($added -ne $null) {
+            Send-InitCode $added
+            Start-Sleep -Milliseconds 300
+            $addedRead = Read-WithTimeout $added 1500
+            $added.Close()
+        }
+        $results += [pscustomobject]@{ Test = "reloadsecurity adds an address"; Passed = ($addedRead -gt 0); Detail = "$addedRead bytes" }
+
+        Write-DbSettings 'admin_ips = ["127.0.0.256"]'
+        $invalidBefore = (Get-FileHash (Join-Path $ExeDir "settings.toml") -Algorithm SHA256).Hash
+        $consoleServer.StandardInput.WriteLine("reloadsecurity")
+        $consoleServer.StandardInput.Flush()
+        Start-Sleep -Milliseconds 800
+
+        $kept = Connect-Loopback 8895
+        $keptRead = 0
+        if ($kept -ne $null) {
+            Send-InitCode $kept
+            Start-Sleep -Milliseconds 300
+            $keptRead = Read-WithTimeout $kept 1500
+            $kept.Close()
+        }
+        $invalidAfter = (Get-FileHash (Join-Path $ExeDir "settings.toml") -Algorithm SHA256).Hash
+        $results += [pscustomobject]@{ Test = "invalid reload keeps the old list"; Passed = ($keptRead -gt 0); Detail = "$keptRead bytes" }
+        $results += [pscustomobject]@{ Test = "reloadsecurity does not rewrite settings"; Passed = ($invalidBefore -eq $invalidAfter); Detail = "settingsStable=$($invalidBefore -eq $invalidAfter)" }
+
+        $consoleServer.StandardInput.WriteLine("quit")
+        $consoleServer.StandardInput.Close()
+
+        $exited = $consoleServer.WaitForExit(15000)
+        if (-not $exited) { $consoleServer.Kill() }
+
+        $consoleOutput = $consoleOutTask.Result
+        $logOk = $consoleOutput -match "security settings reloaded" -and
+            $consoleOutput -match "dbsrv\.admin_ips\[0\]"
+        $results += [pscustomobject]@{ Test = "reloadsecurity logs success and diagnostic"; Passed = $logOk; Detail = "exit=$($consoleServer.ExitCode) success=$($consoleOutput -match 'security settings reloaded') diagnostic=$($consoleOutput -match 'dbsrv\.admin_ips\[0\]')" }
+
+        if (-not $logOk) {
+            Write-Host "--- reload console output"
+            Write-Host $consoleOutput
+            Write-Host "--- reload console error"
+            Write-Host $consoleErrTask.Result
+        }
+    }
 }
 finally {
     if (-not $server.HasExited) { $server.Kill() }
+    if ($consoleServer -ne $null -and -not $consoleServer.HasExited) { $consoleServer.Kill() }
     $redirectListener.Stop()
+    Remove-Item Env:\W2PP_FORCE_CONSOLE -ErrorAction SilentlyContinue
     Remove-Item Env:\W2PP_REDIRECT_PASSWORD -ErrorAction SilentlyContinue
 }
 

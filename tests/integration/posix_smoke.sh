@@ -105,10 +105,9 @@ done
 head -c 1048576 /dev/zero > "$RUN_DIR/AttributeMap.dat"
 head -c 16 /dev/zero > "$RUN_DIR/heightmap.dat"
 
-printf 'config_version = 1\n\n[[server_list.groups]]\naddress = "127.0.0.1"\ngame_servers = ["127.0.0.1"]\n\n[dbsrv]\nhost = "%s"\nport = %s\ndatabase = "%s"\nuser = "%s"\nsslmode = "%s"\n\n[tmsrv]\nlocal_ip = "127.0.0.1"\n' \
+printf 'config_version = 1\n\n[[server_list.groups]]\naddress = "127.0.0.1"\ngame_servers = ["127.0.0.1"]\n\n[dbsrv]\nhost = "%s"\nport = %s\ndatabase = "%s"\nuser = "%s"\nsslmode = "%s"\nadmin_ips = ["127.0.0.1"]\n\n[tmsrv]\nlocal_ip = "127.0.0.1"\n' \
 	"$W2PP_PG_HOST" "${W2PP_PG_PORT:-5432}" "${W2PP_PG_DATABASE:-w2pp}" \
 	"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" > "$RUN_DIR/settings.toml"
-printf '0 127 0 0 1\n' > "$RUN_DIR/Admin.txt"
 
 # Generate the content pack before any content check: the servers load the
 # migrated packs from ../../Common/content and do not fall back to the legacy

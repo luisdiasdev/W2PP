@@ -55,6 +55,9 @@ key, position and accepted range:
 - `[tmsrv.game.treasure]` entries accept exactly five item and rate values;
 - `[tmsrv.security.mac_block]` accepts at most 200 entries and each `address`
   has exactly four octets in 0-255;
+- `[dbsrv] admin_ips` accepts at most 10 entries; each entry must be a
+  dotted-quad IPv4 address, and malformed, out-of-range or duplicate entries
+  fail startup with the entry index;
 - the PostgreSQL and redirect passwords are not accepted from the document.
 
 Values the servers change at runtime are stored in a server-owned
@@ -237,6 +240,42 @@ online guessing impractical, but operators should prefer 6-digit tokens, keep
 database access restricted and treat the cost factor as a floor. A
 server-side pepper remains a possible follow-up.
 
+## Admin allowlist
+
+The NP admin port accepts connections only from the addresses in
+`[dbsrv] admin_ips`:
+
+```toml
+[dbsrv]
+admin_ips = ["127.0.0.1", "10.0.0.5"]
+```
+
+At most 10 entries are accepted. Each entry must be a dotted-quad IPv4 address;
+duplicates are rejected after normalization. An absent or empty list admits no
+admin address, matching a missing legacy `Admin.txt`. DBSrv never reads
+`Admin.txt` at runtime.
+
+Convert a legacy `Admin.txt` before removing the file. The leading index is not
+used: entries are applied in document order.
+
+```text
+0 127.0.0.1
+1 10.0.0.5
+```
+
+becomes
+
+```toml
+[dbsrv]
+admin_ips = ["127.0.0.1", "10.0.0.5"]
+```
+
+The list is applied at boot before the admin listener starts. The
+`reloadsecurity` console command re-reads and validates `settings.toml`, then
+atomically replaces only the allowlist; a failed load logs the diagnostic and
+keeps the previous list. PostgreSQL, redirect, content and gameplay values are
+not changed.
+
 ## PostgreSQL storage
 
 DBSrv uses PostgreSQL 19 as the only writable store for accounts, characters,
@@ -366,7 +405,6 @@ existing layout is preserved:
   dbsrv.exe            # dbsrv on Linux
   settings.toml         # operator-owned (template: settings.sample.toml)
   runtime.toml         # server-owned overrides; created on first change
-  Admin.txt            # optional whitelist
   Import/Item/         # import drop directories
   Import/User/
   Import/Donate/
@@ -435,6 +473,7 @@ FIFO in scripted runs.
 | Command | Action |
 |---|---|
 | `status` | Prints the current group, local IP, game-server slots/open state and admin slots. |
+| `reloadsecurity` | Re-reads and validates `settings.toml`, then replaces only the admin allowlist. A failed reload logs the diagnostic and keeps the previous list; PostgreSQL, redirect, content and gameplay values are unchanged and no file is written. |
 | `readmobbase` | Reloads the `base_mobs` pack for subsequent character creation; a failed reload keeps the previous base set. |
 | `exportguildchamp <path> [server]` | Writes the five city, guild-name and guild-mark lines from the guild tables for the given game-server slot (default 0). It never changes guild state. |
 | `quit` | Graceful shutdown. |
@@ -459,10 +498,12 @@ DBSrv, and verifies:
 
 - a game-server connection from loopback is accepted and receives the initial
   DB signals;
-- an admin connection from the whitelisted loopback address is accepted and
-  receives the ID/password challenge;
+- an admin connection from an address listed in `dbsrv.admin_ips` is accepted
+  and receives the ID/password challenge;
 - a loopback redirect listener receives the four-byte init handshake;
-- a connection from a non-whitelisted address is rejected.
+- a connection from a non-whitelisted address is rejected;
+- `reloadsecurity` swaps the allowlist without a restart, and an invalid
+  document leaves the previous list active.
 
 Run it through CTest:
 
@@ -533,9 +574,10 @@ from the verified `maps` pack. A missing or corrupted map sidecar is fatal at
 startup. Keep the legacy files only for rollback to the previous binary.
 
 TMSrv does not read or write `DBSRV/Run/Admin.txt` and does not read
-`DBSRV/Run/Mac.txt`. The admin allowlist belongs to DBSrv, which keeps its own
-`Admin.txt` next to `dbsrv.exe`; the MAC block list moved to
-`settings.toml` (see `tmsrv.security.mac_block` below).
+`DBSRV/Run/Mac.txt`. DBSrv's admin allowlist moved to `settings.toml`
+(`[dbsrv] admin_ips`) and the MAC block list moved to
+`settings.toml` (see `tmsrv.security.mac_block` below). Neither server reads
+an `Admin.txt` or `Mac.txt` at runtime.
 
 TMSrv also never reads or writes `GuildInfo`, `Guild_<group>_<server>.txt`,
 `Chall_<group>_<server>.txt`, `Trans.txt` or `GuildChamp_<group>_<server>.txt`.

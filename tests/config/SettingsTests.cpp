@@ -52,6 +52,7 @@ config::Settings SampleSettings()
 	settings.dbsrv.bcrypt_cost = 11;
 	settings.dbsrv.auth_max_failures = 7;
 	settings.dbsrv.auth_lockout_seconds = 120;
+	settings.dbsrv.admin_ips = { "127.0.0.1", "10.0.0.5" };
 	settings.dbsrv.redirect.enabled = false;
 
 	settings.tmsrv.local_ip = "127.0.0.1";
@@ -74,6 +75,18 @@ config::Settings SampleSettings()
 	settings.tmsrv.security.mac_block.push_back(blocked);
 
 	return settings;
+}
+
+std::string AdminDocument(const std::string &adminIps)
+{
+	return std::string("config_version = 1\n")
+		+ "[[server_list.groups]]\n"
+		+ "address = \"127.0.0.1\"\n"
+		+ "game_servers = [\"127.0.0.1\"]\n\n"
+		+ "[dbsrv]\n"
+		+ "admin_ips = " + adminIps + "\n\n"
+		+ "[tmsrv]\n"
+		+ "local_ip = \"127.0.0.1\"\n";
 }
 
 std::vector<std::string> DocumentedKeys()
@@ -101,6 +114,7 @@ std::vector<std::string> DocumentedKeys()
 		"dbsrv.connect_timeout_seconds",
 		"dbsrv.statement_timeout_ms",
 		"dbsrv.lock_timeout_ms",
+		"dbsrv.admin_ips",
 		"dbsrv.redirect",
 		"dbsrv.redirect.enabled",
 		"dbsrv.redirect.host",
@@ -180,6 +194,9 @@ TEST_CASE("settings round-trip parse", "[settings][config]")
 	REQUIRE(settings.dbsrv.bcrypt_cost == 11);
 	REQUIRE(settings.dbsrv.auth_max_failures == 7);
 	REQUIRE(settings.dbsrv.auth_lockout_seconds == 120);
+	REQUIRE(settings.dbsrv.admin_ips.size() == 2);
+	REQUIRE(settings.dbsrv.admin_ips[0] == "127.0.0.1");
+	REQUIRE(settings.dbsrv.admin_ips[1] == "10.0.0.5");
 
 	REQUIRE(settings.tmsrv.local_ip == "127.0.0.1");
 	REQUIRE(settings.tmsrv.game.party_bonus == 125);
@@ -248,6 +265,7 @@ TEST_CASE("settings defaults match the legacy server defaults",
 	REQUIRE(settings.dbsrv.connect_timeout_seconds == 10);
 	REQUIRE(settings.dbsrv.statement_timeout_ms == 5000);
 	REQUIRE(settings.dbsrv.lock_timeout_ms == 2000);
+	REQUIRE(settings.dbsrv.admin_ips.empty());
 	REQUIRE_FALSE(settings.dbsrv.redirect.enabled);
 
 	REQUIRE(settings.tmsrv.game.ev_notice == 1);
@@ -536,6 +554,99 @@ TEST_CASE("mac block list expands into the fixed legacy table",
 
 	for (std::size_t i = 2; i < table.size(); ++i)
 		REQUIRE(table[i] == std::array<std::int32_t, 4>{0, 0, 0, 0});
+}
+
+TEST_CASE("settings accepts the DBSrv admin allowlist and defaults to empty",
+	"[settings][admin]")
+{
+	const config::LoadResult empty = LoadAs(kValidDocument,
+		config::ProcessKind::DbServer);
+
+	INFO(empty.error);
+	REQUIRE(empty.ok);
+	REQUIRE(empty.settings.dbsrv.admin_ips.empty());
+
+	const config::LoadResult result = LoadAs(
+		AdminDocument("[\"127.0.0.1\", \"10.0.0.5\"]"),
+		config::ProcessKind::DbServer);
+
+	INFO(result.error);
+	REQUIRE(result.ok);
+	REQUIRE(result.settings.dbsrv.admin_ips.size() == 2);
+	REQUIRE(result.settings.dbsrv.admin_ips[0] == "127.0.0.1");
+	REQUIRE(result.settings.dbsrv.admin_ips[1] == "10.0.0.5");
+
+	const config::LoadResult emptyList = LoadAs(AdminDocument("[]"),
+		config::ProcessKind::DbServer);
+
+	INFO(emptyList.error);
+	REQUIRE(emptyList.ok);
+	REQUIRE(emptyList.settings.dbsrv.admin_ips.empty());
+}
+
+TEST_CASE("settings rejects a malformed DBSrv admin address",
+	"[settings][admin][validation]")
+{
+	const config::LoadResult result = LoadAs(
+		AdminDocument("[\"127.0.0\"]"), config::ProcessKind::DbServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("dbsrv.admin_ips[0]") != std::string::npos);
+	REQUIRE(result.error.find("dotted-quad IPv4 address")
+		!= std::string::npos);
+}
+
+TEST_CASE("settings rejects an out-of-range DBSrv admin octet",
+	"[settings][admin][validation]")
+{
+	const config::LoadResult result = LoadAs(
+		AdminDocument("[\"127.0.0.256\"]"), config::ProcessKind::DbServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("dbsrv.admin_ips[0]") != std::string::npos);
+	REQUIRE(result.error.find("dotted-quad IPv4 address")
+		!= std::string::npos);
+}
+
+TEST_CASE("settings rejects a duplicate DBSrv admin address",
+	"[settings][admin][validation]")
+{
+	const config::LoadResult result = LoadAs(
+		AdminDocument("[\"127.0.0.1\", \"127.000.000.001\"]"),
+		config::ProcessKind::DbServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("dbsrv.admin_ips[1]") != std::string::npos);
+	REQUIRE(result.error.find("duplicate of dbsrv.admin_ips[0]")
+		!= std::string::npos);
+}
+
+TEST_CASE("settings rejects more than 10 DBSrv admin addresses",
+	"[settings][admin][validation]")
+{
+	std::string addresses = "[";
+
+	for (int i = 0; i < config::kMaxAdminIps + 1; ++i)
+	{
+		if (i != 0)
+			addresses += ", ";
+
+		addresses += "\"10.0.0." + std::to_string(i + 1) + "\"";
+	}
+
+	addresses += "]";
+
+	const config::LoadResult result = LoadAs(AdminDocument(addresses),
+		config::ProcessKind::DbServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("dbsrv.admin_ips") != std::string::npos);
+	REQUIRE(result.error.find("found 11 entries") != std::string::npos);
+	REQUIRE(result.error.find("0-10 IPv4 addresses") != std::string::npos);
 }
 
 TEST_CASE("environment overrides win over the settings document",
