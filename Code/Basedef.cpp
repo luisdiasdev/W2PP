@@ -2556,13 +2556,7 @@ bool BASE_CheckHangul(unsigned short word)
 int BASE_InitializeBaseDef()
 {
 	memset(ChargedGuildList, 0, sizeof(ChargedGuildList));
-
-	int ret	= 1;
-	int tret = 0;
-
-	BASE_InitializeAttribute();
-
-	return ret;
+	return 1;
 }
 
 void BASE_ApplyAttribute(char *pHeight, int size)
@@ -5333,36 +5327,6 @@ int BASE_ApplyServerList(const config::ServerListSettings &list)
 				sizeof(g_pServerList[group][index + 1]) - 1);
 		}
 	}
-
-	return true;
-}
-
-int BASE_InitializeAttribute()
-{
-	int tsum = 0;
-	int sum = 0;
-
-	char FileName[128];
-
-	strcpy(FileName, "./AttributeMap.dat");
-
-	FILE *fp = NULL;
-
-	fp = fopen(FileName, "rb");
-
-	if (fp == NULL)
-		fp = fopen("../../TMSRV/Run/AttributeMap.dat", "rb");
-	
-	if(fp == NULL)
-	{
-		platform::ReportFatal("There is no file", "AttributeMap.dat");
-
-		return false;
-	}
-
-	fread(g_pAttribute, 1024, 1024, fp);
-
-	fclose(fp);
 
 	return true;
 }

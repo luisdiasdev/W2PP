@@ -121,6 +121,11 @@ void MergePack(PackId id, Snapshot *target, Snapshot *parsed)
 		target->has_merchants = true;
 		break;
 
+	case PackId::Maps:
+		target->maps = std::move(parsed->maps);
+		target->has_maps = true;
+		break;
+
 	case PackId::Unknown:
 		break;
 	}

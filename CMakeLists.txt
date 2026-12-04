@@ -233,6 +233,8 @@ add_library(w2pp_content STATIC
   Code/content/Sha256.h
   Code/content/MobFile.cpp
   Code/content/MobFile.h
+  Code/content/MapData.cpp
+  Code/content/MapData.h
   Code/content/Toml.h
   Code/content/Manifest.cpp
   Code/content/Manifest.h
@@ -525,6 +527,7 @@ if(BUILD_TESTING)
     tests/content/ArtifactTests.cpp
     tests/content/ApplyTests.cpp
     tests/content/FidelityTests.cpp
+    tests/content/MapPackTests.cpp
     tests/content/MobPackTests.cpp
     tests/content/MerchantPackTests.cpp
     tests/net/TransportTests.cpp
