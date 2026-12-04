@@ -43,6 +43,36 @@ if (-not $env:W2PP_PG_HOST) {
 $server = $null
 $fixtureRoot = Join-Path $env:TEMP "w2pp_e2e_fixture_$PID"
 
+function Count-ListenLines {
+    $count = 0
+
+    $logs = @(Get-ChildItem (Join-Path $ExeDir "Log") -Filter "*.txt" -File -ErrorAction SilentlyContinue)
+
+    foreach ($log in $logs) {
+        $text = Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue
+        if ($text) { $count += ([regex]::Matches($text, "db server listening")).Count }
+    }
+
+    return $count
+}
+
+function Start-DbServer {
+    $before = Count-ListenLines
+
+    $script:server = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
+        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
+
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($script:server.HasExited) { throw "dbsrv exited with code $($script:server.ExitCode)" }
+        if ((Count-ListenLines) -gt $before) { Start-Sleep -Milliseconds 300; return }
+        Start-Sleep -Milliseconds 250
+    }
+
+    throw "DBSrv did not listen on 7514"
+}
+
 try {
     $pgPort = if ($env:W2PP_PG_PORT) { $env:W2PP_PG_PORT } else { "5432" }
     $pgDatabase = if ($env:W2PP_PG_DATABASE) { $env:W2PP_PG_DATABASE } else { "w2pp" }
@@ -84,22 +114,7 @@ local_ip = "127.0.0.1"
     if ($LASTEXITCODE -ne 0) { throw "dbimport failed" }
     Get-Content (Join-Path $fixtureRoot "import.txt") | ForEach-Object { Write-Host "import: $_" }
 
-    $server = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
-        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
-
-    $deadline = [DateTime]::UtcNow.AddSeconds(20)
-    $listening = $false
-    while ([DateTime]::UtcNow -lt $deadline) {
-        if ($server.HasExited) { throw "dbsrv exited with code $($server.ExitCode)" }
-        try {
-            $client = [System.Net.Sockets.TcpClient]::new()
-            $task = $client.ConnectAsync("127.0.0.1", 7514)
-            if ($task.Wait(300) -and $client.Connected) { $listening = $true; $client.Close(); break }
-            $client.Close()
-        } catch { }
-        Start-Sleep -Milliseconds 250
-    }
-    if (-not $listening) { throw "DBSrv did not listen on 7514" }
+    Start-DbServer
 
     & (Join-Path $ExeDir "db_login_probe.exe") 127.0.0.1 7514 MISSING hunter2
     $missing = $LASTEXITCODE

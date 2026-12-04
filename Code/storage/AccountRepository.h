@@ -116,6 +116,34 @@ public:
 	bool VerifyToken(long long account_id, const std::string &token,
 		bool *matched, std::string *error);
 
+	// --- Admin mutations ------------------------------------------------
+
+	// Add `amount` to accounts.donate in one transaction. Negative amounts are
+	// rejected; `new_donate` receives the committed value.
+	bool AddDonate(long long account_id, int amount, int *new_donate,
+		std::string *error);
+
+	// Queue an item grant for an account (character_id 0 = account-scoped).
+	bool InsertItemGrant(long long account_id, long long character_id,
+		const ItemSlot &item, const std::string &note, long long *grant_id,
+		std::string *error);
+
+	// Pending grants joined with the account name, oldest first.
+	bool PendingItemGrants(std::vector<ItemGrantRecord> *out, int limit,
+		std::string *error);
+
+	/*
+	 * Deliver a pending grant into the first free account_cargo position and
+	 * mark it applied in the same transaction. Marks it failed with a
+	 * diagnostic when no position is free. A grant that is no longer pending
+	 * reports AlreadyProcessed and is left untouched.
+	 */
+	bool DeliverItemGrantToCargo(long long grant_id, ItemGrantOutcome *outcome,
+		std::string *error);
+
+	// Mark a pending grant applied (used after an online delivery).
+	bool MarkItemGrantApplied(long long grant_id, std::string *error);
+
 	// --- Reports and export ------------------------------------------------
 
 	struct DayLogEntry

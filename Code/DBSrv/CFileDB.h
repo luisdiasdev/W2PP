@@ -48,8 +48,6 @@ typedef struct
 	 int State;
 } STRUCT_ACCOUNTLIST;
 
-int ProcessRecord(int conn, char * str);
-
 class CFileDB
 {
 public:
@@ -57,9 +55,6 @@ public:
 
 	CFileDB();
 	~CFileDB();
-
-	int  AddAccount				(char *id, char *pass, char *name, int ssn1, int ssn2, char *email, char *tel, char *addr, int bonus);
-	int  UpdateAccount			(char *id, char *pass);
 
 	int  ProcessMessage			(char *Msg, int conn);
 
@@ -83,7 +78,6 @@ public:
 	void SendDBSavingQuit		(int Idx, int mode);
 
 	int  DBWriteAccount         (STRUCT_ACCOUNTFILE *account);
-	int  DBExportAccount		(STRUCT_ACCOUNTFILE *file);
 	int  DBReadAccount          (STRUCT_ACCOUNTFILE *file);
 
 	int  DBCheckImpleName		(char **ilchat, char * Str);
@@ -96,6 +90,10 @@ public:
 	void SendGuildInfo			(int srv, int Guild);
 	int  GetEncPassword			(int idx, int *Enc);
 	void SetEncPassword			(int idx, int newsrv, int *Enc, int Unk);
+
+	// Apply pending item grants: online delivery first, otherwise the first
+	// free account_cargo position. Runs from the one-second tick.
+	void ProcessItemGrants();
 
 	// PostgreSQL storage. InitStorage connects, migrates and prepares the
 	// repository; every game/admin persistence call below goes through it.

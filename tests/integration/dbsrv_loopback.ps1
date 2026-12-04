@@ -23,9 +23,6 @@ if (-not (Test-Path $exe)) { throw "dbsrv.exe not found at $exe" }
 
 New-Item -ItemType Directory -Force -Path `
     (Join-Path $ExeDir "Log"), `
-    (Join-Path $ExeDir "Import\Item"), `
-    (Join-Path $ExeDir "Import\User"), `
-    (Join-Path $ExeDir "Import\Donate"), `
     $CommonDir | Out-Null
 
 $pgPort = if ($env:W2PP_PG_PORT) { $env:W2PP_PG_PORT } else { "5432" }
@@ -96,11 +93,28 @@ if ($LASTEXITCODE -ne 0) { throw "content-pack build --client failed" }
 
 [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "AttributeMap.dat"), (New-Object byte[] (1024 * 1024)))
 
-# A conflicting legacy file must be ignored: the settings allowlist is the only
-# source. If DBSrv still read this file, loopback would not be admitted below.
-Set-Content -Path (Join-Path $ExeDir "Admin.txt") -Value "0 10 1 2 3" -Encoding ascii
+function Count-ListenLines {
+    $count = 0
+    $logs = @(Get-ChildItem (Join-Path $ExeDir "Log") -Filter "*.txt" -File -ErrorAction SilentlyContinue)
+    foreach ($log in $logs) {
+        $text = Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue
+        if ($text) { $count += ([regex]::Matches($text, "db server listening")).Count }
+    }
+    return $count
+}
 
+$listenBefore = Count-ListenLines
 $server = Start-Process -FilePath $exe -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
+
+$deadline = [DateTime]::UtcNow.AddSeconds(20)
+while ([DateTime]::UtcNow -lt $deadline) {
+    if ($server.HasExited) { throw "dbsrv exited with code $($server.ExitCode)" }
+    if ((Count-ListenLines) -gt $listenBefore) { break }
+    Start-Sleep -Milliseconds 250
+}
+
+if ((Count-ListenLines) -le $listenBefore) { throw "DBSrv did not report 'db server listening'" }
+Start-Sleep -Milliseconds 300
 
 $results = @()
 $consoleServer = $null
@@ -203,10 +217,8 @@ try {
     if (-not $server.HasExited) { $server.Kill(); $server.WaitForExit() }
     Start-Sleep -Milliseconds 500
 
-    # Empty allowlist: the legacy Admin.txt still whitelists loopback, so this
-    # also proves the file is not read. reloadsecurity then adds loopback and
+    # Empty allowlist: nothing is admitted until reloadsecurity adds loopback;
     # an invalid document keeps the old list active.
-    Set-Content -Path (Join-Path $ExeDir "Admin.txt") -Value "0 127 0 0 1" -Encoding ascii
     Write-DbSettings ""
 
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
@@ -299,5 +311,10 @@ finally {
 
 $results | Format-Table -AutoSize
 $failed = @($results | Where-Object { -not $_.Passed })
-if ($failed.Count -gt 0) { exit 1 }
+if ($failed.Count -gt 0) {
+    foreach ($r in $results) {
+        Write-Host ("{0}: {1} ({2})" -f $r.Test, $r.Passed, $r.Detail)
+    }
+    exit 1
+}
 exit 0

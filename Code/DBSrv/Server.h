@@ -79,14 +79,9 @@ bool file_exists(char *s, ...);
 extern int ServerIndex;
 extern int CurrentTransInfo;
 extern int Sapphire;
-extern int MinCounter;
-extern int SecCounter;
-extern int HourCounter;
 extern int TransperCharacter;
 extern unsigned int CurrentTime;
 extern unsigned int LastSendTime ;
-
-extern int UserConnection[MAX_SERVER];
 
 extern unsigned char LocalIP[4];
 extern unsigned int pAdminIP[MAX_ADMIN];

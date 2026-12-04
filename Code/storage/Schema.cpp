@@ -365,6 +365,28 @@ CREATE TABLE guild_transfer (
 );
 )sql";
 
+const char *kVersionThreeSql = R"sql(
+CREATE TABLE item_grants (
+	grant_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	account_id bigint NOT NULL REFERENCES accounts (account_id) ON DELETE CASCADE,
+	character_id bigint REFERENCES characters (character_id) ON DELETE SET NULL,
+	item_index smallint NOT NULL,
+	effect0 smallint NOT NULL DEFAULT 0,
+	effect1 smallint NOT NULL DEFAULT 0,
+	effect2 smallint NOT NULL DEFAULT 0,
+	state smallint NOT NULL DEFAULT 0,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	applied_at timestamptz,
+	note text NOT NULL DEFAULT '',
+	CONSTRAINT item_grants_state_range CHECK (state IN (0, 1, 2)),
+	CONSTRAINT item_grants_item_index_range CHECK (item_index >= 0)
+);
+
+CREATE INDEX item_grants_pending_idx ON item_grants (grant_id)
+	WHERE state = 0;
+CREATE INDEX item_grants_account_idx ON item_grants (account_id, state);
+)sql";
+
 } // namespace
 
 const std::vector<MigrationStep> &DefaultMigrations()
@@ -372,6 +394,7 @@ const std::vector<MigrationStep> &DefaultMigrations()
 	static const std::vector<MigrationStep> steps = {
 		{1, "initial schema", kVersionOneSql},
 		{2, "guild state", kVersionTwoSql},
+		{3, "item grants", kVersionThreeSql},
 	};
 
 	return steps;

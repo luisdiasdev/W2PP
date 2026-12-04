@@ -65,14 +65,15 @@ TEST_CASE("fresh database migrates to the current version", "[db][schema]")
 {
 	TestDatabase test;
 
-	REQUIRE(test.Version() == 2);
+	REQUIRE(test.Version() == 3);
 
 	storage::Result version = test.Db().Exec(
 		"SELECT version FROM schema_migration ORDER BY version");
 	REQUIRE(version.Ok());
-	REQUIRE(version.Rows() == 2);
+	REQUIRE(version.Rows() == 3);
 	REQUIRE(version.Int32(0, 0) == 1);
 	REQUIRE(version.Int32(1, 0) == 2);
+	REQUIRE(version.Int32(2, 0) == 3);
 
 	const char *expected[] = {
 		"schema_migration",
@@ -92,6 +93,7 @@ TEST_CASE("fresh database migrates to the current version", "[db][schema]")
 		"guild_relation",
 		"guild_name",
 		"guild_transfer",
+		"item_grants",
 	};
 
 	for (const char *table : expected)
@@ -109,6 +111,64 @@ TEST_CASE("fresh database migrates to the current version", "[db][schema]")
 		"SELECT value FROM store_metadata WHERE key = 'schema_contract'", {}, false);
 	REQUIRE(contract.Ok());
 	REQUIRE(contract.Text(0, 0) == "1");
+}
+
+TEST_CASE("item grants are constrained and indexed for pending rows",
+	"[db][schema][grants]")
+{
+	TestDatabase test;
+
+	long long account = InsertAccount(test.Db(), "GRANT", "GRANT");
+
+	storage::Result grant = test.Db().ExecParams(
+		"INSERT INTO item_grants (account_id, item_index, effect0, note) "
+		"VALUES ($1, 500, 59, 'capsule') RETURNING grant_id",
+		{storage::ParamInt64(account)}, true);
+
+	REQUIRE(grant.Ok());
+	REQUIRE(grant.Int64(0, 0) > 0);
+
+	storage::Result badState = test.Db().ExecParams(
+		"INSERT INTO item_grants (account_id, item_index, state) "
+		"VALUES ($1, 500, 3)",
+		{storage::ParamInt64(account)}, false);
+
+	REQUIRE_FALSE(badState.Ok());
+	REQUIRE(badState.SqlState() == "23514");
+
+	storage::Result badIndex = test.Db().ExecParams(
+		"INSERT INTO item_grants (account_id, item_index) VALUES ($1, -1)",
+		{storage::ParamInt64(account)}, false);
+
+	REQUIRE_FALSE(badIndex.Ok());
+	REQUIRE(badIndex.SqlState() == "23514");
+
+	storage::Result indexes = test.Db().Exec(
+		"SELECT indexname FROM pg_indexes WHERE schemaname = 'w2pp' "
+		"AND tablename = 'item_grants' ORDER BY indexname");
+	REQUIRE(indexes.Ok());
+
+	bool sawPending = false;
+	bool sawAccount = false;
+
+	for (int row = 0; row < indexes.Rows(); ++row)
+	{
+		const std::string name = indexes.Text(row, 0);
+		sawPending = sawPending || name == "item_grants_pending_idx";
+		sawAccount = sawAccount || name == "item_grants_account_idx";
+	}
+
+	REQUIRE(sawPending);
+	REQUIRE(sawAccount);
+
+	// Deleting the account cascades to its grants.
+	test.Db().ExecParams("DELETE FROM accounts WHERE account_id = $1",
+		{storage::ParamInt64(account)}, false);
+
+	storage::Result remaining = test.Db().Exec(
+		"SELECT count(*) FROM item_grants");
+	REQUIRE(remaining.Ok());
+	REQUIRE(remaining.Int32(0, 0) == 0);
 }
 
 TEST_CASE("account name key is unique", "[db][schema][constraints]")
@@ -348,7 +408,7 @@ TEST_CASE("a failing migration keeps the previous version", "[db][schema][migrat
 	TestDatabase test;
 
 	std::vector<storage::MigrationStep> steps = storage::DefaultMigrations();
-	steps.push_back({3, "broken step",
+	steps.push_back({4, "broken step",
 		"CREATE TABLE migration_probe (id integer); "
 		"INSERT INTO table_that_does_not_exist (id) VALUES (1);"});
 
@@ -356,8 +416,8 @@ TEST_CASE("a failing migration keeps the previous version", "[db][schema][migrat
 	int version = 0;
 
 	REQUIRE_FALSE(storage::ApplyMigrations(test.Db(), steps, &error, &version));
-	REQUIRE(error.find("migration 3 (broken step)") != std::string::npos);
-	REQUIRE(storage::CurrentVersion(test.Db(), &error) == 2);
+	REQUIRE(error.find("migration 4 (broken step)") != std::string::npos);
+	REQUIRE(storage::CurrentVersion(test.Db(), &error) == 3);
 
 	storage::Result probe = test.Db().Exec(
 		"SELECT count(*) FROM information_schema.tables "

@@ -1,17 +1,20 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Protocol-level DBSrv path verification (tasks 6.4 - 6.7).
+    Protocol-level DBSrv path verification (repository-backed admin paths).
 
 .DESCRIPTION
     Requires W2PP_PG_* (provided by tests/db/run_db_tests.ps1). It imports a
     fixture tree, starts DBSrv and drives the real protocols:
 
-      6.4  character create / duplicate / delete / arch create / transfer
-      6.5  capsule put-in, restart, capsule info, take-out through the item
-           3443 import line
-      6.6  NP admin login, account request/save, disable/enable and state 0-3
-      6.7  CReadFiles user import, password update, donate and item fixtures
+      - character create / duplicate / delete / arch create / transfer
+      - capsule put-in, restart, capsule info and take-out through the
+        database-backed item grant (no Common/ImportItem file)
+      - NP admin login, account request/save/disable/enable and donation
+        through AccountRepository
+      - online item grant (character selected), offline cargo delivery and a
+        full-cargo failure
+      - ranking/status reads and a scan proving no legacy output files appear
 
     It also asserts that the NP account reply carries an empty password field
     and that no log or report line contains a fixture credential.
@@ -50,11 +53,31 @@ $redirectPort = 18895
 $fixtureRoot = Join-Path $env:TEMP "w2pp_paths_fixture_$PID"
 $redirectLog = Join-Path $env:TEMP "w2pp_paths_redirect_$PID.log"
 $redirectErr = Join-Path $env:TEMP "w2pp_paths_redirect_$PID.err"
+$grantLog = Join-Path $env:TEMP "w2pp_paths_grant_$PID.log"
+$grantErr = Join-Path $env:TEMP "w2pp_paths_grant_$PID.err"
+$grantProcess = $null
 
-$importUserDir = Join-Path $CommonDir "ImportUser"
-$importDonateDir = Join-Path $CommonDir "ImportDonate"
-$importItemDir = Join-Path $CommonDir "ImportItem"
-$updateUserDir = Join-Path $CommonDir "serv00\update"
+$legacyPaths = @(
+    (Join-Path $CommonDir "ImportItem"),
+    (Join-Path $CommonDir "ImportDonate"),
+    (Join-Path $CommonDir "ImportUser"),
+    (Join-Path $CommonDir "ImportDonateError"),
+    (Join-Path $CommonDir "Error"),
+    (Join-Path $CommonDir "Ranking.txt"),
+    (Join-Path $CommonDir "data00.csv"),
+    (Join-Path $CommonDir "record0"),
+    (Join-Path $CommonDir "serv00\update"),
+    (Join-Path $ExeDir "Import\Item"),
+    (Join-Path $ExeDir "Import\User"),
+    (Join-Path $ExeDir "Import\Donate"),
+    "C:\wamp\www\serv00.htm",
+    "S:\export"
+)
+
+$legacyBefore = @{}
+foreach ($path in $legacyPaths) {
+    $legacyBefore[$path] = Test-Path $path
+}
 
 function Invoke-Tool([string]$Executable, [string[]]$Arguments) {
     $output = & $Executable @Arguments 2>&1
@@ -148,12 +171,50 @@ function Wait-Login([string]$Account, [string]$Password, [int]$Seconds) {
     return $last
 }
 
+function Get-PgContainer {
+    if (-not $env:W2PP_PG_PORT) { throw "W2PP_PG_PORT is not set" }
+
+    $id = (& docker ps -q --filter "publish=$env:W2PP_PG_PORT" | Select-Object -First 1)
+    if (-not $id) { throw "cannot find the PostgreSQL container for port $env:W2PP_PG_PORT" }
+
+    return $id.Trim()
+}
+
+function Invoke-Sql([string]$Sql) {
+    $database = if ($env:W2PP_PG_DATABASE) { $env:W2PP_PG_DATABASE } else { "w2pp" }
+    $user = if ($env:W2PP_PG_USER) { $env:W2PP_PG_USER } else { "w2pp" }
+
+    $output = $Sql | & docker exec -i $script:pgContainer psql `
+        -U $user -d $database -v ON_ERROR_STOP=1 -At -F "|" 2>&1
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ($output -join "`n")
+        throw "psql failed for: $Sql"
+    }
+
+    return ($output -join "`n")
+}
+
+function Wait-Sql([string]$Sql, [scriptblock]$Predicate, [int]$Seconds, [string]$Label) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    $last = ""
+
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $last = Invoke-Sql $Sql
+        if (& $Predicate $last) { return $last }
+        Start-Sleep -Milliseconds 500
+    }
+
+    throw "$Label timed out (last value: '$last')"
+}
+
 try {
     # ---------------------------------------------------------------- setup
     $pgPort = if ($env:W2PP_PG_PORT) { $env:W2PP_PG_PORT } else { "5432" }
     $pgDatabase = if ($env:W2PP_PG_DATABASE) { $env:W2PP_PG_DATABASE } else { "w2pp" }
     $pgUser = if ($env:W2PP_PG_USER) { $env:W2PP_PG_USER } else { "w2pp" }
     $pgSslMode = if ($env:W2PP_PG_SSLMODE) { $env:W2PP_PG_SSLMODE } else { "prefer" }
+    $script:pgContainer = Get-PgContainer
 
     $settings = @"
 config_version = 1
@@ -189,11 +250,6 @@ local_ip = "127.0.0.1"
         -PassThru -WindowStyle Hidden -Wait
     if ($check.ExitCode -ne 0) { throw "dbsrv --check-settings failed" }
 
-    foreach ($directory in @($importUserDir, $importDonateDir, $importItemDir, $updateUserDir)) {
-        if (Test-Path $directory) { Remove-Item "$directory\*" -Force -ErrorAction SilentlyContinue }
-        New-Item -ItemType Directory -Force -Path $directory | Out-Null
-    }
-
     $logDir = Join-Path $ExeDir "Log"
     if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
     Remove-Item "$logDir\*" -Force -ErrorAction SilentlyContinue
@@ -209,6 +265,8 @@ local_ip = "127.0.0.1"
     Assert-Exit (Invoke-Tool $fixture @($fixtureRoot, "PTHDEL", "_delcred", "PTHDELCHAR", "20")) 0 "fixture PTHDEL"
     Assert-Exit (Invoke-Tool $fixture @($fixtureRoot, "PTHDIS", $disPassword, "PTHDISCHAR", "20")) 0 "fixture PTHDIS"
     Assert-Exit (Invoke-Tool $fixture @($fixtureRoot, "PTHBLK", $blkPassword, "PTHBLKCHAR", "20")) 0 "fixture PTHBLK"
+    Assert-Exit (Invoke-Tool $fixture @($fixtureRoot, "PTHBULK", "hunter2", "PTHBULKCHAR", "20")) 0 "fixture PTHBULK"
+    Assert-Exit (Invoke-Tool $fixture @($fixtureRoot, "PTHFULL", "hunter2", "PTHFULLCHAR", "20")) 0 "fixture PTHFULL"
 
     $importReport = Join-Path $fixtureRoot "import.txt"
     Assert-Exit (Invoke-Tool (Join-Path $ExeDir "dbimport.exe") @("--source", $fixtureRoot, "--settings", $settingsPath, "--report", $importReport)) 0 "dbimport"
@@ -227,7 +285,27 @@ local_ip = "127.0.0.1"
 
     $login = @("127.0.0.1", "7514", "PTH", "hunter2")
 
-    # ---------------------------------------------- 6.4 character paths
+    # Ranking and status are database reads, not file publishers.
+    $ranked = Wait-Sql @"
+SELECT count(*) FROM (
+    SELECT c.character_id
+    FROM w2pp.accounts a
+    JOIN w2pp.characters c ON c.account_id = a.account_id
+    JOIN w2pp.character_extras e ON e.character_id = c.character_id
+    WHERE a.updated_at >= (CASE WHEN extract(month FROM now()) = 1
+                                THEN date_trunc('year', now())
+                                ELSE date_trunc('month', now()) - interval '1 month'
+                           END)
+      AND length(c.name) > 0 AND c.base_level < 1000
+) ranked
+"@ { param($value) [int]$value -gt 0 } 10 "ranking read"
+    Write-Host "ok: ranking query returned $ranked rows"
+
+    $sessions = Invoke-Sql "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+    if ([int]$sessions -lt 1) { throw "status query found no database sessions" }
+    Write-Host "ok: status query reports $sessions database sessions"
+
+    # ---------------------------------------------- character paths
     Assert-Exit (Invoke-Probe "create" ($login + @("1", "0", "PTHNEW"))) 0 "create character"
     Assert-Exit (Invoke-Probe "create" ($login + @("2", "0", "PTHNEW"))) 2 "duplicate character name refused"
     Assert-Exit (Invoke-Probe "delete" ($login + @("1", "PTHNEW", "hunter2"))) 0 "delete character"
@@ -241,21 +319,25 @@ local_ip = "127.0.0.1"
     Assert-Exit (Invoke-Probe "create" ($login + @("1", "0", "PTHARCH"))) 0 "transfer releases the old name"
     Assert-Exit (Invoke-Probe "delete" ($login + @("1", "PTHARCH", "hunter2"))) 0 "cleanup transferred slot"
 
-    # ----------------------------------------------- 6.5 capsule paths
+    # ----------------------------------------------- capsule paths
     Assert-Exit (Invoke-Probe "putin" ($login + @("0"))) 0 "capsule put-in"
 
-    $itemFiles = @(Get-ChildItem $importItemDir -File -ErrorAction SilentlyContinue)
-    if ($itemFiles.Count -ne 1) {
-        throw "expected exactly one ImportItem file after capsule put-in, found $($itemFiles.Count)"
+    if (Test-Path (Join-Path $CommonDir "ImportItem")) {
+        throw "capsule put-in created Common/ImportItem"
     }
 
-    $itemFields = ((Get-Content $itemFiles[0].FullName -Raw).Trim() -split '\s+')
-    if ($itemFields.Count -lt 6 -or $itemFields[1] -ne "3443") {
-        throw "unexpected ImportItem capsule line: $($itemFields -join ' ')"
-    }
+    $capsuleId = Wait-Sql @"
+SELECT capsule_id FROM w2pp.characters
+WHERE name_key = convert_to('PTHCHAR', 'UTF8') AND capsule_id IS NOT NULL
+"@ { param($value) $value -match '^\d+$' } 10 "capsule row"
+    Write-Host "capsule id from characters row: $capsuleId"
 
-    $capsuleId = [int]$itemFields[3] * 256 + [int]$itemFields[5]
-    Write-Host "capsule id from item 3443 line: $capsuleId"
+    $cargoCount = Wait-Sql @"
+SELECT count(*) FROM w2pp.account_cargo c
+JOIN w2pp.accounts a ON a.account_id = c.account_id
+WHERE a.name_key = convert_to('PTH', 'UTF8') AND c.item_index = 3443
+"@ { param($value) [int]$value -ge 1 } 15 "capsule grant cargo delivery"
+    Write-Host "ok: capsule item delivered to cargo ($cargoCount row)"
 
     Stop-DbServer
     Start-DbServer
@@ -271,7 +353,7 @@ local_ip = "127.0.0.1"
     Assert-Exit $restored 0 "login after capsule take-out"
     Assert-Contains $restored.Output "name=PTHCAP" "restored character is in the account"
 
-    # --------------------------------------------------- 6.6 admin paths
+    # --------------------------------------------------- admin paths
     $admin = @("127.0.0.1", "8895", "PTHADM", "hunter2")
 
     $request = Invoke-Probe "admin-request" ($admin + @("PTH"))
@@ -302,57 +384,142 @@ local_ip = "127.0.0.1"
 
     Assert-Exit (Invoke-Probe "login" $login) 0 "password survives an admin save"
 
-    # ------------------------------------------------ 6.7 CReadFiles paths
-    $importUserFile = Join-Path $importUserDir "bulk1.txt"
-    @(
-        "PTHBULK",
-        "bulkpass1",
-        "Bulk User",
-        "111",
-        "222",
-        "bulk@example.test",
-        "555-0101",
-        "1 Bulk Street",
-        "0"
-    ) | Set-Content -Path $importUserFile -Encoding ascii
+    # ------------------------------------------------------ donation
+    $beforeDonate = Invoke-Probe "admin-request" ($admin + @("PTH"))
+    Assert-Contains $beforeDonate.Output "donate=0" "fixture starts with no donation"
 
-    $bulkLogin = @("127.0.0.1", "7514", "PTHBULK", "bulkpass1")
-    $imported = Wait-Login "PTHBULK" "bulkpass1" 12
-    Assert-Exit $imported 0 "bulk user import"
+    $donated = Invoke-Probe "admin-donate" ($admin + @("PTH", "15"))
+    Assert-Exit $donated 0 "admin donation"
+    Assert-Contains $donated.Output "donate=15" "donation is committed"
 
-    $updateFile = Join-Path $updateUserDir "bulk1.txt"
-    @("PTHBULK", "bulkpass2") | Set-Content -Path $updateFile -Encoding ascii
+    Stop-DbServer
+    Start-DbServer
 
-    $updated = Wait-Login "PTHBULK" "bulkpass2" 12
-    Assert-Exit $updated 0 "bulk password update"
-    Assert-Exit (Invoke-Probe "login" $bulkLogin) 2 "old bulk password refused"
+    $afterRestart = Invoke-Probe "admin-request" ($admin + @("PTH"))
+    Assert-Contains $afterRestart.Output "donate=15" "donation survives a DBSrv restart"
 
-    Set-Content -Path (Join-Path $importDonateDir "bulk1.txt") -Value "PTHBULK 15" -Encoding ascii
-    Set-Content -Path (Join-Path $importItemDir "bulk1.txt") `
-        -Value "PTHBULK 500 1 2 3 4 5 6" -Encoding ascii
+    # --------------------------------------------------- online grant
+    $grantProcess = Start-Process -FilePath (Join-Path $ExeDir "db_path_probe.exe") `
+        -ArgumentList @("hold-online", "127.0.0.1", "7514", "PTH", "hunter2", "0") `
+        -PassThru -WindowStyle Hidden `
+        -RedirectStandardOutput $grantLog -RedirectStandardError $grantErr
 
-    $deadline = [DateTime]::UtcNow.AddSeconds(70)
-    $donateOk = $false
-    $itemOk = $false
-    $donateText = ""
-    $cargoText = ""
-
-    while ([DateTime]::UtcNow -lt $deadline -and -not ($donateOk -and $itemOk)) {
-        $donateText = (Invoke-Probe "admin-request" ($admin + @("PTHBULK"))).Output
-        $cargoText = (Invoke-Probe "cargo" @("127.0.0.1", "7514", "PTHBULK", "bulkpass2")).Output
-
-        $donateOk = $donateText -match "donate=15"
-        $itemOk = $cargoText -match "index=500"
-
-        if (-not ($donateOk -and $itemOk)) { Start-Sleep -Seconds 3 }
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($grantProcess.HasExited) { throw "online grant probe exited before character login" }
+        if ((Test-Path $grantLog) -and ((Get-Content $grantLog -Raw) -match "online slot=0")) { break }
+        Start-Sleep -Milliseconds 250
     }
 
-    if (-not $donateOk) { Write-Host $donateText; throw "donate import did not add 15" }
-    if (-not $itemOk) { Write-Host $cargoText; throw "item import did not add item 500" }
-    Write-Host "ok: donate and item imports"
+    if (-not ((Get-Content $grantLog -Raw) -match "online slot=0")) {
+        throw "online grant probe did not select a character"
+    }
+
+    $onlineGrant = Invoke-Sql @"
+INSERT INTO w2pp.item_grants (account_id, item_index, note)
+SELECT account_id, 500, 'integration online'
+FROM w2pp.accounts WHERE name_key = convert_to('PTH', 'UTF8')
+RETURNING grant_id
+"@
+    $onlineGrantId = ($onlineGrant -split "`n")[0].Trim()
+
+    if (-not $grantProcess.WaitForExit(20000)) {
+        Write-Host "grant row: $(Invoke-Sql "SELECT state, note FROM w2pp.item_grants WHERE grant_id = $onlineGrantId")"
+        Write-Host "cargo 500: $(Invoke-Sql @"
+SELECT count(*) FROM w2pp.account_cargo c
+JOIN w2pp.accounts a ON a.account_id = c.account_id
+WHERE a.name_key = convert_to('PTH', 'UTF8') AND c.item_index = 500
+"@)"
+        $grantProcess.Kill()
+        $grantProcess.WaitForExit()
+        throw "online grant probe did not receive the item"
+    }
+
+    if ($grantProcess.ExitCode -ne 0) {
+        Get-Content $grantLog -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+        Get-Content $grantErr -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+        throw "online grant probe failed with exit code $($grantProcess.ExitCode)"
+    }
+
+    $grantText = Get-Content $grantLog -Raw
+    Assert-Contains $grantText "online-item index=500" "online grant delivered through the item message"
+
+    $onlineState = Wait-Sql "SELECT state FROM w2pp.item_grants WHERE grant_id = $onlineGrantId" `
+        { param($value) "$value".Trim() -eq "1" } 10 "online grant applied state"
+    Write-Host "ok: online grant $onlineGrantId state=$($onlineState.Trim())"
+
+    $onlineCargo = Invoke-Sql @"
+SELECT count(*) FROM w2pp.account_cargo c
+JOIN w2pp.accounts a ON a.account_id = c.account_id
+WHERE a.name_key = convert_to('PTH', 'UTF8') AND c.item_index = 500
+"@
+    if ([int]$onlineCargo -ne 0) { throw "online grant also wrote to cargo" }
+
+    # -------------------------------------------------- offline grant
+    $offlineGrant = Invoke-Sql @"
+INSERT INTO w2pp.item_grants (account_id, item_index, note)
+SELECT account_id, 500, 'integration offline'
+FROM w2pp.accounts WHERE name_key = convert_to('PTHBULK', 'UTF8')
+RETURNING grant_id
+"@
+    $offlineGrantId = ($offlineGrant -split "`n")[0].Trim()
+
+    Wait-Sql "SELECT state FROM w2pp.item_grants WHERE grant_id = $offlineGrantId" `
+        { param($value) "$value".Trim() -eq "1" } 15 "offline grant applied state" | Out-Null
+
+    $offlineCargo = Invoke-Probe "cargo" @("127.0.0.1", "7514", "PTHBULK", "hunter2")
+    Assert-Exit $offlineCargo 0 "offline grant cargo account login"
+    Assert-Contains $offlineCargo.Output "index=500" "offline grant delivered to cargo"
+
+    # ---------------------------------------------------- full cargo
+    Invoke-Sql @"
+INSERT INTO w2pp.account_cargo
+    (account_id, position, item_index, effect0, effect1, effect2)
+SELECT a.account_id, p, 401, 0, 0, 0
+FROM w2pp.accounts a CROSS JOIN generate_series(0, 127) AS p
+WHERE a.name_key = convert_to('PTHFULL', 'UTF8')
+ON CONFLICT (account_id, position) DO NOTHING
+"@ | Out-Null
+
+    $fullGrant = Invoke-Sql @"
+INSERT INTO w2pp.item_grants (account_id, item_index, note)
+SELECT account_id, 600, 'integration full'
+FROM w2pp.accounts WHERE name_key = convert_to('PTHFULL', 'UTF8')
+RETURNING grant_id
+"@
+    $fullGrantId = ($fullGrant -split "`n")[0].Trim()
+
+    Wait-Sql "SELECT state FROM w2pp.item_grants WHERE grant_id = $fullGrantId" `
+        { param($value) "$value".Trim() -eq "2" } 15 "full-cargo failed state" | Out-Null
+
+    $fullNote = Invoke-Sql "SELECT note FROM w2pp.item_grants WHERE grant_id = $fullGrantId"
+    Assert-Contains $fullNote "no free account_cargo position" "full-cargo diagnostic recorded"
+
+    $fullItem = Invoke-Sql @"
+SELECT count(*) FROM w2pp.account_cargo c
+JOIN w2pp.accounts a ON a.account_id = c.account_id
+WHERE a.name_key = convert_to('PTHFULL', 'UTF8') AND c.item_index = 600
+"@
+    if ([int]$fullItem -ne 0) { throw "full-cargo grant wrote the item anyway" }
+
+    # ---------------------------------------------- legacy path scan
+    foreach ($path in $legacyPaths) {
+        if (-not $legacyBefore[$path] -and (Test-Path $path)) {
+            throw "legacy path was created during the session: $path"
+        }
+    }
+
+    $logText = ""
+    if (Test-Path $logDir) {
+        $logText = (@(Get-ChildItem $logDir -Filter "*.txt" -File) |
+            ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
+    }
+
+    Assert-Contains $logText "ranking entries" "ranking load is logged"
+    Write-Host "ok: no retired output path was created"
 
     # ------------------------------------- credential non-disclosure scan
-    $secretValues = @("hunter2", "bulkpass1", "bulkpass2", "delcred", "discred", "blkcred")
+    $secretValues = @("hunter2", "delcred", "discred", "blkcred")
     $sources = @()
 
     if (Test-Path (Join-Path $ExeDir "Log")) {
@@ -377,6 +544,11 @@ local_ip = "127.0.0.1"
 } finally {
     Stop-DbServer
 
+    if ($grantProcess -ne $null -and -not $grantProcess.HasExited) {
+        $grantProcess.Kill()
+        $grantProcess.WaitForExit()
+    }
+
     if ($redirect -ne $null -and -not $redirect.HasExited) {
         $redirect.Kill()
         $redirect.WaitForExit()
@@ -386,7 +558,7 @@ local_ip = "127.0.0.1"
         Write-Host "redirect exit code: $($redirect.ExitCode)"
     }
 
-    foreach ($file in @($redirectLog, $redirectErr)) {
+    foreach ($file in @($redirectLog, $redirectErr, $grantLog, $grantErr)) {
         if (Test-Path $file) {
             Write-Host "--- $file"
             Get-Content $file -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
@@ -395,10 +567,6 @@ local_ip = "127.0.0.1"
     }
 
     if (Test-Path $fixtureRoot) { Remove-Item $fixtureRoot -Recurse -Force }
-
-    foreach ($directory in @($importUserDir, $importDonateDir, $importItemDir, $updateUserDir)) {
-        if (Test-Path $directory) { Remove-Item "$directory\*" -Force -ErrorAction SilentlyContinue }
-    }
 
     Remove-Item Env:\W2PP_REDIRECT_PASSWORD -ErrorAction SilentlyContinue
 }

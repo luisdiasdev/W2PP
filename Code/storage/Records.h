@@ -261,6 +261,29 @@ struct AccountRecord
 	int token_failures = 0;
 };
 
+/*
+ * A pending, applied or failed item grant. Item effects are the raw 16-bit
+ * STRUCT_ITEM effect values (effect byte and value byte packed as in the legacy
+ * item representation).
+ */
+struct ItemGrantRecord
+{
+	long long grant_id = 0;
+	long long account_id = 0;
+	std::vector<unsigned char> account_name;
+	long long character_id = 0; // 0 means the grant is account-scoped
+	ItemSlot item;
+	int state = 0; // 0 pending, 1 applied, 2 failed
+	std::string note;
+};
+
+enum class ItemGrantOutcome
+{
+	Applied,
+	Failed,
+	AlreadyProcessed
+};
+
 }
 
 #endif

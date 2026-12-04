@@ -21,15 +21,12 @@
 #include "CUser.h"
 #include "Server.h"
 #include "CFileDB.h"
-#include "CReadFiles.h"
-#include "../platform/FileSystem.h"
+#include "../platform/Clock.h"
 #include "../storage/AccountRepository.h"
 
 #include <algorithm>
 #include <string>
 #include <vector>
-
-#include <errno.h>
 
 extern CFileDB cFileDB;
 
@@ -147,8 +144,6 @@ void RankingSystem::loadRanking()
 
 	sprintf(tt, "Read %d ranking entries in %d.%d seconds.\n", entryCount, resultClock / 60, resultClock % 60);
 	Log(tt, "-system", 0);
-
-	CReadFiles::WriteRanking();
 }
 
 /*

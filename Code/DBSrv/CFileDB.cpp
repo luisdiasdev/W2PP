@@ -23,11 +23,9 @@
 
 #include "CFileDB.h"
 #include "../net/Connection.h"
-#include "../platform/FileSystem.h"
 #include "CUser.h"
 #include "Server.h"
 #include "CRanking.h"
-#include "CReadFiles.h"
 #include "GuildState.h"
 #include "../Basedef.h"
 #include "../storage/AccountRepository.h"
@@ -85,149 +83,6 @@ CFileDB::CFileDB()
 
 CFileDB::~CFileDB()
 {
-}
-
-int CFileDB::AddAccount(char *id, char *pass, char *name, int ssn1, int ssn2, char *email, char *tel, char *addr, int bonus)
-{
-	char check[ACCOUNTNAME_LENGTH];
-
-	strncpy(check, id, ACCOUNTNAME_LENGTH - 1);
-	check[ACCOUNTNAME_LENGTH - 1] = 0;
-
-	UpcaseString(check);
-
-	if(check[0] == 'C' && check[1] == 'O' && check[2] == 'M' && check[3] >= '0' && check[3] <= '9' && check[4] == 0)
-		return false;
-	if(check[0] == 'L' && check[1] == 'P' && check[2] == 'T' && check[3] >= '0' && check[3] <= '9' && check[4] == 0)
-		return false;
-
-	if (!repository_)
-	{
-		Log("err addaccount storage not initialized", check, 0);
-		return false;
-	}
-
-	storage::AccountRecord existing;
-	bool found = false;
-	std::string error;
-
-	if (!repository_->LoadAccount(storage::NameBytes(check, ACCOUNTNAME_LENGTH),
-			&existing, &found, &error))
-	{
-		Log(error, check, 0);
-		return false;
-	}
-
-	if (found)
-		return false;
-
-	STRUCT_ACCOUNTFILE file;
-
-	memset(&file, 0, sizeof(STRUCT_ACCOUNTFILE));
-
-	strncpy(file.Info.AccountName, id, ACCOUNTNAME_LENGTH - 1);
-	strncpy(file.Info.AccountPass, pass, ACCOUNTPASS_LENGTH - 1);
-	strncpy(file.Info.RealName, name, REALNAME_LENGTH - 1);
-	strncpy(file.Info.Email, email, EMAIL_LENGTH - 1);
-	strncpy(file.Info.Telephone, tel, TELEPHONE_LENGTH - 1);
-	strncpy(file.Info.Address, addr, ADDRESS_LENGTH - 1);
-
-	file.Info.NumericToken[0] = -1;
-	file.Donate = 0;
-	file.Info.SSN1 = ssn1;
-	file.Info.SSN2 = ssn2;
-
-	memset(file.ShortSkill, -1, 8);
-
-	if(bonus != 0)
-	{
-		for(int i = 0; i < 100; i++)
-		{
-			if(i < 50)
-				file.Cargo[i].sIndex = 401;
-			else
-				file.Cargo[i].sIndex = 406;
-		}
-	}
-
-	int ret = DBWriteAccount(&file);
-
-	if(ret == 0)
-		return false;
-
-	return true;
-}
-
-int CFileDB::UpdateAccount(char *id, char *pass)
-{
-	char check[ACCOUNTNAME_LENGTH];
-
-	strncpy(check, id, ACCOUNTNAME_LENGTH - 1);
-	check[ACCOUNTNAME_LENGTH - 1] = 0;
-
-	UpcaseString(check);
-
-	if(check[0] == 'C' && check[1] == 'O' && check[2] == 'M' && check[3] >= '0' && check[3] <= '9' && check[4] == 0)
-		return false;
-	if(check[0] == 'L' && check[1] == 'P' && check[2] == 'T' && check[3] >= '0' && check[3] <= '9' && check[4] == 0)
-		return false;
-
-	if (!repository_)
-		return false;
-
-	storage::AccountRecord record;
-	bool found = false;
-	std::string error;
-
-	if (!repository_->LoadAccount(storage::NameBytes(check, ACCOUNTNAME_LENGTH),
-			&record, &found, &error))
-	{
-		Log(error, check, 0);
-		return false;
-	}
-
-	if (!found)
-		return false;
-
-	if (!repository_->ChangePassword(record.account_id,
-			security::NewCredential(pass, ACCOUNTPASS_LENGTH), &error))
-	{
-		Log(error, check, 0);
-		return false;
-	}
-
-	int Idx = GetIndex(id);
-
-	if (Idx != 0)
-		memset(pAccountList[Idx].File.Info.AccountPass, 0, ACCOUNTPASS_LENGTH);
-
-	return true;
-}
-
-int ProcessRecord(int conn, char * str)
-{
-	char file[256];
-
-	struct tm when;
-	time_t now;
-	time(&now);
-	when = *localtime(&now);
-
-    sprintf(file,"RC%4.4d_%2.2d_%2.2d_%2.2d_%2.2d_%d2.2d_%2d.txt", when.tm_year-100, when.tm_mon+1, when.tm_mday, when.tm_hour, when.tm_min, when.tm_sec, conn);
-	
-	char filetemp[236];
-   
-	sprintf(filetemp, "../../Common/record%d/%s", ServerIndex, file);
-	
-	FILE *fp = fopen(filetemp, "wt");
-
-	if(fp == NULL)
-		return false;
-	
-	fprintf(fp, "%s", str);
-	fclose(fp);
-
-	return true;
 }
 
 int CFileDB::ProcessMessage(char *Msg, int conn)
@@ -567,12 +422,7 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 			m->Record[255] = 0;
 			m->Record[254] = 0;
 
-			int ret = ProcessRecord(conn, m->Record);
-
 			Log(m->Record, "system", 0);
-
-			if(ret == 0)
-				Log("DBRecord Fail", "system", 0);
 
 		} break;
 
@@ -1186,9 +1036,6 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 
 			DBWriteAccount(&pAccountList[Idx].File);
 
-			if(m->Export != 0)
-				DBExportAccount(&pAccountList[Idx].File);
-
 		} break;
 
 	case _MSG_SavingQuit:
@@ -1256,7 +1103,6 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 			pAccountList[Idx].File.Donate = m->Donate;
 
 			DBWriteAccount(&pAccountList[Idx].File);
-			DBExportAccount(&pAccountList[Idx].File);
 			RemoveAccountList(Idx);
 
 			SendDBSignal(conn, m->ID, _MSG_DBCNFAccountLogOut);
@@ -1758,6 +1604,23 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 
 		DBWriteAccount(&pAccountList[Idx].File);
 
+		// The capsule item 3443 (effect 59 plus the capsule id in two bytes)
+		// is queued in the database instead of the retired ImportItem file.
+		storage::ItemSlot grantItem;
+		grantItem.index = 3443;
+		grantItem.effect[0] = static_cast<short>(59 | ((capsuleId / 256) << 8));
+		grantItem.effect[1] = static_cast<short>(59 | ((capsuleId % 256) << 8));
+		grantItem.effect[2] = 0;
+
+		long long grantId = 0;
+		std::string grantError;
+
+		if (!repository_->InsertItemGrant(pAccountList[Idx].AccountId, 0,
+				grantItem, "capsule put-in", &grantId, &grantError))
+		{
+			Log(grantError, pAccountList[Idx].File.Info.AccountName, 0);
+		}
+
 		SendDBSignal(conn, m->ID, _MSG_DBCNFCapsuleSucess);
 
 		MSG_CNFDeleteCharacter sm;
@@ -1769,18 +1632,6 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 		sm.ID = m->ID;
 
 		pUser[conn].cSock.SendOneMessage((char*)&sm, sizeof(MSG_CNFDeleteCharacter));
-
-		char temp[256];
-
-		sprintf(temp, "../../Common/ImportItem/%d%d%d%d%d", capsuleId, rand()%255, rand()%255, rand()%255, rand()%255);
-
-		FILE *fp = fopen(temp, "a+");
-
-		if (fp != nullptr)
-		{
-			fprintf(fp, "%s %d %d %d %d %d %d %d", pAccountList[Idx].File.Info.AccountName, 3443, 59, capsuleId/256, 59, (capsuleId - ((capsuleId/256)*256)), 0, 0);
-			fclose(fp);
-		}
 	} break;
 
 	case _MSG_DBOutCapsule:
@@ -2422,6 +2273,100 @@ void CFileDB::SendDBSavingQuit(int Idx, int mode)
     return;
 }
 
+void CFileDB::ProcessItemGrants()
+{
+	if (!repository_)
+		return;
+
+	std::vector<storage::ItemGrantRecord> grants;
+	std::string error;
+
+	if (!repository_->PendingItemGrants(&grants, 32, &error))
+	{
+		Log(error, "grants", 0);
+		return;
+	}
+
+	for (const storage::ItemGrantRecord &grant : grants)
+	{
+		std::string account(grant.account_name.begin(), grant.account_name.end());
+
+		if (account.empty())
+			continue;
+
+		bool online = false;
+		int Idx = 0;
+
+		for (int i = 1; i < MAX_DBACCOUNT; ++i)
+		{
+			if (pAccountList[i].Login == 0)
+				continue;
+
+			if (pAccountList[i].AccountId == grant.account_id)
+			{
+				Idx = i;
+				break;
+			}
+		}
+
+		if (Idx > 0 && Idx < MAX_DBACCOUNT)
+		{
+			const int slot = pAccountList[Idx].Slot;
+			const int svr = Idx / MAX_USER;
+			const int id = Idx % MAX_USER;
+
+			if (slot >= 0 && slot < MOB_PER_ACCOUNT && svr >= 0 && svr < MAX_SERVER
+				&& pUser[svr].cSock.IsOpen())
+			{
+				MSG_DBSendItem sm;
+				memset(&sm, 0, sizeof(sm));
+
+				sm.Type = _MSG_DBSendItem;
+				sm.Size = sizeof(sm);
+				sm.ID = static_cast<short>(id);
+				sm.Result = 0;
+
+				strncpy(sm.Account, pAccountList[Idx].File.Info.AccountName,
+					ACCOUNTNAME_LENGTH - 1);
+
+				sm.Item.sIndex = static_cast<short>(grant.item.index);
+
+				for (int i = 0; i < 3; ++i)
+					sm.Item.stEffect[i].sValue =
+						static_cast<short>(grant.item.effect[i]);
+
+				if (pUser[svr].cSock.SendOneMessage((char*)&sm, sizeof(sm)))
+				{
+					if (!repository_->MarkItemGrantApplied(grant.grant_id, &error))
+						Log(error, account.c_str(), 0);
+					else
+					{
+						Log("grant delivered online", account.c_str(), 0);
+						online = true;
+					}
+				}
+			}
+		}
+
+		if (online)
+			continue;
+
+		storage::ItemGrantOutcome outcome = storage::ItemGrantOutcome::Failed;
+
+		if (!repository_->DeliverItemGrantToCargo(grant.grant_id, &outcome, &error))
+		{
+			Log(error, account.c_str(), 0);
+			continue;
+		}
+
+		if (outcome == storage::ItemGrantOutcome::Failed)
+			Log("err,item grant failed: no free account_cargo position",
+				account.c_str(), 0);
+		else if (outcome == storage::ItemGrantOutcome::Applied)
+			Log("grant delivered to account_cargo", account.c_str(), 0);
+	}
+}
+
 int CFileDB::DBWriteAccount(STRUCT_ACCOUNTFILE *account)
 {
 	char *accname = account->Info.AccountName;
@@ -2460,68 +2405,6 @@ int CFileDB::DBWriteAccount(STRUCT_ACCOUNTFILE *account)
 
 	if (account->Info.NumericToken[0] != -1)
 		memset(account->Info.NumericToken, 0, sizeof(account->Info.NumericToken));
-
-	return true;
-}
-
-int CFileDB::DBExportAccount(STRUCT_ACCOUNTFILE *file)
-{
-	char check[ACCOUNTNAME_LENGTH];
-
-	char *accname = file->Info.AccountName;
-
-	strncpy(check, accname, ACCOUNTNAME_LENGTH - 1);
-	check[ACCOUNTNAME_LENGTH - 1] = 0;
-
-	UpcaseString(check);
-
-	if(check[0] == 'C' && check[1] == 'O' && check[2] == 'M' && check[3] >= '0' && check[3] <= '9' && check[4] == 0)
-		return false;
-	if(check[0] == 'L' && check[1] == 'P' && check[2] == 'T' && check[3] >= '0' && check[3] <= '9' && check[4] == 0)
-		return false;
-
-	if (!repository_)
-		return false;
-
-	STRUCT_ACCOUNTFILE exported;
-	bool found = false;
-	std::string error;
-
-	if (!repository_->ExportAccount(
-			storage::NameBytes(accname, ACCOUNTNAME_LENGTH),
-			&exported, &found, &error))
-	{
-		Log(error, accname, 0);
-		return false;
-	}
-
-	if (!found)
-		return false;
-
-	char temp[128];
-
-	sprintf(temp, "S:/export/account%d/%s", ServerIndex, check);
-
-	platform::File exportFile;
-
-	if(!exportFile.OpenReadWrite(temp))
-		return false;
-
-	if(!exportFile.Seek(0, SEEK_SET))
-	{
-		exportFile.Close();
-
-		return false;
-	}
-
-	if(!exportFile.Write(&exported, sizeof(STRUCT_ACCOUNTFILE)))
-	{
-		exportFile.Close();
-
-		return false;
-	}
-
-	exportFile.Close();
 
 	return true;
 }

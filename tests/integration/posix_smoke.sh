@@ -93,7 +93,6 @@ pass() {
 }
 
 mkdir -p "$RUN_DIR/BaseMob" "$RUN_DIR/Log" \
-	"$RUN_DIR/Import/Item" "$RUN_DIR/Import/User" "$RUN_DIR/Import/Donate" \
 	"$COMMON_DIR/Settings"
 
 cp "$EXE_DIR/dbsrv" "$EXE_DIR/tmsrv" "$RUN_DIR/"
