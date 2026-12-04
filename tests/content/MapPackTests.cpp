@@ -90,8 +90,8 @@ std::vector<unsigned char> Pattern(std::size_t size, unsigned int seed)
 
 std::string MapsToml(const std::vector<unsigned char> &heightmap,
 	const std::vector<unsigned char> &attributeMap,
-	const std::string &heightmapFile = "maps/world.heightmap",
-	const std::string &attributeFile = "maps/world.attribute")
+	const std::string &heightmapFile = "maps/heightmap.dat",
+	const std::string &attributeFile = "maps/attributemap.dat")
 {
 	return "[heightmap]\nfile = \"" + heightmapFile + "\"\nsize = "
 		+ std::to_string(heightmap.size()) + "\nsha256 = \""
@@ -114,8 +114,8 @@ struct MapFixture
 
 	void Write()
 	{
-		WriteBinary(dir.path / "maps" / "world.heightmap", heightmap);
-		WriteBinary(dir.path / "maps" / "world.attribute", attributeMap);
+		WriteBinary(dir.path / "maps" / "heightmap.dat", heightmap);
+		WriteBinary(dir.path / "maps" / "attributemap.dat", attributeMap);
 		WriteText(dir.path / "maps.toml",
 			MapsToml(heightmap, attributeMap));
 	}
@@ -146,9 +146,9 @@ void CopyLegacyTree(const std::filesystem::path &destination)
 void AddSyntheticMaps(content::Snapshot *snapshot)
 {
 	snapshot->has_maps = true;
-	snapshot->maps.heightmap.file = "maps/world.heightmap";
+	snapshot->maps.heightmap.file = "maps/heightmap.dat";
 	snapshot->maps.heightmap.bytes.assign(content::kHeightmapBytes, 0);
-	snapshot->maps.attribute_map.file = "maps/world.attribute";
+	snapshot->maps.attribute_map.file = "maps/attributemap.dat";
 	snapshot->maps.attribute_map.bytes.assign(content::kAttributeMapBytes, 0);
 }
 
@@ -163,10 +163,10 @@ TEST_CASE("a valid map pack loads and verifies both sidecars",
 
 	REQUIRE(fixture.Parse(&snapshot, &diagnostic));
 	REQUIRE(snapshot.has_maps);
-	REQUIRE(snapshot.maps.heightmap.file == "maps/world.heightmap");
+	REQUIRE(snapshot.maps.heightmap.file == "maps/heightmap.dat");
 	REQUIRE(snapshot.maps.heightmap.size == content::kHeightmapBytes);
 	REQUIRE(snapshot.maps.heightmap.bytes == fixture.heightmap);
-	REQUIRE(snapshot.maps.attribute_map.file == "maps/world.attribute");
+	REQUIRE(snapshot.maps.attribute_map.file == "maps/attributemap.dat");
 	REQUIRE(snapshot.maps.attribute_map.size == content::kAttributeMapBytes);
 	REQUIRE(snapshot.maps.attribute_map.bytes == fixture.attributeMap);
 	REQUIRE(content::RecordCount(content::PackId::Maps, snapshot) == 2);
@@ -176,7 +176,7 @@ TEST_CASE("a missing map sidecar names the file and expected size",
 	"[content][maps]")
 {
 	MapFixture fixture;
-	std::filesystem::remove(fixture.dir.path / "maps" / "world.heightmap");
+	std::filesystem::remove(fixture.dir.path / "maps" / "heightmap.dat");
 
 	content::Snapshot snapshot;
 	content::Diagnostic diagnostic;
@@ -184,7 +184,7 @@ TEST_CASE("a missing map sidecar names the file and expected size",
 	REQUIRE_FALSE(fixture.Parse(&snapshot, &diagnostic));
 	REQUIRE_FALSE(snapshot.has_maps);
 	REQUIRE(diagnostic.pack == "maps");
-	REQUIRE(diagnostic.file.find("world.heightmap") != std::string::npos);
+	REQUIRE(diagnostic.file.find("heightmap.dat") != std::string::npos);
 	REQUIRE(diagnostic.message.find(
 		std::to_string(content::kHeightmapBytes)) != std::string::npos);
 }
@@ -195,13 +195,13 @@ TEST_CASE("a resized map sidecar reports declared and actual sizes",
 	MapFixture fixture;
 	std::vector<unsigned char> resized = fixture.heightmap;
 	resized.push_back(0);
-	WriteBinary(fixture.dir.path / "maps" / "world.heightmap", resized);
+	WriteBinary(fixture.dir.path / "maps" / "heightmap.dat", resized);
 
 	content::Snapshot snapshot;
 	content::Diagnostic diagnostic;
 
 	REQUIRE_FALSE(fixture.Parse(&snapshot, &diagnostic));
-	REQUIRE(diagnostic.file.find("world.heightmap") != std::string::npos);
+	REQUIRE(diagnostic.file.find("heightmap.dat") != std::string::npos);
 	REQUIRE(diagnostic.message.find(
 		std::to_string(content::kHeightmapBytes)) != std::string::npos);
 	REQUIRE(diagnostic.message.find(std::to_string(
@@ -214,7 +214,7 @@ TEST_CASE("a corrupted map sidecar is rejected by its hash",
 	MapFixture fixture;
 	fixture.heightmap[128] = static_cast<unsigned char>(
 		fixture.heightmap[128] ^ 0xFF);
-	WriteBinary(fixture.dir.path / "maps" / "world.heightmap",
+	WriteBinary(fixture.dir.path / "maps" / "heightmap.dat",
 		fixture.heightmap);
 
 	content::Snapshot snapshot;
@@ -222,7 +222,7 @@ TEST_CASE("a corrupted map sidecar is rejected by its hash",
 
 	REQUIRE_FALSE(fixture.Parse(&snapshot, &diagnostic));
 	REQUIRE(diagnostic.pack == "maps");
-	REQUIRE(diagnostic.file.find("world.heightmap") != std::string::npos);
+	REQUIRE(diagnostic.file.find("heightmap.dat") != std::string::npos);
 	REQUIRE(diagnostic.message.find("hash mismatch") != std::string::npos);
 }
 
@@ -265,8 +265,8 @@ TEST_CASE("DBSrv does not require or read the map pack",
 		false, nullptr));
 
 	// Remove the sidecars after generation: DBSrv must not open them.
-	std::filesystem::remove(out.path / "maps" / "world.heightmap");
-	std::filesystem::remove(out.path / "maps" / "world.attribute");
+	std::filesystem::remove(out.path / "maps" / "heightmap.dat");
+	std::filesystem::remove(out.path / "maps" / "attributemap.dat");
 
 	content::Snapshot loaded;
 	content::Diagnostic diagnostic;
@@ -337,10 +337,10 @@ TEST_CASE("migrating a legacy tree copies and verifies the map pack",
 	std::string error;
 	REQUIRE(content::WritePackSet(converted.snapshot, pack.string(), false,
 		&error));
-	REQUIRE(std::filesystem::exists(pack / "maps" / "world.heightmap"));
-	REQUIRE(std::filesystem::exists(pack / "maps" / "world.attribute"));
+	REQUIRE(std::filesystem::exists(pack / "maps" / "heightmap.dat"));
+	REQUIRE(std::filesystem::exists(pack / "maps" / "attributemap.dat"));
 
-	const std::string written = ReadFile(pack / "maps" / "world.heightmap");
+	const std::string written = ReadFile(pack / "maps" / "heightmap.dat");
 	REQUIRE(written.size() == heightmap.size());
 	REQUIRE(std::memcmp(written.data(), heightmap.data(),
 		heightmap.size()) == 0);
@@ -349,12 +349,12 @@ TEST_CASE("migrating a legacy tree copies and verifies the map pack",
 
 	std::vector<unsigned char> corrupted = heightmap;
 	corrupted[64] = static_cast<unsigned char>(corrupted[64] ^ 0xFF);
-	WriteBinary(pack / "maps" / "world.heightmap", corrupted);
+	WriteBinary(pack / "maps" / "heightmap.dat", corrupted);
 	REQUIRE_FALSE(content::VerifyPackSet(legacy.string(), pack.string(),
 		&error));
 	REQUIRE(error.find("hash mismatch") != std::string::npos);
 
-	WriteBinary(pack / "maps" / "world.heightmap", heightmap);
+	WriteBinary(pack / "maps" / "heightmap.dat", heightmap);
 	REQUIRE_FALSE(content::WritePackSet(converted.snapshot, pack.string(),
 		false, &error));
 	REQUIRE(content::WritePackSet(converted.snapshot, pack.string(), true,

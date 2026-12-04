@@ -15,12 +15,12 @@ Both are versioned world content but are absent from the manifest, unverified an
 - `maps.toml` names two binary sidecars under the pack root and records their exact size and SHA-256:
   ```toml
   [heightmap]
-  file = "maps/world.heightmap"
+  file = "maps/heightmap.dat"
   size = 16777216
   sha256 = "..."
 
   [attribute_map]
-  file = "maps/world.attribute"
+  file = "maps/attributemap.dat"
   size = 1048576
   sha256 = "..."
   ```

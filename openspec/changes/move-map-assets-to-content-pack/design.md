@@ -30,20 +30,20 @@ The heightmap is 16 MiB and the attribute map 1 MiB. A base64 field would add 33
 ```
 Common/content/
   maps.toml
-  maps/world.heightmap
-  maps/world.attribute
+  maps/heightmap.dat
+  maps/attributemap.dat
 ```
 
 `maps.toml`:
 
 ```toml
 [heightmap]
-file = "maps/world.heightmap"
+file = "maps/heightmap.dat"
 size = 16777216
 sha256 = "..."
 
 [attribute_map]
-file = "maps/world.attribute"
+file = "maps/attributemap.dat"
 size = 1048576
 sha256 = "..."
 ```

@@ -4027,8 +4027,8 @@ void ConvertMaps(const std::string &sourceRoot, ConvertContext *context)
 		return;
 	}
 
-	maps.heightmap.file = "maps/world.heightmap";
-	maps.attribute_map.file = "maps/world.attribute";
+	maps.heightmap.file = "maps/heightmap.dat";
+	maps.attribute_map.file = "maps/attributemap.dat";
 	context->result->snapshot.maps = std::move(maps);
 	context->result->snapshot.has_maps = true;
 	context->maps = true;
