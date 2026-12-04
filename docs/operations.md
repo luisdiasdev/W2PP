@@ -505,6 +505,15 @@ ORDER BY query_start;
 The per-game-server online count is kept by the game server, not PostgreSQL;
 `pg_stat_activity` reports DB connections, not in-game characters.
 
+The retired `servNN.htm` publisher wrote one line per game server every 30
+seconds: `-1` for an idle slot, otherwise the population estimate. The estimate
+was inflated (`(4 * Count / 3) + rand() % 4`), so it was never an exact count.
+`dataNN.csv` appended the 15-minute peak per server. Neither file has a
+replacement and DBSrv no longer writes them. The live per-game-server count is
+available only from the DBSrv `status` console command, which prints `users N`
+for each connected game server; a website that still needs an online counter
+must take it from that command or maintain its own source.
+
 ### Audit and export
 
 Admin `_MSG_MessageDBRecord` records go to the normal `./Log` sink instead of
