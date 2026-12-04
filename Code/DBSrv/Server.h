@@ -28,6 +28,11 @@
 #include <memory>
 #include <string>
 
+namespace config
+{
+struct DbSettings;
+}
+
 void ConvertGuildNumber(int group, struct STRUCT_ITEM *sour); // Last updated 15/01/2013
  
 int  SendAdminSignal(int svr, unsigned short id, unsigned short signal); // Last updated 15/01/2013
@@ -35,7 +40,9 @@ int  SendAdminMessage(int svr, unsigned short id, char *message); // Last update
 int  SendAdminParm(int svr, unsigned short id, unsigned short signal, int parm); // Last update 15/01/2013
 int  SendAdminState(int svr, unsigned short id, unsigned short signal, char *pass); // Last updated 15/01/2013
 
-void ReadAdmin(); // Last updated 15/01/2013
+// Applies dbsrv.admin_ips to the legacy pAdminIP table. Absent or empty
+// entries accept no admin address.
+void ApplyAdminSettings(const config::DbSettings &settings);
 
 int  ProcessAdminClientMessage(char *msg); // Last updated 15/01/2013 -
 void ProcessClientMessage(int conn, char *msg); // Last updated 15/01/2013

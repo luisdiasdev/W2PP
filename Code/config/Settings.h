@@ -40,6 +40,7 @@ constexpr std::int32_t kTreasureSlots = 8;
 constexpr std::int32_t kTreasureTargets = 5;
 constexpr std::int32_t kMacBlockEntries = 200;
 constexpr std::int32_t kMacBlockOctets = 4;
+constexpr std::int32_t kMaxAdminIps = 10;
 
 // Which process is loading the document. Each process validates its own
 // required sections; the shared server list is parsed by both. The importer
@@ -99,6 +100,9 @@ struct DbSettings
 	std::int32_t connect_timeout_seconds = 10;
 	std::int32_t statement_timeout_ms = 5000;
 	std::int32_t lock_timeout_ms = 2000;
+
+	// DBSrv admin-IP allowlist. Absent or empty admits no admin address.
+	std::vector<std::string> admin_ips;
 
 	RedirectSettings redirect;
 };

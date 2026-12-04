@@ -289,8 +289,6 @@ void AcceptGameConnection(asio::ip::tcp::socket socket, const std::string &peer)
 
 void AcceptAdminConnection(asio::ip::tcp::socket socket, const std::string &peer)
 {
-	ReadAdmin();
-
 	const unsigned int ip = PeerIp(peer);
 	const unsigned char *cIP = reinterpret_cast<const unsigned char *>(&ip);
 
@@ -468,12 +466,35 @@ void ConnectRedirect()
 		});
 }
 
+bool ReloadSecuritySettings()
+{
+	config::LoadResult loaded = config::Load("settings.toml",
+		config::ProcessEnvironment(), config::ProcessKind::DbServer);
+
+	if (!loaded.ok)
+	{
+		Log(loaded.error, "-system", 0);
+		return false;
+	}
+
+	// Only the admin allowlist is swapped; PostgreSQL, redirect, content and
+	// gameplay values stay as they are until the next restart.
+	ApplyAdminSettings(loaded.settings.dbsrv);
+	g_settings.dbsrv.admin_ips = std::move(loaded.settings.dbsrv.admin_ips);
+	return true;
+}
+
 void ConsoleCommand(const std::string &command)
 {
 	if (command == "status")
 	{
 		std::printf("%s", g_statusText.c_str());
 		std::fflush(stdout);
+	}
+	else if (command == "reloadsecurity")
+	{
+		if (ReloadSecuritySettings())
+			Log("security settings reloaded", "-system", 0);
 	}
 	else if (command == "readmobbase")
 	{
@@ -528,7 +549,8 @@ void ConsoleCommand(const std::string &command)
 	}
 	else
 	{
-		std::printf("commands: status, readmobbase, exportguildchamp <path> [server], quit\n");
+		std::printf("commands: status, reloadsecurity, readmobbase, "
+			"exportguildchamp <path> [server], quit\n");
 		std::fflush(stdout);
 	}
 }
@@ -602,6 +624,8 @@ int main(int argc, char **argv)
 
 		g_settings = std::move(loaded.settings);
 	}
+
+	ApplyAdminSettings(g_settings.dbsrv);
 
 	BASE_ApplyServerList(g_settings.server_list);
 

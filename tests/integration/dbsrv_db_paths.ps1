@@ -168,6 +168,7 @@ port = $pgPort
 database = "$pgDatabase"
 user = "$pgUser"
 sslmode = "$pgSslMode"
+admin_ips = ["127.0.0.1"]
 
 [dbsrv.redirect]
 enabled = true
@@ -182,7 +183,6 @@ local_ip = "127.0.0.1"
     $settingsPath = Join-Path $ExeDir "settings.toml"
     Set-Content -Path $settingsPath -Value $settings -Encoding ascii
     $env:W2PP_REDIRECT_PASSWORD = "dbpass"
-    Set-Content -Path (Join-Path $ExeDir "Admin.txt") -Value "0 127 0 0 1" -Encoding ascii
 
     $check = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
         -ArgumentList "--check-settings" -WorkingDirectory $ExeDir `

@@ -66,6 +66,8 @@ const KeySpec kKeys[] =
 		0, nullptr, "1-3600000" },
 	{ "dbsrv.lock_timeout_ms", ValueKind::Integer, false, "2000", 1, 3600000, 0, 0,
 		nullptr, "1-3600000" },
+	{ "dbsrv.admin_ips", ValueKind::StringArray, false, "", 0, 0, 0,
+		kMaxAdminIps, nullptr, "0-10 IPv4 addresses" },
 
 	{ "dbsrv.redirect", ValueKind::Table, false, "", 0, 0, 0, 0, nullptr, "" },
 	{ "dbsrv.redirect.enabled", ValueKind::Boolean, false, "false", 0, 0, 0, 0,
@@ -612,6 +614,44 @@ bool CheckRequired(const toml::table &table, const SchemaNode &schema,
 	return true;
 }
 
+bool ValidateAdminIps(const std::vector<std::string> &addresses,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	std::vector<std::array<unsigned char, 4>> seen;
+
+	for (std::size_t index = 0; index < addresses.size(); ++index)
+	{
+		std::array<unsigned char, 4> address{};
+
+		if (!ParseIPv4(addresses[index], &address))
+		{
+			diagnostic->file = file;
+			diagnostic->key = "dbsrv.admin_ips[" + std::to_string(index) + "]";
+			diagnostic->message = "value \"" + addresses[index]
+				+ "\" is not a dotted-quad IPv4 address (accepted: four "
+				"decimal octets 0-255 separated by dots)";
+			return false;
+		}
+
+		for (std::size_t previous = 0; previous < seen.size(); ++previous)
+		{
+			if (seen[previous] != address)
+				continue;
+
+			diagnostic->file = file;
+			diagnostic->key = "dbsrv.admin_ips[" + std::to_string(index) + "]";
+			diagnostic->message = "duplicate of dbsrv.admin_ips["
+				+ std::to_string(previous) + "] ("
+				+ IPv4ToString(address) + ")";
+			return false;
+		}
+
+		seen.push_back(address);
+	}
+
+	return true;
+}
+
 // ---------------------------------------------------------------------------
 // Extraction
 // ---------------------------------------------------------------------------
@@ -880,6 +920,7 @@ void Populate(const toml::table &root, Settings *settings)
 			"statement_timeout_ms", settings->dbsrv.statement_timeout_ms);
 		settings->dbsrv.lock_timeout_ms = IntOr(*db,
 			"lock_timeout_ms", settings->dbsrv.lock_timeout_ms);
+		settings->dbsrv.admin_ips = StringArrayOr(*db, "admin_ips");
 
 		if (const toml::table *redirect = SubTable(*db, "redirect"))
 		{
@@ -1441,6 +1482,12 @@ LoadResult LoadText(const std::string &text, const std::string &file,
 		}
 	}
 
+	if (!ValidateAdminIps(settings.dbsrv.admin_ips, file, &result.diagnostic))
+	{
+		result.error = result.diagnostic.Text();
+		return result;
+	}
+
 	if (kind == ProcessKind::GameServer
 		&& !ParseIPv4(settings.tmsrv.local_ip, nullptr))
 	{
@@ -1672,7 +1719,24 @@ std::string Serialize(const Settings &settings)
 	out << "auth_lockout_seconds = " << db.auth_lockout_seconds << "\n";
 	out << "connect_timeout_seconds = " << db.connect_timeout_seconds << "\n";
 	out << "statement_timeout_ms = " << db.statement_timeout_ms << "\n";
-	out << "lock_timeout_ms = " << db.lock_timeout_ms << "\n\n";
+	out << "lock_timeout_ms = " << db.lock_timeout_ms << "\n";
+
+	if (!db.admin_ips.empty())
+	{
+		out << "admin_ips = [";
+
+		for (std::size_t i = 0; i < db.admin_ips.size(); ++i)
+		{
+			if (i != 0)
+				out << ", ";
+
+			out << Quote(db.admin_ips[i]);
+		}
+
+		out << "]\n";
+	}
+
+	out << "\n";
 
 	out << "[dbsrv.redirect]\n";
 	out << "enabled = " << (db.redirect.enabled ? "true" : "false") << "\n";

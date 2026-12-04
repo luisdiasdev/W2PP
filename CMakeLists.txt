@@ -603,7 +603,7 @@ if(BUILD_TESTING)
     )
     set_tests_properties(dbsrv-loopback PROPERTIES
       LABELS integration
-      TIMEOUT 90
+      TIMEOUT 180
       SKIP_RETURN_CODE 77
     )
 

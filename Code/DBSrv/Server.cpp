@@ -33,6 +33,7 @@
 #include "../storage/AccountRepository.h"
 #include "../net/LocalAddress.h"
 #include "../platform/FileSystem.h"
+#include "../config/Settings.h"
 #include "../content/ContentRuntime.h"
 #include "CUser.h"
 #include "CFileDB.h"
@@ -210,44 +211,35 @@ int SendAdminState(int svr, unsigned short id, unsigned short signal, int state)
 	return true;
 }
 
-void ReadAdmin()
+void ApplyAdminSettings(const config::DbSettings &settings)
 {
-	char temp[256];
+	static_assert(config::kMaxAdminIps == MAX_ADMIN,
+		"the settings loader and the legacy admin table must agree");
 
-	sprintf(temp, "Admin.txt");
+	memset(pAdminIP, 0, sizeof(pAdminIP));
 
-	FILE *fp = fopen(temp, "r");
+	int applied = 0;
 
-	if(fp == NULL) 
-		return;
-
-	while(1)
+	for (std::size_t i = 0;
+		i < settings.admin_ips.size() && i < MAX_ADMIN; ++i)
 	{
-		int a, b, c, d;
-		a = b = c = d = 0;
+		std::array<unsigned char, 4> address{};
 
-		char * ret = fgets((char*)temp, 127, fp);    
-
-		if(ret == NULL) 
-			break;
-
-		int idx = -1;
-
-		for(int i = 0; i < 255; i++) 
-			if(temp[i] == '.')
-				temp[i] = ' ';
-
-		sscanf(temp, "%d %d %d %d %d", &idx, &a, &b, &c, &d);
-
-		unsigned int ip = (d << 24) + (c << 16) + (b << 8) + a; 
-
-		if (idx < 0 || idx >= MAX_ADMIN) 
+		// Entries were validated at load time; skip anything a caller sets
+		// without going through the loader rather than truncating silently.
+		if (!config::ParseIPv4(settings.admin_ips[i], &address))
 			continue;
 
-		pAdminIP[idx] = ip;
-	};
+		pAdminIP[i] = static_cast<unsigned int>(address[0])
+			| (static_cast<unsigned int>(address[1]) << 8)
+			| (static_cast<unsigned int>(address[2]) << 16)
+			| (static_cast<unsigned int>(address[3]) << 24);
+		++applied;
+	}
 
-	fclose(fp);
+	char line[64];
+	sprintf(line, "sys,admin allowlist: %d entries", applied);
+	Log(line, "-system", 0);
 }
 
 int ProcessAdminClientMessage(char *msg)
