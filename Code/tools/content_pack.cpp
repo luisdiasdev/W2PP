@@ -39,6 +39,8 @@ void Usage()
 		"  content-pack verify  --source <legacy root> --content <pack root>\n"
 		"  content-pack lint    --content <pack root>\n"
 		"  content-pack build --client --content <pack root> --output <dir>\n"
+		"                        (ItemList.bin, SkillData.bin, ItemCSum.h,\n"
+		"                         SkillCSum.h, UI/strdef.bin, InitItem.bin)\n"
 		"\n"
 		"The legacy root holds ItemEffect.h, Guilds.txt, InitItem.csv,\n"
 		"LevelItem.txt, itemlist.csv, extraitem.csv, SkillData.csv,\n"
@@ -211,7 +213,8 @@ int Build(const Arguments &arguments)
 		return EXIT_FAILURE;
 	}
 
-	std::printf("wrote client artifacts to %s\n", arguments.output.c_str());
+	std::printf("wrote ItemList.bin, SkillData.bin, ItemCSum.h, SkillCSum.h, "
+		"UI/strdef.bin and InitItem.bin to %s\n", arguments.output.c_str());
 	return EXIT_SUCCESS;
 }
 

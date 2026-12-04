@@ -168,18 +168,23 @@ preserved.
 `migrate` also writes `client.toml`, which records the `item.salt` and
 `skill.salt` values it captured from an existing `ItemList.bin`/`SkillData.bin`
 or the fixed default `0` when those files are absent. `build --client` loads
-the pack, applies the merged item table (base plus extra overrides) and the
-skill table, and writes the client files to `--output`:
+the pack, applies the merged item table (base plus extra overrides), the skill
+table, the message table and the initial-item table, and writes the client
+files to `--output`:
 
 ```
 ItemList.bin   # 6500 x STRUCT_ITEMLIST, XOR 0x5A, trailing salt
 SkillData.bin  # 250 x STRUCT_SPELL, XOR 0x5A, trailing salt
 ItemCSum.h     # #define ITEM_CHECKSUM <9-period checksum>
 SkillCSum.h    # #define SKILL_CHECKSUM <9-period checksum>
+UI/strdef.bin  # 2000 x 128 message bytes, XOR 0x5A, trailing 32-bit checksum
+InitItem.bin   # 256 x STRUCT_INITITEM, XOR 0xFF, no trailer
 ```
 
-The servers never create or rewrite these files. Regenerate them after any
-item or skill pack change and deploy the result with the client.
+Only the item and skill artifacts carry a salt; `client.toml` covers those two
+and the message and initial-item formats have no salt. The servers never create
+or rewrite these files. Regenerate them after any item, skill, message or
+initial-item pack change and deploy the result with the client.
 
 ### Reload rules
 

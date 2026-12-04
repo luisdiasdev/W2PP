@@ -12,6 +12,8 @@ namespace content
 namespace
 {
 
+constexpr int kMessageWidth = 128;
+
 bool WriteFile(const std::string &path, const std::string &bytes,
 	std::string *error)
 {
@@ -42,12 +44,12 @@ bool WriteFile(const std::string &path, const std::string &bytes,
 	return true;
 }
 
-std::string Obfuscated(const void *data, std::size_t size)
+std::string Obfuscated(const void *data, std::size_t size, unsigned char key)
 {
 	std::string buffer(static_cast<const char *>(data), size);
 
 	for (char &character : buffer)
-		character = static_cast<char>(character ^ 0x5A);
+		character = static_cast<char>(character ^ key);
 
 	return buffer;
 }
@@ -69,7 +71,8 @@ bool WriteItemArtifact(const STRUCT_ITEMLIST *items, const std::string &dataPath
 		return false;
 
 	const int size = sizeof(STRUCT_ITEMLIST) * MAX_ITEMLIST;
-	std::string buffer = Obfuscated(items, static_cast<std::size_t>(size));
+	std::string buffer = Obfuscated(items, static_cast<std::size_t>(size),
+		0x5A);
 	const int sum = BASE_GetSum2(buffer.data(), size);
 
 	if (!WriteFile(dataPath, WithSalt(buffer, salt), error))
@@ -86,7 +89,8 @@ bool WriteSkillArtifact(const STRUCT_SPELL *skills, const std::string &dataPath,
 		return false;
 
 	const int size = sizeof(STRUCT_SPELL) * MAX_SKILLINDEX;
-	std::string buffer = Obfuscated(skills, static_cast<std::size_t>(size));
+	std::string buffer = Obfuscated(skills, static_cast<std::size_t>(size),
+		0x5A);
 	const int sum = BASE_GetSum2(buffer.data(), size);
 
 	if (!WriteFile(dataPath, WithSalt(buffer, salt), error))
@@ -94,6 +98,35 @@ bool WriteSkillArtifact(const STRUCT_SPELL *skills, const std::string &dataPath,
 
 	return WriteFile(headerPath, "#define SKILL_CHECKSUM "
 		+ std::to_string(sum), error);
+}
+
+bool WriteMessageArtifact(const char *messages, const std::string &dataPath,
+	std::string *error)
+{
+	if (messages == nullptr)
+		return false;
+
+	const int size = MAX_STRING * kMessageWidth;
+	std::string buffer = Obfuscated(messages, static_cast<std::size_t>(size),
+		0x5A);
+	const int sum = BASE_GetSum(buffer.data(), size);
+
+	char trailer[sizeof(sum)];
+	std::memcpy(trailer, &sum, sizeof(trailer));
+	buffer.append(trailer, sizeof(trailer));
+
+	return WriteFile(dataPath, buffer, error);
+}
+
+bool WriteInitItemArtifact(const STRUCT_INITITEM *initItems,
+	const std::string &dataPath, std::string *error)
+{
+	if (initItems == nullptr)
+		return false;
+
+	const int size = sizeof(STRUCT_INITITEM) * MAX_INITITEM;
+	return WriteFile(dataPath, Obfuscated(initItems,
+		static_cast<std::size_t>(size), 0xFF), error);
 }
 
 bool WriteClientArtifacts(const Snapshot &snapshot, const ClientSalts &salts,
@@ -104,6 +137,9 @@ bool WriteClientArtifacts(const Snapshot &snapshot, const ClientSalts &salts,
 
 	std::vector<STRUCT_ITEMLIST> items(MAX_ITEMLIST);
 	std::vector<STRUCT_SPELL> skills(MAX_SKILLINDEX);
+	std::vector<char> messages(
+		static_cast<std::size_t>(MAX_STRING) * kMessageWidth, 0);
+	std::vector<STRUCT_INITITEM> initItems(MAX_INITITEM);
 
 	for (const ItemEntry &item : snapshot.items)
 	{
@@ -166,14 +202,48 @@ bool WriteClientArtifacts(const Snapshot &snapshot, const ClientSalts &salts,
 			target.Act[i] = static_cast<unsigned char>(skill.action[i]);
 	}
 
+	for (const MessageEntry &message : snapshot.messages)
+	{
+		if (message.id < 0 || message.id >= MAX_STRING)
+			continue;
+
+		char *row = messages.data()
+			+ static_cast<std::size_t>(message.id) * kMessageWidth;
+		std::strncpy(row, message.text.c_str(), kMessageWidth - 1);
+		row[kMessageWidth - 1] = 0;
+	}
+
+	std::size_t initItemCount = 0;
+
+	for (const InitItemEntry &item : snapshot.init_items)
+	{
+		if (initItemCount >= static_cast<std::size_t>(MAX_INITITEM))
+			break;
+
+		STRUCT_INITITEM &target = initItems[initItemCount];
+		target.PosX = static_cast<short>(item.x);
+		target.PosY = static_cast<short>(item.y);
+		target.ItemIndex = static_cast<short>(item.index);
+		target.Rotate = static_cast<short>(item.rotate);
+		++initItemCount;
+	}
+
 	const std::filesystem::path root(outputDir);
 
 	if (!WriteItemArtifact(items.data(), (root / "ItemList.bin").string(),
 			(root / "ItemCSum.h").string(), salts.item, error))
 		return false;
 
-	return WriteSkillArtifact(skills.data(), (root / "SkillData.bin").string(),
-		(root / "SkillCSum.h").string(), salts.skill, error);
+	if (!WriteSkillArtifact(skills.data(), (root / "SkillData.bin").string(),
+			(root / "SkillCSum.h").string(), salts.skill, error))
+		return false;
+
+	if (!WriteMessageArtifact(messages.data(),
+			(root / "UI" / "strdef.bin").string(), error))
+		return false;
+
+	return WriteInitItemArtifact(initItems.data(),
+		(root / "InitItem.bin").string(), error);
 }
 
 } // namespace content
