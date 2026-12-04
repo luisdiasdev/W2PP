@@ -38,7 +38,7 @@ The local arrays keep the generator independent of the live legacy globals and r
 
 The new writers copy the exact loops from `BASE_WriteMessageBin`/`BASE_WriteInitItem`:
 
-- Message XOR `0x5A`, then `BASE_GetSum` over the **pre-XOR** buffer appended as an `int`.
+- Message XOR `0x5A`, then `BASE_GetSum` over the **XORed** buffer appended as an `int` (the legacy writer mutates the table in place before summing it).
 - Initial-item XOR `0xFF`, no trailer.
 
 `BASE_GetSum` is already used by `ClientArtifacts` for checksums; it stays available even if the dead server writer is removed later.

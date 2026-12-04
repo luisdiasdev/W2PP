@@ -16,6 +16,7 @@
 #include "content/ClientArtifacts.h"
 #include "content/ClientSalts.h"
 #include "content/Convert.h"
+#include "content/LegacyApply.h"
 
 namespace
 {
@@ -42,6 +43,25 @@ struct TempDir
 	std::filesystem::path path;
 };
 
+class ScopedWorkingDirectory
+{
+public:
+	explicit ScopedWorkingDirectory(const std::filesystem::path &path)
+		: original(std::filesystem::current_path())
+	{
+		std::filesystem::current_path(path);
+	}
+
+	~ScopedWorkingDirectory()
+	{
+		std::error_code code;
+		std::filesystem::current_path(original, code);
+	}
+
+private:
+	std::filesystem::path original;
+};
+
 std::string ReadFile(const std::filesystem::path &path)
 {
 	std::ifstream stream(path, std::ios::binary);
@@ -58,6 +78,14 @@ void WriteFile(const std::filesystem::path &path, const std::string &bytes)
 {
 	std::ofstream stream(path, std::ios::binary | std::ios::trunc);
 	stream.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+std::string Deobfuscated(std::string bytes, unsigned char key)
+{
+	for (char &character : bytes)
+		character = static_cast<char>(character ^ key);
+
+	return bytes;
 }
 
 // Independent copy of the legacy 9-period checksum. It deliberately uses
@@ -122,6 +150,30 @@ content::Snapshot ArtifactSnapshot()
 	skill.range = 14;
 	skill.action = { 1, 2, 3, 4, 5, 6 };
 	snapshot.skills.push_back(skill);
+
+	snapshot.has_messages = true;
+	content::MessageEntry message;
+	message.id = 0;
+	message.text = "Hello";
+	snapshot.messages.push_back(message);
+	message.id = 5;
+	message.text = "World";
+	snapshot.messages.push_back(message);
+
+	snapshot.has_init_items = true;
+	content::InitItemEntry initItem;
+	initItem.ordinal = 0;
+	initItem.index = 100;
+	initItem.x = 10;
+	initItem.y = 20;
+	initItem.rotate = 1;
+	snapshot.init_items.push_back(initItem);
+	initItem.ordinal = 1;
+	initItem.index = 101;
+	initItem.x = 11;
+	initItem.y = 21;
+	initItem.rotate = 2;
+	snapshot.init_items.push_back(initItem);
 	return snapshot;
 }
 
@@ -175,6 +227,79 @@ TEST_CASE("client artifacts reproduce the legacy checksum and salt",
 
 	REQUIRE(ReadFile(out.path / "SkillCSum.h") == "#define SKILL_CHECKSUM "
 		+ std::to_string(ReferenceSum2(skills.substr(0, skillSize))));
+}
+
+TEST_CASE("client message and initial-item artifacts use the legacy layout",
+	"[content][artifacts]")
+{
+	TempDir out;
+	const content::Snapshot snapshot = ArtifactSnapshot();
+	content::ClientSalts salts;
+	std::string error;
+	REQUIRE(content::WriteClientArtifacts(snapshot, salts, out.path.string(),
+		&error));
+
+	const std::size_t messageSize
+		= static_cast<std::size_t>(MAX_STRING) * 128;
+	const std::string messages = ReadFile(out.path / "UI" / "strdef.bin");
+	REQUIRE(messages.size() == messageSize + sizeof(int));
+
+	const std::string plainMessages
+		= Deobfuscated(messages.substr(0, messageSize), 0x5A);
+	REQUIRE(std::string(plainMessages.data()) == "Hello");
+	REQUIRE(std::string(plainMessages.data() + 5 * 128) == "World");
+
+	const std::size_t initItemSize
+		= sizeof(STRUCT_INITITEM) * MAX_INITITEM;
+	const std::string initItems = ReadFile(out.path / "InitItem.bin");
+	REQUIRE(initItems.size() == initItemSize);
+
+	const std::string plainInitItems = Deobfuscated(initItems, 0xFF);
+	STRUCT_INITITEM initItem;
+	std::memcpy(&initItem, plainInitItems.data(), sizeof(initItem));
+	REQUIRE(initItem.PosX == 10);
+	REQUIRE(initItem.PosY == 20);
+	REQUIRE(initItem.ItemIndex == 100);
+	REQUIRE(initItem.Rotate == 1);
+
+	std::memcpy(&initItem, plainInitItems.data() + sizeof(initItem),
+		sizeof(initItem));
+	REQUIRE(initItem.PosX == 11);
+	REQUIRE(initItem.PosY == 21);
+	REQUIRE(initItem.ItemIndex == 101);
+	REQUIRE(initItem.Rotate == 2);
+}
+
+TEST_CASE("client message and initial-item artifacts match the legacy writers",
+	"[content][artifacts][convert]")
+{
+	const std::string fixture
+		= std::string(W2PP_SOURCE_DIR) + "/tests/fixtures/content/legacy";
+	content::ConvertResult result;
+	REQUIRE(content::ConvertLegacy(fixture, &result));
+
+	TempDir generated;
+	content::ClientSalts salts;
+	std::string error;
+	REQUIRE(content::WriteClientArtifacts(result.snapshot, salts,
+		generated.path.string(), &error));
+
+	TempDir legacy;
+	const std::filesystem::path runDir = legacy.path / "run" / "bin";
+	std::filesystem::create_directories(runDir / "UI");
+	std::filesystem::create_directories(legacy.path / "Common");
+
+	{
+		ScopedWorkingDirectory cwd(runDir);
+		REQUIRE(content::ApplyShared(result.snapshot, &error));
+		BASE_WriteMessageBin();
+		BASE_WriteInitItem();
+	}
+
+	REQUIRE(ReadFile(generated.path / "UI" / "strdef.bin")
+		== ReadFile(runDir / "UI" / "strdef.bin"));
+	REQUIRE(ReadFile(generated.path / "InitItem.bin")
+		== ReadFile(legacy.path / "Common" / "InitItem.bin"));
 }
 
 TEST_CASE("a deliberate value change changes the artifact checksum",
