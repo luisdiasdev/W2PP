@@ -2489,7 +2489,6 @@ int  IsClearString3(char *str, int nTarget);
 void BASE_InitializeClientGuildName(int group);
 void BASE_InitializeGuildName();
 int  BASE_ApplyServerList(const config::ServerListSettings &list);
-int  BASE_InitializeAttribute();
 int  BASE_GetHttpRequest(char *httpname, char *Request, int MaxBuffer);
 int  BASE_GetSkillDamage(int skillnum, STRUCT_MOB *mob, int weather, int weapondamage);
 int  BASE_GetEnglish(char *name);

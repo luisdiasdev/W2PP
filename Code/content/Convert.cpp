@@ -37,6 +37,21 @@ std::string Upper(const std::string &text)
 	return out;
 }
 
+std::string Lower(const std::string &text)
+{
+	std::string out = text;
+
+	for (char &character : out)
+	{
+		const unsigned char byte = static_cast<unsigned char>(character);
+
+		if (byte < 0x80)
+			character = static_cast<char>(std::tolower(byte));
+	}
+
+	return out;
+}
+
 bool ReadText(const std::string &path, std::string *text)
 {
 	std::ifstream stream(path, std::ios::binary);
@@ -48,6 +63,31 @@ bool ReadText(const std::string &path, std::string *text)
 	buffer << stream.rdbuf();
 	*text = buffer.str();
 	return true;
+}
+
+bool ReadBinary(const std::string &path, std::vector<unsigned char> *bytes)
+{
+	std::ifstream stream(path, std::ios::binary);
+
+	if (!stream)
+		return false;
+
+	stream.seekg(0, std::ios::end);
+	const std::streamoff size = stream.tellg();
+
+	if (size < 0)
+		return false;
+
+	stream.seekg(0, std::ios::beg);
+	bytes->assign(static_cast<std::size_t>(size), 0);
+
+	if (size > 0)
+	{
+		stream.read(reinterpret_cast<char *>(bytes->data()),
+			static_cast<std::streamsize>(size));
+	}
+
+	return stream.gcount() == size;
 }
 
 std::vector<std::string> Lines(const std::string &text)
@@ -170,6 +210,7 @@ struct ConvertContext
 	bool base_mobs = false;
 	bool spawns = false;
 	bool merchants = false;
+	bool maps = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -3635,6 +3676,57 @@ bool CompareSnapshots(const Snapshot &legacy, const Snapshot &pack,
 		}
 	}
 
+	if (legacy.has_maps != pack.has_maps)
+	{
+		return Mismatch(error, "maps", "present",
+			legacy.has_maps ? "yes" : "no", pack.has_maps ? "yes" : "no");
+	}
+
+	if (legacy.has_maps)
+	{
+		if (legacy.maps.heightmap.file != pack.maps.heightmap.file)
+		{
+			return Mismatch(error, "maps", "heightmap.file",
+				legacy.maps.heightmap.file, pack.maps.heightmap.file);
+		}
+
+		if (legacy.maps.attribute_map.file != pack.maps.attribute_map.file)
+		{
+			return Mismatch(error, "maps", "attribute_map.file",
+				legacy.maps.attribute_map.file,
+				pack.maps.attribute_map.file);
+		}
+
+		if (legacy.maps.heightmap.bytes.size()
+			!= pack.maps.heightmap.bytes.size())
+		{
+			return Mismatch(error, "maps", "heightmap.bytes.size",
+				std::to_string(legacy.maps.heightmap.bytes.size()),
+				std::to_string(pack.maps.heightmap.bytes.size()));
+		}
+
+		if (legacy.maps.heightmap.bytes != pack.maps.heightmap.bytes)
+		{
+			return Mismatch(error, "maps", "heightmap.bytes", "legacy bytes",
+				"pack bytes");
+		}
+
+		if (legacy.maps.attribute_map.bytes.size()
+			!= pack.maps.attribute_map.bytes.size())
+		{
+			return Mismatch(error, "maps", "attribute_map.bytes.size",
+				std::to_string(legacy.maps.attribute_map.bytes.size()),
+				std::to_string(pack.maps.attribute_map.bytes.size()));
+		}
+
+		if (legacy.maps.attribute_map.bytes
+			!= pack.maps.attribute_map.bytes)
+		{
+			return Mismatch(error, "maps", "attribute_map.bytes",
+				"legacy bytes", "pack bytes");
+		}
+	}
+
 	return true;
 }
 
@@ -3652,6 +3744,48 @@ bool WriteText(const std::string &path, const std::string &text,
 	}
 
 	stream.write(text.data(), static_cast<std::streamsize>(text.size()));
+
+	if (!stream)
+	{
+		if (error != nullptr)
+			*error = "cannot write " + path;
+
+		return false;
+	}
+
+	return true;
+}
+
+bool WriteBinary(const std::string &path,
+	const std::vector<unsigned char> &bytes, std::string *error)
+{
+	std::error_code code;
+	std::filesystem::create_directories(
+		std::filesystem::path(path).parent_path(), code);
+
+	if (code)
+	{
+		if (error != nullptr)
+			*error = "cannot create the directory for " + path;
+
+		return false;
+	}
+
+	std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+
+	if (!stream)
+	{
+		if (error != nullptr)
+			*error = "cannot write " + path;
+
+		return false;
+	}
+
+	if (!bytes.empty())
+	{
+		stream.write(reinterpret_cast<const char *>(bytes.data()),
+			static_cast<std::streamsize>(bytes.size()));
+	}
 
 	if (!stream)
 	{
@@ -3686,7 +3820,8 @@ const PackFile kPackFiles[] =
 	{ PackId::Summons, "summons.toml" },
 	{ PackId::BaseMobs, "base_mobs.toml" },
 	{ PackId::Spawns, "spawns.toml" },
-	{ PackId::Merchants, "merchants.toml" }
+	{ PackId::Merchants, "merchants.toml" },
+	{ PackId::Maps, "maps.toml" }
 };
 
 bool Present(const Snapshot &snapshot, PackId id)
@@ -3708,6 +3843,7 @@ bool Present(const Snapshot &snapshot, PackId id)
 	case PackId::BaseMobs: return snapshot.has_base_mobs;
 	case PackId::Spawns: return snapshot.has_spawns;
 	case PackId::Merchants: return snapshot.has_merchants;
+	case PackId::Maps: return snapshot.has_maps;
 	case PackId::Unknown: break;
 	}
 
@@ -3722,13 +3858,180 @@ std::vector<std::string> Consumers(PackId id)
 		return { "dbsrv", "tmsrv" };
 
 	if (id == PackId::Mobs || id == PackId::Summons
-		|| id == PackId::Spawns || id == PackId::Merchants)
+		|| id == PackId::Spawns || id == PackId::Merchants
+		|| id == PackId::Maps)
 		return { "tmsrv" };
 
 	if (id == PackId::BaseMobs)
 		return { "dbsrv" };
 
 	return { "tmsrv" };
+}
+
+std::string FindLegacyMapFile(const std::filesystem::path &directory,
+	const std::string &name)
+{
+	std::error_code code;
+
+	if (!std::filesystem::is_directory(directory, code))
+		return std::string();
+
+	const std::string wanted = Lower(name);
+	std::filesystem::directory_iterator it(directory, code);
+	const std::filesystem::directory_iterator end;
+
+	for (; !code && it != end; it.increment(code))
+	{
+		std::error_code typeCode;
+
+		if (!it->is_regular_file(typeCode))
+			continue;
+
+		if (Lower(it->path().filename().string()) == wanted)
+			return it->path().string();
+	}
+
+	return std::string();
+}
+
+std::vector<std::string> LegacyMapCandidates(const std::string &sourceRoot,
+	const char *name)
+{
+	const std::filesystem::path root(sourceRoot);
+	const std::filesystem::path directories[] =
+	{
+		root,
+		root / "TMSRV" / "Run",
+		root / "TMSrv" / "Run",
+		root / "Tmsrv" / "run"
+	};
+
+	std::vector<std::string> candidates;
+	std::set<std::string> seen;
+
+	for (const std::filesystem::path &directory : directories)
+	{
+		const std::string path = FindLegacyMapFile(directory, name);
+
+		if (path.empty())
+			continue;
+
+		std::error_code code;
+		const std::filesystem::path canonical
+			= std::filesystem::weakly_canonical(path, code);
+		const std::string key = Lower(code ? path : canonical.string());
+
+		if (seen.insert(key).second)
+			candidates.push_back(path);
+	}
+
+	return candidates;
+}
+
+enum class SidecarStatus
+{
+	Missing,
+	Loaded,
+	Rejected
+};
+
+SidecarStatus LoadLegacyMapSidecar(const std::string &sourceRoot,
+	const char *name, std::int32_t expectedSize, MapSidecar *sidecar,
+	ConvertResult *result)
+{
+	const std::vector<std::string> candidates
+		= LegacyMapCandidates(sourceRoot, name);
+
+	if (candidates.empty())
+		return SidecarStatus::Missing;
+
+	std::vector<unsigned char> selected;
+	std::string used;
+
+	for (const std::string &candidate : candidates)
+	{
+		std::vector<unsigned char> bytes;
+
+		if (!ReadBinary(candidate, &bytes))
+		{
+			Add(result, name, candidate, "rejected",
+				"cannot read the legacy map file");
+			return SidecarStatus::Rejected;
+		}
+
+		if (bytes.size() != static_cast<std::size_t>(expectedSize))
+		{
+			Add(result, name, candidate, "rejected",
+				"size " + std::to_string(bytes.size()) + "; expected "
+					+ std::to_string(expectedSize));
+			return SidecarStatus::Rejected;
+		}
+
+		if (selected.empty())
+		{
+			selected = std::move(bytes);
+			used = candidate;
+			continue;
+		}
+
+		if (bytes != selected)
+		{
+			Add(result, name, candidate, "rejected",
+				"conflicts with the copy selected from " + used);
+			return SidecarStatus::Rejected;
+		}
+	}
+
+	sidecar->size = expectedSize;
+	sidecar->sha256 = Sha256Hex(selected.data(), selected.size());
+	sidecar->bytes = std::move(selected);
+	Add(result, name, used, "mapped",
+		std::to_string(expectedSize) + " bytes");
+	return SidecarStatus::Loaded;
+}
+
+void ConvertMaps(const std::string &sourceRoot, ConvertContext *context)
+{
+	MapData maps;
+	const SidecarStatus height = LoadLegacyMapSidecar(sourceRoot,
+		"heightmap.dat", kHeightmapBytes, &maps.heightmap, context->result);
+
+	if (height == SidecarStatus::Rejected)
+		return;
+
+	const SidecarStatus attribute = LoadLegacyMapSidecar(sourceRoot,
+		"AttributeMap.dat", kAttributeMapBytes, &maps.attribute_map,
+		context->result);
+
+	if (attribute == SidecarStatus::Rejected)
+		return;
+
+	if (height == SidecarStatus::Missing || attribute == SidecarStatus::Missing)
+	{
+		if (height == SidecarStatus::Missing
+			&& attribute == SidecarStatus::Missing)
+		{
+			Add(context->result, "heightmap.dat", std::string(), "defaulted",
+				"legacy map file is absent; the maps pack was not generated");
+			Add(context->result, "AttributeMap.dat", std::string(),
+				"defaulted",
+				"legacy map file is absent; the maps pack was not generated");
+			return;
+		}
+
+		Add(context->result,
+			height == SidecarStatus::Missing
+				? "heightmap.dat" : "AttributeMap.dat",
+			std::string(), "rejected",
+			"the maps pack needs both legacy map files");
+		return;
+	}
+
+	maps.heightmap.file = "maps/heightmap.dat";
+	maps.attribute_map.file = "maps/attributemap.dat";
+	context->result->snapshot.maps = std::move(maps);
+	context->result->snapshot.has_maps = true;
+	context->maps = true;
 }
 
 } // namespace
@@ -3757,6 +4060,7 @@ bool ConvertLegacy(const std::string &sourceRoot, ConvertResult *result)
 	ConvertBaseMobs(sourceRoot, &context);
 	ConvertSpawns(sourceRoot, &context);
 	ConvertMerchants(sourceRoot, &context);
+	ConvertMaps(sourceRoot, &context);
 
 	result->snapshot.manifest_path = ResolvePath(sourceRoot, "content");
 	result->ok = result->rejected == 0;
@@ -3811,6 +4115,28 @@ bool WritePackSet(const Snapshot &snapshot, const std::string &root,
 				return false;
 			}
 		}
+
+		if (snapshot.has_maps)
+		{
+			const MapSidecar *sidecars[] =
+			{
+				&snapshot.maps.heightmap,
+				&snapshot.maps.attribute_map
+			};
+
+			for (const MapSidecar *sidecar : sidecars)
+			{
+				const std::string path = ResolvePath(root, sidecar->file);
+
+				if (std::filesystem::exists(path))
+				{
+					if (error != nullptr)
+						*error = "refusing to overwrite existing " + path;
+
+					return false;
+				}
+			}
+		}
 	}
 
 	std::vector<ManifestEntry> entries;
@@ -3832,6 +4158,17 @@ bool WritePackSet(const Snapshot &snapshot, const std::string &root,
 		entry.consumers = Consumers(file.id);
 		entries.push_back(entry);
 		writes.emplace_back(path, serialized.text);
+	}
+
+	if (snapshot.has_maps)
+	{
+		if (!WriteBinary(ResolvePath(root, snapshot.maps.heightmap.file),
+				snapshot.maps.heightmap.bytes, error))
+			return false;
+
+		if (!WriteBinary(ResolvePath(root, snapshot.maps.attribute_map.file),
+				snapshot.maps.attribute_map.bytes, error))
+			return false;
 	}
 
 	for (const auto &write : writes)

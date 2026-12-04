@@ -249,6 +249,17 @@ TEST_CASE("the merchant pack is TMSrv-only and required at startup",
 	content::ConvertResult converted;
 
 	REQUIRE(content::ConvertLegacy(Fixture(), &converted));
+
+	// TMSrv now requires the maps pack; the merchant fixture only covers the
+	// merchant tables.
+	converted.snapshot.has_maps = true;
+	converted.snapshot.maps.heightmap.file = "maps/heightmap.dat";
+	converted.snapshot.maps.heightmap.bytes.assign(
+		content::kHeightmapBytes, 0);
+	converted.snapshot.maps.attribute_map.file = "maps/attributemap.dat";
+	converted.snapshot.maps.attribute_map.bytes.assign(
+		content::kAttributeMapBytes, 0);
+
 	REQUIRE(content::WritePackSet(converted.snapshot, out.path.string(),
 		false, nullptr));
 

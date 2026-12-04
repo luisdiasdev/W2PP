@@ -45,8 +45,8 @@ void Usage()
 		"The legacy root holds ItemEffect.h, Guilds.txt, InitItem.csv,\n"
 		"LevelItem.txt, itemlist.csv, extraitem.csv, SkillData.csv,\n"
 		"Language.txt, MobName.txt, NPCGener.txt, npc/, Boss/, boss/,\n"
-		"BaseSummon/, BaseMob/ and Settings/{SancRate,QuestsRate,CompRate,\n"
-		"CastleQuest,MobMerc}.txt.\n");
+		"BaseSummon/, BaseMob/, heightmap.dat, AttributeMap.dat and\n"
+		"Settings/{SancRate,QuestsRate,CompRate,CastleQuest,MobMerc}.txt.\n");
 }
 
 bool ParseArguments(int argc, char **argv, Arguments *arguments)

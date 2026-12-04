@@ -1,11 +1,15 @@
 #include "Packs.h"
 
+#include "Sha256.h"
 #include "Toml.h"
 
 #include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <set>
+#include <sstream>
 #include <tuple>
 
 namespace content
@@ -106,6 +110,185 @@ bool ParseEffects(const toml::table &root, Snapshot *snapshot,
 
 	snapshot->effects = std::move(parsed);
 	snapshot->has_effects = true;
+	return true;
+}
+
+const toml::table *GetTable(const toml::table &table, const char *name,
+	const std::string &pack, const std::string &file, Diagnostic *diagnostic)
+{
+	const toml::node *node = table.get(name);
+
+	if (node == nullptr)
+	{
+		detail::Fail(diagnostic, pack, file, std::string(), name,
+			"missing required table");
+		return nullptr;
+	}
+
+	const toml::table *child = node->as_table();
+
+	if (child == nullptr)
+	{
+		detail::Fail(diagnostic, pack, file, std::string(), name,
+			"expected a table");
+		return nullptr;
+	}
+
+	return child;
+}
+
+bool SafeSidecarPath(const std::string &name)
+{
+	if (name.empty())
+		return false;
+
+	const std::filesystem::path path(name);
+
+	if (path.is_absolute() || path.has_root_path())
+		return false;
+
+	for (const std::filesystem::path &part : path)
+	{
+		if (part == "..")
+			return false;
+	}
+
+	return true;
+}
+
+bool ReadMapSidecar(const toml::table &table, const char *record,
+	const std::string &manifestFile, const std::filesystem::path &root,
+	std::int32_t expectedSize, MapSidecar *sidecar, Diagnostic *diagnostic)
+{
+	const std::string pack = "maps";
+
+	if (!detail::CheckKeys(table, { "file", "size", "sha256" }, pack,
+			manifestFile, record, diagnostic))
+		return false;
+
+	std::string file;
+	std::int64_t declared = 0;
+	std::string sha256;
+
+	if (!detail::GetString(table, "file", true, &file, pack, manifestFile,
+			record, diagnostic))
+		return false;
+
+	if (!SafeSidecarPath(file))
+	{
+		return detail::Fail(diagnostic, pack, manifestFile, record, "file",
+			"must be a relative path below the pack root");
+	}
+
+	if (!detail::GetInt(table, "size", 0, 2147483647, true, pack,
+			manifestFile, record, &declared, diagnostic))
+		return false;
+
+	if (declared != expectedSize)
+	{
+		return detail::Fail(diagnostic, pack, manifestFile, record, "size",
+			"declared size " + std::to_string(declared) + "; expected "
+				+ std::to_string(expectedSize),
+			std::to_string(expectedSize));
+	}
+
+	if (!detail::GetString(table, "sha256", true, &sha256, pack, manifestFile,
+			record, diagnostic))
+		return false;
+
+	if (!detail::IsHexSha256(sha256))
+	{
+		return detail::Fail(diagnostic, pack, manifestFile, record, "sha256",
+			"expected a 64-character SHA-256 hex digest");
+	}
+
+	const std::filesystem::path path
+		= (root / std::filesystem::path(file)).lexically_normal();
+	std::ifstream stream(path, std::ios::binary);
+
+	if (!stream)
+	{
+		return detail::Fail(diagnostic, pack, path.string(), record, "file",
+			"cannot open the sidecar; expected "
+				+ std::to_string(expectedSize) + " bytes");
+	}
+
+	stream.seekg(0, std::ios::end);
+	const std::streamoff actual = stream.tellg();
+
+	if (actual < 0 || actual != declared)
+	{
+		return detail::Fail(diagnostic, pack, path.string(), record, "size",
+			"sidecar is " + std::to_string(actual) + " bytes; expected "
+				+ std::to_string(declared),
+			std::to_string(declared) + " bytes");
+	}
+
+	stream.seekg(0, std::ios::beg);
+	std::vector<unsigned char> bytes(static_cast<std::size_t>(actual));
+
+	if (!bytes.empty())
+	{
+		stream.read(reinterpret_cast<char *>(bytes.data()),
+			static_cast<std::streamsize>(actual));
+	}
+
+	if (!stream)
+	{
+		return detail::Fail(diagnostic, pack, path.string(), record, "file",
+			"cannot read the sidecar");
+	}
+
+	const std::string actualHash = Sha256Hex(bytes.data(), bytes.size());
+
+	if (actualHash != sha256)
+	{
+		return detail::Fail(diagnostic, pack, path.string(), record, "sha256",
+			"hash mismatch: expected " + sha256 + ", actual " + actualHash);
+	}
+
+	sidecar->file = file;
+	sidecar->size = static_cast<std::int32_t>(declared);
+	sidecar->sha256 = sha256;
+	sidecar->bytes = std::move(bytes);
+	return true;
+}
+
+bool ParseMaps(const toml::table &root, Snapshot *snapshot,
+	const std::string &file, Diagnostic *diagnostic)
+{
+	const std::string pack = "maps";
+
+	if (!detail::CheckKeys(root, { "heightmap", "attribute_map" }, pack, file,
+			std::string(), diagnostic))
+		return false;
+
+	const toml::table *heightmap = GetTable(root, "heightmap", pack, file,
+		diagnostic);
+
+	if (heightmap == nullptr)
+		return false;
+
+	const toml::table *attributeMap = GetTable(root, "attribute_map", pack, file,
+		diagnostic);
+
+	if (attributeMap == nullptr)
+		return false;
+
+	MapData maps;
+	const std::filesystem::path rootDir
+		= std::filesystem::path(file).parent_path();
+
+	if (!ReadMapSidecar(*heightmap, "heightmap", file, rootDir,
+			kHeightmapBytes, &maps.heightmap, diagnostic))
+		return false;
+
+	if (!ReadMapSidecar(*attributeMap, "attribute_map", file, rootDir,
+			kAttributeMapBytes, &maps.attribute_map, diagnostic))
+		return false;
+
+	snapshot->maps = std::move(maps);
+	snapshot->has_maps = true;
 	return true;
 }
 
@@ -2652,6 +2835,9 @@ bool ParsePackText(PackId id, const std::string &text,
 	case PackId::Merchants:
 		return ParseMerchants(root, snapshot, file, diagnostic);
 
+	case PackId::Maps:
+		return ParseMaps(root, snapshot, file, diagnostic);
+
 	case PackId::Unknown:
 		break;
 	}
@@ -2709,6 +2895,10 @@ std::int32_t RecordCount(PackId id, const Snapshot &snapshot)
 
 	case PackId::Merchants:
 		return static_cast<std::int32_t>(snapshot.merchants.size());
+
+	case PackId::Maps:
+		// One heightmap and one attribute-map sidecar.
+		return 2;
 
 	case PackId::Unknown:
 		break;

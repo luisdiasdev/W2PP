@@ -6143,25 +6143,13 @@ void Reboot()
 		{
 			pMobGrid[y][x] = 0;
 			pItemGrid[y][x] = 0;
-			pHeightGrid[y][x] = 0;
 		}
 	}
 
 	for (int i = 0; i < 3; i++)
 		LiveTower[i] = 0;
 
-	platform::File heightFile;
-
-	if (!heightFile.OpenRead("./heightmap.dat"))
-	{
-		Log("err Load height grid fail", "-system", 0);
-
-		return;
-	}
-
-	heightFile.Read((void*)pHeightGrid, sizeof(pHeightGrid));
-	heightFile.Close();
-
+	// The height grid was filled from the verified maps pack before this call.
 	BASE_InitializeBaseDef();
 	BASE_ApplyAttribute((char*)pHeightGrid, MAX_GRIDX);
 

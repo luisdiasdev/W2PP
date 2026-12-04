@@ -70,6 +70,11 @@ constexpr std::int32_t kAnvilSlots = 3;
 constexpr std::int32_t kCastleExpSlots = 6;
 constexpr std::int32_t kItemEffects = 3;
 
+// Raw map grids consumed by TMSrv. The values mirror MAX_GRIDX * MAX_GRIDY and
+// the 1024 x 1024 attribute table in Basedef.h.
+constexpr std::int32_t kHeightmapBytes = 4096 * 4096;
+constexpr std::int32_t kAttributeMapBytes = 1024 * 1024;
+
 enum class PackId
 {
 	Effects,
@@ -87,6 +92,7 @@ enum class PackId
 	BaseMobs,
 	Spawns,
 	Merchants,
+	Maps,
 	Unknown
 };
 
@@ -122,7 +128,8 @@ constexpr PackId kPackOrder[] =
 	PackId::Summons,
 	PackId::BaseMobs,
 	PackId::Spawns,
-	PackId::Merchants
+	PackId::Merchants,
+	PackId::Maps
 };
 
 bool RequiredFor(PackId id, Process process);
@@ -410,6 +417,23 @@ struct MerchantEntry
 	std::vector<MerchantItem> items;
 };
 
+// One binary map sidecar. `file` is relative to the pack root; `size` and
+// `sha256` are the values declared in maps.toml and are verified before the
+// bytes are stored.
+struct MapSidecar
+{
+	std::string file;
+	std::int32_t size = 0;
+	std::string sha256;
+	std::vector<unsigned char> bytes;
+};
+
+struct MapData
+{
+	MapSidecar heightmap;
+	MapSidecar attribute_map;
+};
+
 struct ManifestEntry
 {
 	PackId id = PackId::Unknown;
@@ -440,6 +464,7 @@ struct Snapshot
 	bool has_base_mobs = false;
 	bool has_spawns = false;
 	bool has_merchants = false;
+	bool has_maps = false;
 
 	std::vector<EffectEntry> effects;
 	RatesData rates;
@@ -456,6 +481,7 @@ struct Snapshot
 	std::vector<BaseMobEntry> base_mobs;
 	std::vector<SpawnEntry> spawns;
 	std::vector<MerchantEntry> merchants;
+	MapData maps;
 };
 
 // Salts recorded in client.toml. `present` is false when the migration could

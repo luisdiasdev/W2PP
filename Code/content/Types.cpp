@@ -29,7 +29,8 @@ const PackName kPackNames[] =
 	{ PackId::Summons, "summons" },
 	{ PackId::BaseMobs, "base_mobs" },
 	{ PackId::Spawns, "spawns" },
-	{ PackId::Merchants, "merchants" }
+	{ PackId::Merchants, "merchants" },
+	{ PackId::Maps, "maps" }
 };
 
 } // namespace
@@ -112,6 +113,7 @@ bool RequiredFor(PackId id, Process process)
 	case PackId::Summons:
 	case PackId::Spawns:
 	case PackId::Merchants:
+	case PackId::Maps:
 		return process == Process::GameServer;
 
 	case PackId::BaseMobs:

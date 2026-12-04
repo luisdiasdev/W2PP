@@ -12,13 +12,35 @@
 
 #include "content/ContentRuntime.h"
 #include "content/LegacyApply.h"
+#include "content/MapData.h"
 #include "content/Packs.h"
 
 #include <cstring>
 #include <vector>
 
+static_assert(sizeof(pHeightGrid)
+		== static_cast<std::size_t>(content::kHeightmapBytes),
+	"pHeightGrid must match the map pack heightmap size");
+static_assert(sizeof(g_pAttribute)
+		== static_cast<std::size_t>(content::kAttributeMapBytes),
+	"g_pAttribute must match the map pack attribute size");
+
 namespace
 {
+
+bool ApplyMaps(const content::Snapshot &snapshot, std::string *error)
+{
+	if (!snapshot.has_maps)
+	{
+		if (error != nullptr)
+			*error = "content snapshot has no maps pack";
+
+		return false;
+	}
+
+	return content::ApplyMapData(snapshot.maps, &pHeightGrid[0][0],
+		sizeof(pHeightGrid), &g_pAttribute[0][0], sizeof(g_pAttribute), error);
+}
 
 void CopyItem(const content::ItemSpec &source, STRUCT_ITEM *target)
 {
@@ -251,7 +273,8 @@ bool ApplyTmsrvContent(const content::Snapshot &snapshot, std::string *error)
 		error->clear();
 
 	if (!snapshot.has_level_items || !snapshot.has_castle_quests
-		|| !snapshot.has_rates || !snapshot.has_merchants)
+		|| !snapshot.has_rates || !snapshot.has_merchants
+		|| !snapshot.has_maps)
 	{
 		if (error != nullptr)
 			*error = "TMSrv content snapshot is missing a required pack";
@@ -259,8 +282,9 @@ bool ApplyTmsrvContent(const content::Snapshot &snapshot, std::string *error)
 		return false;
 	}
 
-	if (!ApplyMobs(snapshot, error) || !ApplySummons(snapshot, error)
-		|| !ApplySpawns(snapshot, error) || !ApplyMerchants(snapshot, error))
+	if (!ApplyMaps(snapshot, error) || !ApplyMobs(snapshot, error)
+		|| !ApplySummons(snapshot, error) || !ApplySpawns(snapshot, error)
+		|| !ApplyMerchants(snapshot, error))
 		return false;
 
 	for (int rank = 0; rank < 5; ++rank)

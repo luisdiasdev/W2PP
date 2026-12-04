@@ -30,20 +30,20 @@ The heightmap is 16 MiB and the attribute map 1 MiB. A base64 field would add 33
 ```
 Common/content/
   maps.toml
-  maps/world.heightmap
-  maps/world.attribute
+  maps/heightmap.dat
+  maps/attributemap.dat
 ```
 
 `maps.toml`:
 
 ```toml
 [heightmap]
-file = "maps/world.heightmap"
+file = "maps/heightmap.dat"
 size = 16777216
 sha256 = "..."
 
 [attribute_map]
-file = "maps/world.attribute"
+file = "maps/attributemap.dat"
 size = 1048576
 sha256 = "..."
 ```
@@ -55,20 +55,31 @@ The manifest hashes `maps.toml`; the TOML hashes the sidecars. This keeps the ex
 Add `PackId::Maps`, `has_maps`, and a `MapData` value in `Snapshot`:
 
 ```cpp
+struct MapSidecar
+{
+    std::string file;
+    std::int32_t size = 0;
+    std::string sha256;
+    std::vector<unsigned char> bytes;
+};
+
 struct MapData
 {
-    std::vector<unsigned char> heightmap;
-    std::vector<unsigned char> attribute_map;
+    MapSidecar heightmap;
+    MapSidecar attribute_map;
 };
 ```
 
-The parser reads the sidecars relative to `content.root`, checks the declared size, computes SHA-256, and only then stores the bytes. Errors use the same `Diagnostic` shape as other packs.
+The parser reads the sidecars relative to the directory holding `maps.toml`,
+requires the legacy 16 MiB and 1 MiB grid sizes, checks the declared size,
+computes SHA-256, and only then stores the bytes. Errors use the same
+`Diagnostic` shape as other packs.
 
 The pack is required for TMSrv and optional/ignored for DBSrv. The manifest may still list it for DBSrv; DBSrv simply does not include it in its required set.
 
 ### D3. Apply before Reboot
 
-`ApplyTmsrvContent` copies `snapshot.maps.heightmap` into `pHeightGrid` and `snapshot.maps.attribute_map` into `g_pAttribute` before `Reboot()` runs. `Reboot` clears the grids, then uses the already-applied heightmap; it no longer opens a file. `BASE_InitializeBaseDef` no longer calls the attribute file loader; `BASE_InitializeAttribute` is removed or reduced to a validation helper.
+`ApplyTmsrvContent` copies `snapshot.maps.heightmap` into `pHeightGrid` and `snapshot.maps.attribute_map` into `g_pAttribute` before `Reboot()` runs. `Reboot` clears the mob and item grids but leaves the already-applied height grid in place; it no longer opens a file. `BASE_InitializeBaseDef` no longer calls the attribute file loader, and `BASE_InitializeAttribute` is removed.
 
 A missing or invalid map pack is a startup failure, not a zeroed grid. This matches the existing `AttributeMap.dat` behavior and removes a silent map-corruption path.
 
