@@ -23,7 +23,6 @@
 #include <string.h>
 #include <time.h>
 #include <errno.h>
-#include <cstdarg>
 #include <vector>
 #include <algorithm>
 #include <string>
@@ -1291,25 +1290,4 @@ void DayLog_ItemLog()
 	}
 
 	fclose(fp);
-}
-
-bool file_exists(char *s, ...)
-{
-	char buf[1024];
-
-	va_list pArgList;
-
-	va_start(pArgList, s);
-	vsprintf(buf, s, pArgList);
-	va_end(pArgList);
-
-	FILE *fp = fopen(buf, "r");
-
-	if (fp)
-	{
-		fclose(fp);
-		return true;
-	}
-
-	return false;
 }

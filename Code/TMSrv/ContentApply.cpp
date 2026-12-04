@@ -167,7 +167,6 @@ bool ApplySpawns(const content::Snapshot &snapshot, std::string *error)
 		generator.RouteType = spawn.route_type;
 		generator.Formation = spawn.formation;
 		generator.CurrentNumMob = 0;
-		generator.Offset = 0;
 
 		for (std::size_t segment = 0;
 			segment < static_cast<std::size_t>(MAX_SEGMENT); ++segment)

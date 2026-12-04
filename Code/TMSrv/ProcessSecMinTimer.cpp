@@ -1581,73 +1581,14 @@ lbl_PST1:
 
 			MSG_AttackOne sm;
 
-			//
-
-			int village = BASE_GetVillage(pMob[Target].TargetX, pMob[Target].TargetY);
-
-			unsigned char mapatt = GetAttribute(pMob[Target].TargetX, pMob[Target].TargetY);
-
-			if (village >= 0 && village <= 4 && Target < MAX_USER && index >= MAX_USER)
-			{
-				if ((mapatt & 4) == 0 && (mapatt & 0x40) == 0)
-				{
-					FILE *fpp = NULL;
-
-					fpp = fopen("AttackDieTeste.txt", "a+");
-
-					fprintf(fpp, "nome:%s x:%d y:%d conn:%d mode:%d atname:%s atx:%d aty:%d idx:%d\n", pMob[Target].MOB.MobName, pMob[Target].TargetX, pMob[Target].TargetY, Target, pUser[Target].Mode, pMob[index].MOB.MobName, pMob[index].TargetX, pMob[index].TargetY, index);
-
-					fclose(fpp);
-				}
-			}
-
-			//
-
 			GetAttack(index, Target, &sm);
 
 			sm.FlagLocal = 0;
-
-			int targetbackup = Target;
 
 			Target = sm.Dam[0].TargetID;
 
 			if (GetInHalf(Target, index) == 0)
 			{
-				FILE *fp = NULL;
-
-				fp = fopen("Gethalf.txt", "a+");
-
-				if (fp != NULL)
-				{
-					fprintf(fp, "Attacker(%s, %d, %d, %d, %d, %d, %d) Targetbackup(%s, %d, %d, %d, %d, %d, %d) Target(%s, %d, %d, %d, %d, %d, %d)\n",
-						pMob[index].MOB.MobName, index, pMob[index].TargetX, pMob[index].TargetY, targetbackup, Target, pMob[index].CurrentTarget,
-						pMob[targetbackup].MOB.MobName, targetbackup, pMob[targetbackup].TargetX, pMob[targetbackup].TargetY, index, Target, pMob[targetbackup].CurrentTarget,
-						pMob[Target].MOB.MobName, Target, pMob[Target].TargetX, pMob[Target].TargetY, targetbackup, Target, pMob[Target].CurrentTarget);
-					
-					int sx1 = pMob[index].TargetX - HALFGRIDX;
-					int sy1 = pMob[index].TargetY - HALFGRIDY;
-					int sx2 = pMob[index].TargetX + HALFGRIDX;
-					int sy2 = pMob[index].TargetY + HALFGRIDY;
-
-					for (int y = sy1; y < sy2; y++)
-					{
-						for (int x = sx1; x < sx2; x++)
-						{
-							if (x < 0 || x >= MAX_GRIDX || y < 0 || y >= MAX_GRIDY)
-								continue;
-
-							int tmob = pMobGrid[y][x];
-
-							if (tmob <= 0 || tmob >= MAX_MOB)
-								continue;
-
-							fprintf(fp, "\tindex:%d nome:%s \r\n", tmob, pMob[tmob].MOB.MobName);
-						}
-					}
-
-					fclose(fp);
-				}
-
 				continue;
 			}
 

@@ -74,8 +74,6 @@ int  GetEmptyUser(); // Last updated 15/01/2013
 void DayLog_ReadAccountInDir(FILE *log);
 void DayLog_ItemLog();
 
-bool file_exists(char *s, ...);
-
 extern int ServerIndex;
 extern int CurrentTransInfo;
 extern int Sapphire;
