@@ -29,7 +29,5 @@ TEST_CASE("compose database is reachable", "[db]")
 	REQUIRE(result.Rows() == 1);
 	REQUIRE(result.Int32(0, 0) == 1);
 
-	FAIL("deliberate CI failure drill: db-integration must fail this job and upload the log");
-
 	database.Close();
 }
