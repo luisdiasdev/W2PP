@@ -1,0 +1,259 @@
+# AGENTS.md
+
+Operating guide for coding agents in the W2PP repository. Read this before the
+first edit. For behavior details, follow the links into `docs/` and `openspec/`;
+this file only records the constraints that are expensive to rediscover.
+
+## What this repository is
+
+W2PP is a headless C++20 reconstruction of a W2 game/DB server pair, built from
+a decompiled server release. It contains:
+
+- **TMSrv** — the game server: sessions, world/mob/item state, message handlers.
+- **DBSrv** — the database server: accounts, characters, guild state, ranking.
+- **Shared libraries** — asio networking, host lifecycle, platform wrappers,
+  validated settings, content packs, PostgreSQL storage and credential hashing.
+
+Both servers are console applications. They open no window, require no desktop,
+change their working directory to the executable's directory and are controlled
+through console commands or `Ctrl+C`/`SIGINT`/`SIGTERM`.
+
+Supported host targets are **Windows x86 (Win32)** and **Linux i386 (32-bit)**,
+in Debug and Release. The legacy on-disk and on-wire layouts depend on the
+Win32 x86 ABI, so the Linux build intentionally reproduces it (see invariants).
+
+## Non-negotiable invariants
+
+1. **32-bit x86 only.** CMake rejects other pointer widths and platforms.
+   Do not add x64/ARM presets. On Linux, project targets compile with
+   `-malign-double` and `_TIME_BITS=64` / `_FILE_OFFSET_BITS=64` to match Win32
+   x86. Do not remove those flags or "normalize" them away.
+2. **Frozen wire format.** The frame header is 12 bytes and the
+   keyword/transform/checksum scheme is fixed by the closed-source client. See
+   `Code/net/Protocol.h`, `docs/net-protocol.md` and `Code/AbiGuards.h`.
+3. **Frozen record layouts.** `HEADER` is 12 bytes; account/character records
+   are 7808/816/536 bytes, capsule 1352, selected-character 840. Sizes **and**
+   selected field offsets are pinned by `Code/AbiGuards.h`. Any layout-sensitive
+   change must keep the guards passing on both platforms; use fixed-width
+   integer types, never bare `long` or pointer-sized types, in persisted/wire
+   structures.
+4. **Platform seam.** Project sources outside `Code/platform/` must not include
+   Win32 headers or call Win32/MSVC-only CRT functions. Use the wrappers in
+   `Code/platform/` (files, paths, clock, diagnostics). The
+   `platform-dependency-check` CTest enforces this.
+5. **Standalone asio.** Do not introduce Boost.
+6. **toml++ is header-only here.** Link the `w2pp_toml` interface target
+   (`TOML_HEADER_ONLY=1`); **never** link `tomlplusplus::tomlplusplus`. The
+   vcpkg static library uses the plain i386 ABI and mixing it with
+   `-malign-double` makes parsed integers read as zero.
+7. **Content packs and `settings.toml` are the source of truth.** Do not
+   resurrect the removed legacy loaders, legacy settings files, NPC export state
+   or production debug dumps. `legacy-surface-check` guards this.
+8. **Storage never throws.** The storage layer returns `bool`/`Result` with an
+   error string. All SQL uses bound parameters; identifiers are compile-time
+   constants. PostgreSQL errors are values, not exceptions. TOML parse
+   exceptions are caught at the loader boundary only.
+9. **Both servers stay headless and portable.** Fatal boot errors log and exit
+   non-zero; warnings log and continue. No dialogs, windows or interactive
+   prompts.
+
+## Build and test
+
+Requirements: CMake >= 3.25, vcpkg with `VCPKG_ROOT` set, and a 32-bit toolchain
+(Visual Studio 2022 Win32 on Windows; multilib GCC/Ninja on Linux). Always use
+the presets; they select the correct architecture, triplet and build directory.
+
+```powershell
+# Windows
+$env:VCPKG_ROOT = "C:\dev\vcpkg"
+cmake --preset x86-debug
+cmake --build --preset x86-debug
+ctest --preset x86-debug --output-on-failure
+```
+
+```bash
+# Linux
+export VCPKG_ROOT="$HOME/vcpkg"
+cmake --preset linux-x86-debug
+cmake --build --preset linux-x86-debug
+ctest --preset linux-x86-debug --output-on-failure
+```
+
+- Also verify `x86-release` / `linux-x86-release` when changing build files,
+  ABI-sensitive code or shared behavior.
+- Binaries land in `build/x86-<config>/<Config>/` (`.exe` on Windows) and
+  `build/linux-x86-<config>/`.
+- On Windows a post-build step also copies the servers (and Debug PDBs) into
+  `../release/TMSRV/run` and `../release/DBSRV/run`. Disable with
+  `-DW2PP_RELEASE_ROOT=`; the Linux copy is opt-in.
+- Reproduce CI with `-DW2PP_RELEASE_ROOT=` at configure time and
+  `ctest --preset <preset> -LE integration --output-on-failure`.
+
+Test selection:
+
+```text
+ctest --preset <preset> -R <regex>          # one test/case
+ctest --preset <preset> -LE integration     # fast unit/static suite
+ctest --preset <preset> -L db              # PostgreSQL integration (Docker)
+```
+
+Labels are `static`, `integration` and `db`. Integration tests need fixed ports
+and process timing; `db-integration` also needs Docker with Compose v2 and uses
+host port `55432` by default. Without Docker, configure with
+`-DW2PP_DB_TESTS=OFF`; the DB binary exits with CTest's skip code `77` when no
+DSN is provided. Do not assume the full `ctest` suite is CI-safe.
+
+## Run locally
+
+Copy `settings.sample.toml` next to the executable as `settings.toml`, then
+validate it with `tmsrv --check-settings` / `dbsrv --check-settings`. Start
+DBSrv before TMSrv; if both DB connect attempts fail during boot, TMSrv exits.
+
+Ports are fixed: TMSrv `8281`; DBSrv `7514` (game-server link) and `8895` (NP
+admin); the billing link is optional. Console commands are read only from a
+terminal, so set `W2PP_FORCE_CONSOLE=1` when feeding commands through a pipe in
+scripts. See `docs/operations.md` for runtime trees and the full command list.
+
+## Architecture map
+
+| Path | Responsibility |
+| --- | --- |
+| `Code/TMSrv/` | Game server. Handlers are `_MSG_*.cpp`; dispatch in `ProcessClientMessage.cpp` / `ProcessDBMessage.cpp`; outbound helpers in `SendFunc.cpp`; world state in `CUser`, `CMob`, `CItem`, event modules. |
+| `Code/DBSrv/` | DB server. Account/character file compatibility, ranking and guild state. |
+| `Code/net/` | asio transport: acceptor/connector/session, framing, billing link, retry ladder, local address. |
+| `Code/host/` | Headless runtime: `io_context`, lifecycle, console, signal-driven shutdown. |
+| `Code/platform/` | The only sanctioned OS seam: files, filesystem, paths, clock, diagnostics. |
+| `Code/config/` | `settings.toml` model, strict validation, environment precedence, legacy migration. |
+| `Code/content/` | Versioned content packs: manifest, typed pack codecs, validation, conversion, client artifacts. |
+| `Code/storage/` | libpq wrapper, migrations, repositories, record codecs, legacy importer. |
+| `Code/security/` | Credential bytes and BCrypt password/token hashing. |
+| `Code/tools/` | CLIs: `content-pack`, `dbimport`, `settings-migrate`. |
+| `Code/Basedef.h` | Legacy globals and record definitions shared by both servers. Treat as compatibility surface. |
+| `tests/` | Catch2 unit tests by area, PowerShell/bash integration scripts, PostgreSQL tests. |
+| `docs/` | Operator, protocol, storage and platform references. |
+| `openspec/` | Capability specs and change artifacts (source of truth for behavior). |
+| `third_party/bcrypt/` | Vendored BCrypt implementation. |
+
+Target dependency direction: `tmsrv`/`dbsrv` → `w2pp_core` → `w2pp_config` /
+`w2pp_content`; `dbsrv` also → `w2pp_storage` → `w2pp_bcrypt`. Prefer extending
+the typed `config` / `content` / `storage` layers over growing the legacy globals
+and `Basedef` structures. The decompiled TMSrv/DBSrv code is intentionally kept
+close to the original; do not refactor it just for style.
+
+## Coding conventions
+
+- **Formatting:** tabs for indentation, Allman braces (opening brace on its own
+  line), four-space continuation alignment. Keep line lengths similar to the
+  surrounding file.
+- **Modern code:** lowercase namespaces, PascalCase types/functions, `k`-prefixed
+  constants, trailing `_` on private data members when the class already follows
+  that convention. Use `std::` containers and fixed-width `<cstdint>` types.
+- **Legacy code:** preserve the decompiled style, names, comments and (where
+  present) BOM/legacy encoding. Do not reformat or mass-transcode legacy files;
+  make surgical changes and keep the diff reviewable.
+- **Errors:** return `bool` or `Result` with an error/diagnostic string; report
+  through `platform::ReportWarning` / `ReportError` / `ReportFatal`. No exceptions
+  in server/storage paths.
+- **Headers:** modern headers use `W2PP_<AREA>_<NAME>_H` guards; older/legacy
+  headers use `_NAME_` guards. Preserve the local style.
+- **Includes:** project headers first, then standard headers. From `Code`, include
+  by subsystem path (`"config/Settings.h"`); from a sibling subsystem use a
+  relative path (`"../net/Protocol.h"`). Tests include under `Code` root and
+  Catch2 first.
+- **Comments:** explain *why* and legacy behavior, matching the existing
+  documentation-heavy style. Update the relevant `docs/*.md` when a contract
+  changes.
+- **Adding settings:** update the key table/validation in `Code/config/`,
+  `settings.sample.toml`, `docs/operations.md` and
+  `tests/config/SettingsTests.cpp` together. Unknown keys and out-of-range values
+  must fail startup with an actionable diagnostic.
+- **Changing the schema:** append a new numbered `MigrationStep` in
+  `Code/storage/Schema.cpp`, bump `StorageConfig::kSchemaContract`, update
+  `docs/storage-schema.md` and add coverage under `tests/db/`. Never edit an
+  already-applied migration in place.
+
+## Testing expectations
+
+- Fixes and behavior changes need a regression test in the matching
+  `tests/<area>/` directory. Test names are lowercase behavioral sentences
+  (e.g. `TEST_CASE("applying a snapshot fills effects, guilds, items and rates")`).
+- New unit tests go into `w2pp_tests`; new PostgreSQL tests go into
+  `w2pp_db_tests` and `tests/db/`, not the unit binary.
+- Run the focused test first, then `ctest --preset <preset> -LE integration`.
+  Run the affected integration label when touching networking, startup,
+  settings, content or storage.
+- Treat `platform-dependency-check` and `legacy-surface-check` as required
+  tests. If they fail, fix the code rather than weakening the checker.
+- Codec/layout work must replay the legacy fixtures (`tests/codec/`,
+  `tests/fixtures/`) and keep `Code/AbiGuards.h` assertions intact.
+
+## OpenSpec workflow
+
+This repository uses OpenSpec with the default `spec-driven` schema:
+
+- `openspec/specs/<capability-path>/spec.md` — current merged behavior.
+- `openspec/changes/<change>/` — proposal, design, tasks and delta specs.
+- `openspec/changes/archive/YYYY-MM-DD-<change>/` — completed changes.
+
+Use the repository skills in `.agents/skills/openspec-*` (propose, apply,
+update, sync, archive, explore) and let the CLI drive state:
+
+```bash
+openspec list --json
+openspec status --change "<name>" --json
+openspec instructions apply --change "<name>" --json
+openspec validate --specs
+openspec instructions archive --change "<name>" --json
+```
+
+Rules that matter:
+
+- Proposing is planning-only. Do not edit project code until the user starts the
+  apply workflow.
+- Preserve an existing capability's full path when editing it. Spec deltas use
+  `## ADDED Requirements`, `## MODIFIED Requirements` and
+  `## REMOVED Requirements`; a MODIFIED block must carry the whole requirement
+  and every surviving scenario.
+- Update `tasks.md` checkboxes only at the exact tracked location, then re-run
+  `openspec instructions apply` to confirm progress.
+- Do not hand-create `openspec/` state, do not hand-edit completed archives, and
+  preserve `.openspec.yaml` when archiving.
+- Keep behavior docs (`docs/`) and capability specs consistent. If code and a
+  spec disagree, stop and ask which is authoritative.
+
+**Known repo state:** the only active change is
+`openspec/changes/linux-x64-port/` (0/18 tasks). It predates the shipped Linux
+**i386** port and still proposes x86_64, while the presets are `linux-x86-*`.
+Treat it as superseded unless the user explicitly asks to resume it.
+
+## Definition of done for a change
+
+1. Code builds in the affected Debug configuration; build-system or ABI changes
+   also build Release.
+2. Focused tests pass, then the non-integration suite; affected integration/DB
+   tests pass or are explicitly reported as skipped.
+3. `Code/AbiGuards.h` still compiles; wire/on-disk bytes and sizes are unchanged
+   unless the change explicitly says otherwise.
+4. No new Win32/MSVC usage outside `Code/platform/`; no Boost; toml++ stays
+   header-only; no removed legacy surface returns.
+5. `docs/` and the OpenSpec delta specs describe the new behavior, and
+   `openspec validate --specs` passes.
+6. The diff is scoped; decompiled legacy code is touched only where necessary.
+
+## Tooling notes
+
+- This repo is indexed by CodeGraph (`.codegraph/`). Prefer
+  `codegraph explore "<symbol or question>"` (or the `codegraph_explore` MCP
+  tool) over grep/read loops when locating code or tracing call paths.
+- `.opencode/agents/` and `.opencode/commands/` provide architecture reports,
+  ADRs, C4/Mermaid diagrams and dependency audits. Their output goes under
+  `docs/reports/`; do not hand-edit generated reports.
+- CI lives in `.github/workflows/ci.yml` and runs Windows x86 plus Linux i386
+  Debug/Release; docs/OpenSpec-only changes intentionally skip the build matrix.
+  Run the same configure/build/test commands locally before changing the
+  workflow.
+- Commit messages follow Conventional Commits with an area scope, e.g.
+  `feat(storage): ...`, `fix(content): ...`, `docs(openspec): ...`,
+  `ci: ...`, `chore: ...`.
+- This project can be run either on Windows (PowerShell) or Linux (bash/zsh). So
+  try to identify the shell first, before start issuing platform-specific commands.
