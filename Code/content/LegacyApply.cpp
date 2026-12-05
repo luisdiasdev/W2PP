@@ -2,6 +2,7 @@
 
 #include "Basedef.h"
 
+#include <cstdint>
 #include <cstring>
 
 namespace content
@@ -343,7 +344,7 @@ void ApplyMobSpec(const MobSpec &spec, STRUCT_MOB *mob)
 		CopyMobItem(item, &mob->Carry[item.slot]);
 	}
 
-	mob->LearnedSkill = static_cast<long>(spec.learned_skill);
+	mob->LearnedSkill = static_cast<std::int32_t>(spec.learned_skill);
 	mob->Magic = spec.magic;
 	mob->ScoreBonus = static_cast<unsigned short>(spec.score_bonus);
 	mob->SpecialBonus = static_cast<unsigned short>(spec.special_bonus);

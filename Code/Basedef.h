@@ -22,6 +22,7 @@
 #define _BASEDEF_
 
 #include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <ctime>
 
@@ -486,7 +487,10 @@ struct STRUCT_MOB
 	STRUCT_ITEM    Equip[MAX_EQUIP];	 // The items the mob is wearing
 	STRUCT_ITEM	   Carry[MAX_CARRY];	 // The items the mob is carrying
 
-	long LearnedSkill; // The skills the mob learned, divided into four categories (00 _ 00 _ 00 _ 00)
+	// Fixed-width so the record layout does not change when the target uses the
+	// LP64 data model (Linux x86_64). The Win32 x86 and Windows x64 layouts keep
+	// `long` at 4 bytes, so the persisted bytes are identical on every target.
+	std::int32_t LearnedSkill; // The skills the mob learned, divided into four categories (00 _ 00 _ 00 _ 00)
 
 	unsigned int Magic;
 
@@ -580,7 +584,9 @@ struct STRUCT_MOBEXTRA
 
 		STRUCT_SCORE   BaseScore;    // The base score of the mob 
 
-		long LearnedSkill; // The skills the mob learned, divided into four categories (00 _ 00 _ 00 _ 00)
+		// Fixed-width, like STRUCT_MOB::LearnedSkill, so the nested block keeps
+		// the same size under LP64.
+		std::int32_t LearnedSkill; // The skills the mob learned, divided into four categories (00 _ 00 _ 00 _ 00)
 
 
 		unsigned short ScoreBonus;   // The points the mob can use to increase score (Str, Int, Dex, Con)

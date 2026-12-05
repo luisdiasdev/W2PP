@@ -1395,8 +1395,7 @@ void SendShopList(int conn, int MobIndex, int ShopType)
 		int invpos = (i % 9) + ((i / 9) * MAX_SHOPLIST);
 
 
-		*(int*)&sm_sl.List[i] = *(int*)&pMob[MobIndex].MOB.Carry[invpos].sIndex;
-		*(int*)((int)&sm_sl.List[i] + 4) = *(int*)((int)&pMob[MobIndex].MOB.Carry[invpos] + 4);
+		sm_sl.List[i] = pMob[MobIndex].MOB.Carry[invpos];
 	}
 
 	int posX = pMob[MobIndex].TargetX;

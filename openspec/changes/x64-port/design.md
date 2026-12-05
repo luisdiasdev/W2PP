@@ -264,6 +264,14 @@ alongside SIGINT so both termination paths are exercised on x86_64.
 - The PostgreSQL integration suite stays on the Linux i386 Debug job, which
   already owns the Compose lifecycle; the x64 jobs run the non-integration
   gate only.
+- The integration harnesses migrate their content from the legacy fixture,
+  which does not keep the 16 MiB heightmap and 1 MiB attribute map sidecars the
+  game server's required `maps` pack needs. Rather than commit those binaries,
+  `tests/fixtures/content/prepare_legacy_source.{ps1,sh}` copies the fixture to
+  a throwaway directory and generates zeroed sidecars of the sizes
+  `Code/content/Types.h` validates; the six harnesses migrate from that tree.
+  This keeps the repository small and lets `tmsrv-smoke`, `posix-smoke` and
+  `guild-state-restart` boot TMSrv on every target.
 
 ### D8 — Hosted CI x64 jobs
 

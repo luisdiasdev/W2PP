@@ -1,7 +1,9 @@
 {
   // Plain CMake CLI tasks; they do not require the CMake Tools extension.
   // Building x86-debug also copies the fresh executables (and their PDBs) into
-  // the release tree, which is what the launch configurations run.
+  // the release tree, which is what the launch configurations run. The x64
+  // presets leave their binaries in build/x64-<config>/<Config>; configure them
+  // with an explicit -DW2PP_RELEASE_ROOT=<path> to populate an x64 release tree.
   "version": "2.0.0",
   "tasks": [
     {
@@ -16,6 +18,20 @@
       "type": "shell",
       "command": "cmake",
       "args": ["--preset", "x86-release"],
+      "problemMatcher": []
+    },
+    {
+      "label": "cmake: configure (x64-debug)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--preset", "x64-debug"],
+      "problemMatcher": []
+    },
+    {
+      "label": "cmake: configure (x64-release)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--preset", "x64-release"],
       "problemMatcher": []
     },
     {
@@ -38,10 +54,46 @@
       "group": "build"
     },
     {
+      "label": "cmake: build (x64-debug)",
+      "detail": "Builds the x64 servers and tests; the binaries stay in build/x64-debug/Debug",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "--preset", "x64-debug"],
+      "problemMatcher": "$msCompile",
+      "dependsOn": "cmake: configure (x64-debug)",
+      "group": "build"
+    },
+    {
+      "label": "cmake: build (x64-release)",
+      "detail": "Builds the x64 servers and tests; the binaries stay in build/x64-release/Release",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "--preset", "x64-release"],
+      "problemMatcher": "$msCompile",
+      "dependsOn": "cmake: configure (x64-release)",
+      "group": "build"
+    },
+    {
       "label": "ctest (x86-debug)",
       "type": "shell",
       "command": "ctest",
       "args": ["--preset", "x86-debug", "--output-on-failure"],
+      "problemMatcher": [],
+      "group": "test"
+    },
+    {
+      "label": "ctest (x64-debug)",
+      "type": "shell",
+      "command": "ctest",
+      "args": ["--preset", "x64-debug", "--output-on-failure"],
+      "problemMatcher": [],
+      "group": "test"
+    },
+    {
+      "label": "ctest (x64-release)",
+      "type": "shell",
+      "command": "ctest",
+      "args": ["--preset", "x64-release", "--output-on-failure"],
       "problemMatcher": [],
       "group": "test"
     }

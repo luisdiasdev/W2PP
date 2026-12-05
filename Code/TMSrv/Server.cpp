@@ -7548,8 +7548,7 @@ void Combine(int conn, int item, int PrizeItem)
 
 	if (i >= 0 && i < MAX_CARRY)
 	{
-		*(int*)&pMob[conn].MOB.Carry[i] = *(int*)&Prize;
-		*(int*)((int)&pMob[conn].MOB.Carry[i] + 4) = *(int*)((int)&Prize + 4);
+		pMob[conn].MOB.Carry[i] = Prize;
 	}
 
 	else

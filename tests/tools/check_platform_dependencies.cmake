@@ -7,7 +7,8 @@
 # CRT headers, and must not call the corresponding functions directly. The
 # platform wrapper directory is the sanctioned seam. Comments and string/char
 # literals are masked before matching, so documentation that mentions a legacy
-# name is not reported.
+# name is not reported. The same masking keeps pointer-to-int casts quiet when
+# they only appear in a comment.
 
 cmake_minimum_required(VERSION 3.25)
 
@@ -179,6 +180,30 @@ foreach(file ${sources})
       set(offense "${CMAKE_MATCH_2}")
       list(APPEND problems "${relative}:${line_number}: forbidden platform symbol '${offense}'")
     endif()
+
+    # Pointer-to-int casts: GCC rejects them on x86_64 while MSVC only warns on
+    # x64 (C4311/C4312/C4302), so they are rejected statically on every host.
+    # The scan stays narrow: it reports a cast to a 32-bit (or narrower) integer
+    # type whose operand is an address-of expression, or a bare identifier that
+    # follows the project pointer naming (pFoo, fooPtr, fooPointer). Member and
+    # index access after the identifier means the cast applies to the field
+    # value, not to the pointer, so those are not reported.
+    set(pointer_cast "(\\([ \t]*(std[ \t]*::[ \t]*)?(unsigned[ \t]+|signed[ \t]+)?(char|short|int|long long|long|u?int(8|16|32)_t)[ \t]*\\))")
+    set(pointer_name "(p[A-Z][A-Za-z0-9_]*|[A-Za-z0-9_]*[Pp]tr|[A-Za-z0-9_]*[Pp]ointer)")
+
+    if(masked MATCHES "${pointer_cast}[ \t]*(&|\\([ \t]*&)")
+      set(cast_text "${CMAKE_MATCH_1}")
+      list(APPEND problems
+        "${relative}:${line_number}: pointer-to-int cast '${cast_text}&...'")
+    elseif(masked MATCHES "${pointer_cast}[ \t]*${pointer_name}([^A-Za-z0-9_])")
+      set(cast_text "${CMAKE_MATCH_1}")
+      set(cast_target "${CMAKE_MATCH_6}")
+      set(trailing "${CMAKE_MATCH_7}")
+      if(NOT trailing MATCHES "^[][.>-]")
+        list(APPEND problems
+          "${relative}:${line_number}: pointer-to-int cast '${cast_text}${cast_target}'")
+      endif()
+    endif()
   endwhile()
 endforeach()
 
@@ -192,4 +217,4 @@ if(problem_count GREATER 0)
   message(FATAL_ERROR "platform dependency check failed")
 endif()
 
-message("platform dependency check passed: ${scanned} project source files are free of Win32/MSVC-only usage")
+message("platform dependency check passed: ${scanned} project source files are free of Win32/MSVC-only usage and pointer-to-int casts")

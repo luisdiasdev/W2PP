@@ -149,20 +149,22 @@ Or as a single non-interactive call from Windows (single quotes so PowerShell
 leaves `$HOME` to bash):
 
 ```powershell
-wsl -d Ubuntu-24.04 -- bash -lc 'export VCPKG_ROOT="$HOME/.vcpkg" && cd ~/dev/github/luisdiasdev/w2pp && git fetch origin && git checkout <branch> && cmake --preset linux-x86-debug && cmake --build --preset linux-x86-debug && ctest --preset linux-x86-debug -LE integration --output-on-failure'
+wsl -d Ubuntu-24.04 -- bash -lc 'export VCPKG_ROOT="$HOME/.vcpkg" && cd ~/dev/github/luisdiasdev/w2pp && git fetch origin && git checkout <branch> && cmake --preset linux-x86-debug && cmake --build --preset linux-x86-debug && ctest --preset linux-x86-debug -LE integration --output-on-failure && cmake --preset linux-x64-debug && cmake --build --preset linux-x64-debug && ctest --preset linux-x64-debug -LE integration --output-on-failure'
 ```
 
 - The distro already has the CI prerequisites: CMake 3.28, Ninja, GCC 13 with a
   working `-m32` (meaning `gcc-multilib g++-multilib libc6-dev-i386`). If it is
   ever recreated, install them with the same package list the Linux CI jobs use
   in `.github/workflows/ci.yml`.
-- Only the `linux-x86-*` presets exist today. The `linux-x64-debug` /
-  `linux-x64-release` presets (`x64-linux` triplet) arrive with the `x64-port`
-  change; once they exist, they are the local gate for Linux x86_64 work.
+- The `linux-x86-*` presets (i386, `x86-linux` + community overlay) remain the
+  local gate for the 32-bit target, and `linux-x64-*` (`x64-linux`, native
+  compiler) is the local gate for Linux x86_64 work. Run both when a change
+  touches the build files, `Code/AbiGuards.h`, record codecs or any
+  pointer-width-sensitive code.
 - Docker Compose is reachable from WSL (Rancher Desktop), so `ctest --preset
-  linux-x86-debug -L db` works there too; it uses the same host port `55432` as
-  on Windows, so do not run both at once. Without Docker, configure with
-  `-DW2PP_DB_TESTS=OFF`.
+  linux-x86-debug -L db` and `ctest --preset linux-x64-debug -L db` work there
+  too; both use the same host port `55432` as on Windows, so do not run them at
+  the same time. Without Docker, configure with `-DW2PP_DB_TESTS=OFF`.
 - Reproduce the Linux CI job exactly: configure with `-DW2PP_RELEASE_ROOT=` so no
   release tree is touched, and keep `-LE integration` for the fast loop.
 - Servers read commands from a terminal only; under WSL use
@@ -297,9 +299,10 @@ Rules that matter:
 
 **Known repo state:** the active change is `openspec/changes/x64-port/`
 (formerly `linux-x64-port`). It adds Windows x64 and Linux x86_64 to the
-supported matrix while keeping Windows x86 and Linux i386. It is planned but
-not implemented; treat its artifacts as the source of truth until it is
-archived.
+supported matrix while keeping Windows x86 and Linux i386. The implementation
+lives on `feat/x64-port` (build gate, presets, fixed-width `LearnedSkill`,
+pointer-width fixes, x64 harness runs, CI matrix and docs); treat its artifacts
+as the source of truth until it is reviewed and archived.
 
 ## Definition of done for a change
 
@@ -325,10 +328,12 @@ archived.
 - `.opencode/agents/` and `.opencode/commands/` provide architecture reports,
   ADRs, C4/Mermaid diagrams and dependency audits. Their output goes under
   `docs/reports/`; do not hand-edit generated reports.
-- CI lives in `.github/workflows/ci.yml` and runs Windows x86/x64 plus Linux
-  i386/x86_64 Debug/Release; docs/OpenSpec-only changes intentionally skip the
-  build matrix. Run the same configure/build/test commands locally before
-  changing the workflow.
+- CI lives in `.github/workflows/ci.yml` and runs the eight-job matrix
+  (Windows x86/x64 and Linux i386/x86_64, each Debug and Release) with
+  `fail-fast: false`; the Linux i386 jobs install multilib and the Linux i386
+  Debug job owns the PostgreSQL suite. Docs/OpenSpec-only changes
+  intentionally skip the build matrix. Run the same configure/build/test
+  commands locally before changing the workflow.
 - Commit messages follow Conventional Commits with an area scope, e.g.
   `feat(storage): ...`, `fix(content): ...`, `docs(openspec): ...`,
   `ci: ...`, `chore: ...`.

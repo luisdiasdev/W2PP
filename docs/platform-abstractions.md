@@ -7,6 +7,37 @@ are covered by `tests/platform/PlatformTests.cpp`, and
 `tests/tools/check_platform_dependencies.cmake` enforces the no-direct-use rule
 on POSIX builds (the PowerShell equivalent covers Windows).
 
+The supported targets are Windows x86 (Win32), Windows x64, Linux i386 and
+Linux x86_64. The same sources and the same header/record layout are used on
+all four.
+
+## Record layout and pointer width
+
+The wire header and the account, character, capsule and selected-character
+records keep the Win32 x86 layout on every supported target, even though the
+64-bit targets use the LLP64 (Windows x64) and LP64 (Linux x86_64) data models.
+Two rules keep that true:
+
+- **Fixed-width fields.** Layout-sensitive structures use `<cstdint>` types
+  (`std::int32_t`, `std::uint16_t`, ...) instead of bare `long`, pointer-sized
+  types or `long double`. `STRUCT_MOB::LearnedSkill` and
+  `STRUCT_MOBEXTRA::SaveCelestial[].LearnedSkill` are the fields that would
+  widen under LP64. Linux i386 additionally selects the Win32 alignment
+  (`-malign-double`, `_TIME_BITS=64`, `_FILE_OFFSET_BITS=64`) because its
+  System V defaults differ from Win32 x86; Windows x64 and Linux x86_64 keep
+  their native alignment, which already matches, and only assert the 64-bit
+  `time_t`.
+- **No pointer-to-int casts.** Sources never convert a pointer to a 32-bit
+  integer and never use the size of a pointer as an object or packet size. GCC
+  rejects such a cast on x86_64 while MSVC only warns (C4311/C4312/C4302) and
+  truncates on x64, so both platform-dependency checks fail on a pattern such
+  as `(int)&value`, `(int)pointer` or `(int)pFoo`, and a handler that sends a
+  stack message uses `sizeof(MSG_...)`, not `sizeof(pointer)`.
+
+`Code/AbiGuards.h` pins the 12-byte header, the 7808/816/536/1352/840-byte
+records and the layout-sensitive field offsets as compile-time assertions, so
+either rule regressing fails the build on all four targets.
+
 ## Error model
 
 Every wrapper distinguishes the cases callers need to report differently:
@@ -102,8 +133,10 @@ paths such as `../../Common`, `./account` and `./char` resolved. The wrappers
 preserve that:
 
 - `ExecutablePath()` returns the running executable's absolute path, or an
-  empty string if it cannot be determined. Windows reads `_pgmptr`; Linux reads
-  the `/proc/self/exe` link, growing the buffer when the link is truncated.
+  empty string if it cannot be determined. Windows x86 and Windows x64 read
+  `_pgmptr`; Linux i386 and Linux x86_64 read the `/proc/self/exe` link,
+  growing the buffer when the link is truncated. It never depends on `argv[0]`
+  or on the pointer width.
 - `SetWorkingDirectoryToExecutable()` returns `false` when the directory is
   unavailable instead of silently using an unexpected directory.
 
@@ -112,7 +145,9 @@ Covered by `platform path resolves siblings from a foreign working directory`.
 ## Paths, case and encoding
 
 - Runtime log, day-log, chat-log, item-log and dump paths use `/` on both
-  platforms. Windows accepts forward slashes, so one literal serves both.
+  platforms and on both architectures. Windows accepts forward slashes, so one
+  literal serves all four targets; on Linux a dated entry is a real file under
+  `Log/` or `DayLog/`, never a name containing a backslash.
 - Windows path lookup is case-insensitive; Linux lookup and directory pattern
   matching are case-sensitive. Wrappers expose the platform rule rather than
   papering over it, so a scan never returns a name a later `fopen` cannot open.
@@ -122,6 +157,11 @@ Covered by `platform path resolves siblings from a foreign working directory`.
   uppercase helper only folds bytes that the default "C" locale maps (ASCII),
   matching the legacy `_strupr` behavior. ASCII-only build tooling and docs are
   UTF-8.
+- The supported MSVC and GCC versions accept the existing CP949 comment bytes
+  (`Code/ItemEffect.h` is the largest example) under their default source
+  encoding, so the Windows x64 and Linux x86_64 builds need no transcode step.
+  New non-ASCII source text is stored as UTF-8, and runtime content files are
+  always read and written byte-for-byte.
 
 ## Diagnostics and status
 

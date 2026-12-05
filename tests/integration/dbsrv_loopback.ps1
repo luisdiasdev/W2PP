@@ -82,10 +82,21 @@ if ($LASTEXITCODE -ne 0) { throw "dbimport --empty failed with exit code $LASTEX
 
 $packRoot = Join-Path $CommonDir "content"
 Remove-Item $packRoot -Recurse -Force -ErrorAction SilentlyContinue
-& (Join-Path $ExeDir "content-pack.exe") migrate `
-    --source (Join-Path $PSScriptRoot "..\fixtures\content\legacy") `
-    --output $packRoot | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
+# content-pack migrate needs the legacy map sidecars to emit the maps pack the
+# game server requires. The repository does not keep the 16 MiB and 1 MiB
+# files, so the helper generates them into a throwaway source tree.
+$tempRoot = [System.IO.Path]::GetTempPath()
+$migrateSource = Join-Path $tempRoot ("w2pp-content-" + [guid]::NewGuid().ToString("N"))
+try {
+    $preparer = Join-Path $PSScriptRoot "..\fixtures\content\prepare_legacy_source.ps1"
+    & $preparer -Destination $migrateSource | Out-Null
+    $packer = Join-Path $ExeDir "content-pack.exe"
+    & $packer migrate --source $migrateSource --output $packRoot | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
+}
+finally {
+    Remove-Item $migrateSource -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 & (Join-Path $ExeDir "content-pack.exe") build --client `
     --content $packRoot --output (Join-Path $CommonDir "client") | Out-Null

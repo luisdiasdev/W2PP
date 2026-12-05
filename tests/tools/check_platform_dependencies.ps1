@@ -7,7 +7,9 @@
 # scanned.
 #
 # Comments and string/char literals are masked before matching, so documentation
-# that merely mentions a legacy API name is not reported.
+# that merely mentions a legacy API name is not reported. Pointer-to-int casts
+# are rejected as well: GCC fails on them for x86_64 while MSVC only truncates
+# with a warning on x64.
 
 [CmdletBinding()]
 param(
@@ -60,6 +62,15 @@ $forbiddenSymbols = @(
 $headerPattern = '^\s*#\s*include\s*[<"](' + ($forbiddenHeaders -join '|') + ')[>"]'
 $symbolPattern = '\b(' + ($forbiddenSymbols -join '|') + ')\b'
 
+# Pointer-to-int casts. The scan stays narrow: a cast to a 32-bit (or
+# narrower) integer type whose operand is an address-of expression, or a bare
+# identifier that follows the pointer naming (pFoo, fooPtr, fooPointer). Member
+# and index access after the identifier means the cast applies to the field
+# value, not to the pointer, so those are not reported.
+$pointerCastType = '\(\s*(?:std\s*::\s*)?(?:unsigned\s+|signed\s+)?(?:char|short|int|long\s+long|long|u?int(?:8|16|32)_t)\s*\)'
+$pointerCastAddressPattern = $pointerCastType + '\s*(?:&|\(\s*&)'
+$pointerCastNamePattern = $pointerCastType + '\s*(?<name>p[A-Z][A-Za-z0-9_]*|[A-Za-z0-9_]*[Pp]tr|[A-Za-z0-9_]*[Pp]ointer)\b(?![.\[]|->)'
+
 # Blanks comments and literals while preserving offsets and line breaks, so the
 # reported line numbers still refer to the original file.
 function Get-MaskedSource([string]$text) {
@@ -105,6 +116,19 @@ foreach ($file in $files) {
         if ($symbolMatch.Success) {
             $problems.Add("${relative}:${line}: forbidden platform symbol '$($symbolMatch.Groups[1].Value)'")
         }
+
+        $castAddressMatch = [regex]::Match($sourceLine, $pointerCastAddressPattern)
+        if ($castAddressMatch.Success) {
+            $castText = $castAddressMatch.Value -replace '\s+', ''
+            $problems.Add("${relative}:${line}: pointer-to-int cast '$castText...'")
+            continue
+        }
+
+        $castNameMatch = [regex]::Match($sourceLine, $pointerCastNamePattern)
+        if ($castNameMatch.Success) {
+            $castText = $castNameMatch.Value -replace '\s+', ''
+            $problems.Add("${relative}:${line}: pointer-to-int cast '$castText'")
+        }
     }
 }
 
@@ -116,5 +140,5 @@ if ($problems.Count -gt 0) {
     exit 1
 }
 
-Write-Output "platform dependency check passed: $($files.Count) project source files are free of Win32/Winsock usage"
+Write-Output "platform dependency check passed: $($files.Count) project source files are free of Win32/Winsock usage and pointer-to-int casts"
 exit 0
