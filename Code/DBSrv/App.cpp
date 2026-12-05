@@ -2,12 +2,10 @@
  * Headless DBSrv host.
  *
  * Owns the asio runtime, listeners, redirect connector, slot attachment and
- * shutdown. The protocol handlers remain in Server.cpp / CFileDB.cpp /
- * CReadFiles.cpp.
+ * shutdown. The protocol handlers remain in Server.cpp / CFileDB.cpp.
  */
 
 #include "Server.h"
-#include "CReadFiles.h"
 #include "CUser.h"
 #include "CRanking.h"
 #include "GuildState.h"
@@ -709,8 +707,6 @@ int main(int argc, char **argv)
 			return EXIT_FAILURE;
 		}
 	}
-
-	CReadFiles::ImportItem();
 
 	g_runtime = std::make_unique<host::Runtime>();
 

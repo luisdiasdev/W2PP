@@ -3,7 +3,7 @@
 DBSrv stores player state in PostgreSQL in the `w2pp` schema. This document is
 the operator/reviewer reference for the tables, the invariants they enforce and
 the migration mechanism. The DDL lives in `Code/storage/Schema.cpp`
-(migration version 1); every table and constraint named here exists in that
+(migrations 1-3); every table and constraint named here exists in that
 file.
 
 ## Migration and metadata
@@ -121,6 +121,18 @@ Append-only audit of failed or locked verifications:
 `account_id`, `credential_kind` (1 password, 2 token,
 `credential_events_kind`), `occurred_at`, `source`
 (`credential_events_account_idx`). It never contains credential material.
+
+### `item_grants`
+
+Queue for items that were created outside the normal save path (capsule put-in
+and operator grants): `grant_id`, `account_id`, optional `character_id`,
+`item_index`, `effect0..2` (packed 16-bit effect values), `state` (0 pending,
+1 applied, 2 failed), `created_at`, `applied_at` and `note`. The one-second
+DBSrv tick delivers a pending grant online or, for an offline account, inserts
+it into the first free `account_cargo` position and marks it applied in the
+same transaction; a full cargo marks it failed with a diagnostic. Pending rows
+are indexed by `item_grants_pending_idx`; `item_grants_account_idx` supports
+per-account inspection.
 
 ## Record reconstruction invariants
 

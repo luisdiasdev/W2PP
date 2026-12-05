@@ -430,7 +430,6 @@ set(DBSRV_SOURCES
   Code/DBSrv/App.cpp
   Code/DBSrv/CFileDB.cpp
   Code/DBSrv/CRanking.cpp
-  Code/DBSrv/CReadFiles.cpp
   Code/DBSrv/CUser.cpp
   Code/DBSrv/GuildState.cpp
   Code/DBSrv/Server.cpp
@@ -441,7 +440,6 @@ set(DBSRV_HEADERS
   Code/ItemEffect.h
   Code/DBSrv/CFileDB.h
   Code/DBSrv/CRanking.h
-  Code/DBSrv/CReadFiles.h
   Code/DBSrv/CUser.h
   Code/DBSrv/GuildState.h
   Code/DBSrv/Server.h
@@ -555,6 +553,7 @@ if(BUILD_TESTING)
     tests/db/DbTests.cpp
     tests/db/SchemaTests.cpp
     tests/db/RepositoryTests.cpp
+    tests/db/GrantTests.cpp
     tests/db/ConnectionTests.cpp
     tests/db/GuildRepositoryTests.cpp
     tests/db/ImportTests.cpp
@@ -642,6 +641,18 @@ if(BUILD_TESTING)
     set_tests_properties(dbsrv-db-paths PROPERTIES
       LABELS integration
       TIMEOUT 300
+      SKIP_RETURN_CODE 77
+    )
+
+    add_test(
+      NAME dbsrv-operator-sql
+      COMMAND ${W2PP_PWSH} -NoProfile -ExecutionPolicy Bypass
+              -File "${CMAKE_SOURCE_DIR}/tests/integration/dbsrv_operator_sql.ps1"
+              -ExeDir "$<TARGET_FILE_DIR:dbsrv>"
+    )
+    set_tests_properties(dbsrv-operator-sql PROPERTIES
+      LABELS integration
+      TIMEOUT 180
       SKIP_RETURN_CODE 77
     )
 

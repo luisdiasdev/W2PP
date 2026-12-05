@@ -2234,6 +2234,401 @@ bool AccountRepository::VerifyToken(long long accountId, const std::string &toke
 	return true;
 }
 
+bool AccountRepository::AddDonate(long long accountId, int amount,
+	int *newDonate, std::string *error)
+{
+	if (newDonate != nullptr)
+		*newDonate = 0;
+
+	if (accountId <= 0)
+	{
+		if (error != nullptr)
+			*error = "donation: invalid account identifier";
+		return false;
+	}
+
+	if (amount < 0)
+	{
+		if (error != nullptr)
+			*error = "donation: amount must not be negative";
+		return false;
+	}
+
+	Transaction transaction(database_);
+	std::string transactionError;
+
+	if (!transaction.Begin(&transactionError, "SERIALIZABLE"))
+	{
+		if (error != nullptr)
+			*error = "donation: " + transactionError;
+		return false;
+	}
+
+	Result result = database_.ExecParams(
+		"UPDATE accounts SET donate = donate + $1, updated_at = now() "
+		"WHERE account_id = $2 RETURNING donate",
+		{ParamInt(amount), ParamInt64(accountId)}, false);
+
+	if (!result.Ok())
+	{
+		if (error != nullptr)
+			*error = "donation: " + result.Error();
+		return false;
+	}
+
+	if (result.Rows() == 0)
+	{
+		if (error != nullptr)
+			*error = "donation: account not found";
+		return false;
+	}
+
+	if (!transaction.Commit(&transactionError))
+	{
+		if (error != nullptr)
+			*error = "donation: " + transactionError;
+		return false;
+	}
+
+	if (newDonate != nullptr)
+		*newDonate = result.Int32(0, 0);
+
+	return true;
+}
+
+bool AccountRepository::InsertItemGrant(long long accountId,
+	long long characterId, const ItemSlot &item, const std::string &note,
+	long long *grantId, std::string *error)
+{
+	if (grantId != nullptr)
+		*grantId = 0;
+
+	if (accountId <= 0)
+	{
+		if (error != nullptr)
+			*error = "item grant: invalid account identifier";
+		return false;
+	}
+
+	if (item.index < 0 || item.index > 32767)
+	{
+		if (error != nullptr)
+			*error = "item grant: item index out of range";
+		return false;
+	}
+
+	for (int i = 0; i < 3; ++i)
+	{
+		if (item.effect[i] < -32768 || item.effect[i] > 32767)
+		{
+			if (error != nullptr)
+				*error = "item grant: item effect out of range";
+			return false;
+		}
+	}
+
+	Transaction transaction(database_);
+	std::string transactionError;
+
+	if (!transaction.Begin(&transactionError, "SERIALIZABLE"))
+	{
+		if (error != nullptr)
+			*error = "item grant: " + transactionError;
+		return false;
+	}
+
+	Result result = database_.ExecParams(
+		"INSERT INTO item_grants (account_id, character_id, item_index, "
+		"effect0, effect1, effect2, note) "
+		"VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING grant_id",
+		{
+			ParamInt64(accountId),
+			characterId > 0 ? ParamInt64(characterId) : ParamNull(),
+			ParamInt(item.index),
+			ParamInt(item.effect[0]),
+			ParamInt(item.effect[1]),
+			ParamInt(item.effect[2]),
+			ParamText(note),
+		}, true);
+
+	if (!result.Ok())
+	{
+		if (error != nullptr)
+			*error = "item grant: " + result.Error();
+		return false;
+	}
+
+	if (!transaction.Commit(&transactionError))
+	{
+		if (error != nullptr)
+			*error = "item grant: " + transactionError;
+		return false;
+	}
+
+	if (grantId != nullptr)
+		*grantId = result.Int64(0, 0);
+
+	return true;
+}
+
+bool AccountRepository::PendingItemGrants(std::vector<ItemGrantRecord> *out,
+	int limit, std::string *error)
+{
+	if (out == nullptr)
+	{
+		if (error != nullptr)
+			*error = "item grants: no output";
+		return false;
+	}
+
+	out->clear();
+
+	if (limit <= 0 || limit > 1000)
+		limit = 1000;
+
+	Result result = database_.ExecParams(
+		"SELECT g.grant_id, g.account_id, a.name, g.character_id, g.item_index, "
+		"g.effect0, g.effect1, g.effect2, g.state, g.note "
+		"FROM item_grants g JOIN accounts a ON a.account_id = g.account_id "
+		"WHERE g.state = 0 ORDER BY g.grant_id LIMIT $1",
+		{ParamInt(limit)}, true);
+
+	if (!result.Ok())
+	{
+		if (error != nullptr)
+			*error = "item grants: " + result.Error();
+		return false;
+	}
+
+	for (int row = 0; row < result.Rows(); ++row)
+	{
+		ItemGrantRecord grant;
+		grant.grant_id = result.Int64(row, 0);
+		grant.account_id = result.Int64(row, 1);
+		grant.account_name = result.Bytes(row, 2);
+		grant.character_id = result.IsNull(row, 3) ? 0 : result.Int64(row, 3);
+		grant.item.index = result.Int16(row, 4);
+		grant.item.effect[0] = result.Int16(row, 5);
+		grant.item.effect[1] = result.Int16(row, 6);
+		grant.item.effect[2] = result.Int16(row, 7);
+		grant.state = result.Int16(row, 8);
+		grant.note = result.Text(row, 9);
+		out->push_back(grant);
+	}
+
+	return true;
+}
+
+bool AccountRepository::DeliverItemGrantToCargo(long long grantId,
+	ItemGrantOutcome *outcome, std::string *error)
+{
+	if (outcome != nullptr)
+		*outcome = ItemGrantOutcome::Failed;
+
+	Transaction transaction(database_);
+	std::string transactionError;
+
+	if (!transaction.Begin(&transactionError, "SERIALIZABLE"))
+	{
+		if (error != nullptr)
+			*error = "item grant: " + transactionError;
+		return false;
+	}
+
+	Result grant = database_.ExecParams(
+		"SELECT account_id, item_index, effect0, effect1, effect2, state "
+		"FROM item_grants WHERE grant_id = $1 FOR UPDATE",
+		{ParamInt64(grantId)}, true);
+
+	if (!grant.Ok())
+	{
+		if (error != nullptr)
+			*error = "item grant: " + grant.Error();
+		return false;
+	}
+
+	if (grant.Rows() == 0)
+	{
+		if (error != nullptr)
+			*error = "item grant: not found";
+		return false;
+	}
+
+	if (grant.Int16(0, 5) != 0)
+	{
+		if (outcome != nullptr)
+			*outcome = ItemGrantOutcome::AlreadyProcessed;
+		return true;
+	}
+
+	const long long accountId = grant.Int64(0, 0);
+	const int itemIndex = grant.Int16(0, 1);
+	const int effect0 = grant.Int16(0, 2);
+	const int effect1 = grant.Int16(0, 3);
+	const int effect2 = grant.Int16(0, 4);
+
+	Result lock = database_.ExecParams(
+		"SELECT account_id FROM accounts WHERE account_id = $1 FOR UPDATE",
+		{ParamInt64(accountId)}, false);
+
+	if (!lock.Ok())
+	{
+		if (error != nullptr)
+			*error = "item grant: " + lock.Error();
+		return false;
+	}
+
+	Result position = database_.ExecParams(
+		"SELECT p FROM generate_series(0, 127) AS p "
+		"WHERE NOT EXISTS (SELECT 1 FROM account_cargo c "
+		"WHERE c.account_id = $1 AND c.position = p) "
+		"ORDER BY p LIMIT 1",
+		{ParamInt64(accountId)}, false);
+
+	if (!position.Ok())
+	{
+		if (error != nullptr)
+			*error = "item grant: " + position.Error();
+		return false;
+	}
+
+	const bool hasPosition = position.Rows() > 0;
+	const int cargoPosition = hasPosition ? position.Int32(0, 0) : -1;
+
+	if (!hasPosition)
+	{
+		Result failed = database_.ExecParams(
+			"UPDATE item_grants SET state = 2, applied_at = now(), "
+			"note = CASE WHEN note = '' THEN $2 ELSE note || '; ' || $2 END "
+			"WHERE grant_id = $1",
+			{ParamInt64(grantId),
+				ParamText("no free account_cargo position")}, false);
+
+		if (!failed.Ok())
+		{
+			if (error != nullptr)
+				*error = "item grant: " + failed.Error();
+			return false;
+		}
+
+		if (!transaction.Commit(&transactionError))
+		{
+			if (error != nullptr)
+				*error = "item grant: " + transactionError;
+			return false;
+		}
+
+		if (outcome != nullptr)
+			*outcome = ItemGrantOutcome::Failed;
+
+		return true;
+	}
+
+	Result inserted = database_.ExecParams(
+		"INSERT INTO account_cargo "
+		"(account_id, position, item_index, effect0, effect1, effect2) "
+		"VALUES ($1, $2, $3, $4, $5, $6)",
+		{
+			ParamInt64(accountId),
+			ParamInt(cargoPosition),
+			ParamInt(itemIndex),
+			ParamInt(effect0),
+			ParamInt(effect1),
+			ParamInt(effect2),
+		}, false);
+
+	if (!inserted.Ok())
+	{
+		if (error != nullptr)
+			*error = "item grant: " + inserted.Error();
+		return false;
+	}
+
+	const std::string delivery = "delivered to account_cargo position "
+		+ std::to_string(cargoPosition);
+
+	Result applied = database_.ExecParams(
+		"UPDATE item_grants SET state = 1, applied_at = now(), "
+		"note = CASE WHEN note = '' THEN $2 ELSE note || '; ' || $2 END "
+		"WHERE grant_id = $1",
+		{ParamInt64(grantId), ParamText(delivery)}, false);
+
+	if (!applied.Ok())
+	{
+		if (error != nullptr)
+			*error = "item grant: " + applied.Error();
+		return false;
+	}
+
+	if (!transaction.Commit(&transactionError))
+	{
+		if (error != nullptr)
+			*error = "item grant: " + transactionError;
+		return false;
+	}
+
+	if (outcome != nullptr)
+		*outcome = ItemGrantOutcome::Applied;
+
+	return true;
+}
+
+bool AccountRepository::MarkItemGrantApplied(long long grantId,
+	std::string *error)
+{
+	Transaction transaction(database_);
+	std::string transactionError;
+
+	if (!transaction.Begin(&transactionError, "SERIALIZABLE"))
+	{
+		if (error != nullptr)
+			*error = "item grant: " + transactionError;
+		return false;
+	}
+
+	Result grant = database_.ExecParams(
+		"SELECT state FROM item_grants WHERE grant_id = $1 FOR UPDATE",
+		{ParamInt64(grantId)}, false);
+
+	if (!grant.Ok())
+	{
+		if (error != nullptr)
+			*error = "item grant: " + grant.Error();
+		return false;
+	}
+
+	if (grant.Rows() == 0)
+	{
+		if (error != nullptr)
+			*error = "item grant: not found";
+		return false;
+	}
+
+	if (grant.Int16(0, 0) == 0)
+	{
+		Result applied = database_.ExecParams(
+			"UPDATE item_grants SET state = 1, applied_at = now() "
+			"WHERE grant_id = $1",
+			{ParamInt64(grantId)}, false);
+
+		if (!applied.Ok())
+		{
+			if (error != nullptr)
+				*error = "item grant: " + applied.Error();
+			return false;
+		}
+	}
+
+	if (!transaction.Commit(&transactionError))
+	{
+		if (error != nullptr)
+			*error = "item grant: " + transactionError;
+		return false;
+	}
+
+	return true;
+}
+
 bool AccountRepository::DayLogEntries(int yearDay,
 	std::vector<DayLogEntry> *out, std::string *error)
 {

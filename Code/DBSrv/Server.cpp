@@ -39,20 +39,14 @@
 #include "CFileDB.h"
 #include "Server.h"
 #include "CRanking.h"
-#include "CReadFiles.h"
 #include "GuildState.h"
 
 int ServerIndex = -1;
 int CurrentTransInfo = 0;
 int Sapphire = 8;
-int MinCounter = 0;
-int SecCounter = 0;
-int HourCounter = 0;
 int TransperCharacter = 0;
 unsigned int CurrentTime = 0;
 unsigned int LastSendTime = 0;
-
-int UserConnection[MAX_SERVER] = {0,};
 
 unsigned char LocalIP[4] = {0,};
 unsigned int pAdminIP[MAX_ADMIN] = {0,};
@@ -1010,26 +1004,77 @@ int ProcessAdminMessage(int conn, char *msg)
 		{
 			MSG_NPDonate *m = (MSG_NPDonate*)msg;
 
-			char filename[256];
-			char name[256];
+			m->AccountName[ACCOUNTNAME_LENGTH-1] = 0;
+			m->AccountName[ACCOUNTNAME_LENGTH-2] = 0;
 
+			UpcaseString(m->AccountName);
 
-			struct tm when;
-			time_t now;
-			time(&now);
-			when = *localtime(&now);
+			if (m->Donate < 0)
+			{
+				SendAdminMessage(conn, 0, "Donation amount must not be negative");
 
-			sprintf(name, "%02d%02d%04d%02d%02d%02d%02d", when.tm_mday, when.tm_mon, when.tm_year+1900, when.tm_hour, when.tm_min, when.tm_sec, rand()%255);
-			sprintf(filename, "../../Common/ImportDonate/%s", name);
+				return true;
+			}
 
-			FILE *fp = fopen(filename, "wt");
+			const long long accountId = cFileDB.GetAccountId(m->AccountName);
 
-			if(fp == NULL)
-				break;
+			if (accountId == 0)
+			{
+				SendAdminMessage(conn, 0, "There's no account with that account name");
 
-			fprintf(fp, "%s %d", m->AccountName, m->Donate);
+				return true;
+			}
 
-			fclose(fp);
+			int newDonate = 0;
+			std::string error;
+
+			if (!cFileDB.Repository()->AddDonate(accountId, m->Donate,
+					&newDonate, &error))
+			{
+				Log(error, m->AccountName, 0);
+				SendAdminMessage(conn, 0, "Donation failed");
+
+				return true;
+			}
+
+			const int IdxName = cFileDB.GetIndex(m->AccountName);
+
+			if (IdxName > 0)
+			{
+				// Keep the session snapshot current so a later character login
+				// carries the committed donation.
+				cFileDB.pAccountList[IdxName].File.Donate = newDonate;
+
+				const int slot = cFileDB.pAccountList[IdxName].Slot;
+
+				if (slot >= 0 && slot <= 3)
+				{
+					const int svr = IdxName / MAX_USER;
+					const int id = IdxName % MAX_USER;
+
+					MSG_DBSendDonate sm;
+					memset(&sm, 0, sizeof(sm));
+
+					sm.Type = _MSG_DBSendDonate;
+					sm.Size = sizeof(sm);
+					sm.ID = static_cast<short>(id);
+					sm.Result = 0;
+
+					strncpy(sm.Account, m->AccountName, ACCOUNTNAME_LENGTH - 1);
+
+					sm.Donate = m->Donate;
+
+					if (!pUser[svr].cSock.SendOneMessage((char*)&sm, sizeof(sm)))
+					{
+						Log("err,donate runtime notify failed", m->AccountName, 0);
+					}
+				}
+			}
+
+			char temp[256];
+			sprintf(temp, "sys,donate %s +%d = %d", m->AccountName,
+				m->Donate, newDonate);
+			Log(temp, pAdmin[conn].Name, pAdmin[conn].IP);
 		} break;
 	}
 
@@ -1039,38 +1084,12 @@ int ProcessAdminMessage(int conn, char *msg)
 
 void ProcessSecTimer()
 {
-	CReadFiles::ImportUser();
-	CReadFiles::UpdateUser();
-
 	guildstate::FlushPending();
 
-	SecCounter++;
-
-	if(SecCounter % 30 == 0) 
-	{
-		CReadFiles::ImportItem(); // Once every two minutes
-		CReadFiles::ImportDonate();
-	}
+	cFileDB.ProcessItemGrants();
 
 	g_statusText = BuildStatusText();
 
-	if(SecCounter % 30 == 0)
-	{
-		CReadFiles::UpdateConnection();
-
-		MinCounter++;
-
-		if(MinCounter % 30 == 0)
-		{
-			CReadFiles::UpdateConnectionData();
-			HourCounter++;
-		}
-	}
-
-	if (SecCounter % 600 == 0)
-	{
-		CReadFiles::WriteRanking();
-	}
 	struct tm when;
 	time_t now;
 	time(&now);

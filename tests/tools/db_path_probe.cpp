@@ -17,8 +17,11 @@
  *   db_path_probe out    <host> <port> <account> <password> <slot> <new-name>
  *   db_path_probe transfer <host> <port> <account> <password> <slot> <old-name> <new-name>
  *
+ *   db_path_probe hold-online <host> <port> <account> <password> <slot>
+ *
  *   db_path_probe admin-request <host> <port> <admin> <admin-password> <target>
  *   db_path_probe admin-save    <host> <port> <admin> <admin-password> <target> <coin>
+ *   db_path_probe admin-donate  <host> <port> <admin> <admin-password> <target> <amount>
  *   db_path_probe admin-disable <host> <port> <admin> <admin-password> <target> <year> <year-day>
  *   db_path_probe admin-enable  <host> <port> <admin> <admin-password> <target>
  *
@@ -155,7 +158,8 @@ public:
 	bool NeedsSecure() const
 	{
 		return action_ == "login" || action_ == "create"
-			|| action_ == "delete" || action_ == "arch";
+			|| action_ == "delete" || action_ == "arch"
+			|| action_ == "hold-online";
 	}
 
 	void Finish(int outcome, bool cleanup)
@@ -332,6 +336,21 @@ private:
 			return;
 		}
 
+		if (action_ == "hold-online")
+		{
+			MSG_CharacterLogin message;
+			std::memset(&message, 0, sizeof(message));
+			message.Type = _MSG_DBCharacterLogin;
+			message.Size = sizeof(MSG_CharacterLogin);
+			message.ID = static_cast<short>(playerId_);
+			message.Slot = std::atoi(args_[2].c_str());
+			message.Force = 0;
+
+			connection_.SendOneMessage(reinterpret_cast<char *>(&message),
+				sizeof(message));
+			return;
+		}
+
 		if (action_ == "out")
 		{
 			int position = -1;
@@ -398,6 +417,7 @@ private:
 
 		std::printf("frame type=%d id=%d size=%zu\n", fields.type, fields.id,
 			size);
+		std::fflush(stdout);
 
 		(void)size;
 
@@ -518,6 +538,33 @@ private:
 				reply->Index, reply->Capsule.SubClass,
 				reply->Capsule.LevelSub);
 			Finish(kSuccess, false);
+		}
+		break;
+
+		case _MSG_DBCNFCharacterLogin:
+		{
+			const MSG_CNFCharacterLogin *reply =
+				reinterpret_cast<const MSG_CNFCharacterLogin *>(frame);
+
+			if (action_ == "hold-online")
+			{
+				std::printf("online slot=%d name=%s\n", reply->Slot,
+					reply->mob.MobName);
+				std::fflush(stdout);
+			}
+		}
+		break;
+
+		case _MSG_DBSendItem:
+		{
+			const MSG_DBSendItem *reply =
+				reinterpret_cast<const MSG_DBSendItem *>(frame);
+
+			std::printf("online-item index=%d\n", reply->Item.sIndex);
+			std::fflush(stdout);
+
+			if (action_ == "hold-online")
+				Finish(kSuccess, true);
 		}
 		break;
 
@@ -754,6 +801,13 @@ private:
 			return;
 		}
 
+		if (action_ == "admin-donate")
+		{
+			SendDonate(args_[2], std::atoi(args_[3].c_str()));
+			SendAccountRequest(args_[2]);
+			return;
+		}
+
 		if (action_ == "admin-disable")
 		{
 			MSG_NPEnable message;
@@ -796,6 +850,20 @@ private:
 		message.Size = sizeof(message);
 		message.ID = 0;
 		SetText(message.Account, sizeof(message.Account), target);
+
+		connection_.SendOneMessage(reinterpret_cast<char *>(&message),
+			sizeof(message));
+	}
+
+	void SendDonate(const std::string &target, int amount)
+	{
+		MSG_NPDonate message;
+		std::memset(&message, 0, sizeof(message));
+		message.Type = _MSG_NPDonate;
+		message.Size = sizeof(message);
+		message.ID = 0;
+		SetText(message.AccountName, sizeof(message.AccountName), target);
+		message.Donate = amount;
 
 		connection_.SendOneMessage(reinterpret_cast<char *>(&message),
 			sizeof(message));
@@ -1010,10 +1078,13 @@ int main(int argc, char **argv)
 
 	if (admin)
 	{
-		if (args.size() < 3)
+		const std::size_t needed = action == "admin-donate" ? 4 : 3;
+
+		if (args.size() < needed)
 		{
 			std::fprintf(stderr,
-				"admin actions need <admin> <admin-password> <target>\n");
+				"admin actions need <admin> <admin-password> <target>%s\n",
+				action == "admin-donate" ? " <amount>" : "");
 			return kUsage;
 		}
 
@@ -1031,7 +1102,8 @@ int main(int argc, char **argv)
 		return probe.Outcome();
 	}
 
-	if (args.size() < 1 || (action != "info" && args.size() < 2))
+	if (args.size() < 1 || (action != "info" && args.size() < 2)
+		|| (action == "hold-online" && args.size() < 3))
 	{
 		std::fprintf(stderr,
 			"game actions need <account> <password>\n");
@@ -1042,7 +1114,7 @@ int main(int argc, char **argv)
 	GameProbe probe(context, action, args);
 
 	probe.Start(host, port);
-	probe.ArmTimeout(action == "info" ? 6 : 10);
+	probe.ArmTimeout(action == "info" ? 6 : (action == "hold-online" ? 25 : 10));
 
 	context.run();
 
