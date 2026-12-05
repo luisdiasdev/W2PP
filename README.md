@@ -75,7 +75,7 @@ On Windows, the post-build step also copies `tmsrv.exe` and `dbsrv.exe` into the
 
 ### Database integration tests
 
-The storage layer is tested against a real PostgreSQL 19 instance. `tests/db/docker-compose.yml` pins `postgres:19.0`, keeps its data on a tmpfs and exposes host port `55432`; the runners start it under a per-run Compose project, wait for the healthcheck, export `W2PP_TEST_DSN` and always remove the containers and volumes afterwards.
+The storage layer is tested against a real PostgreSQL 19 instance. `tests/db/docker-compose.yml` pins `postgres:19.0`, keeps its data on a tmpfs and exposes host port `55432`; the runners start it under a per-run Compose project, wait for the healthcheck, export `W2PP_TEST_DSN` and always remove the containers and volumes afterwards. A Docker-compatible runtime with the Compose v2 plugin must be running; check the prerequisites with `docker info` and `docker compose version`.
 
 ```powershell
 # PowerShell (Windows)
@@ -98,9 +98,9 @@ Every pull request, every push to `master` and every manual run validates the su
 | Windows x86 | `windows-2022` | `x86-debug`, `x86-release` |
 | Linux i386 | `ubuntu-24.04` | `linux-x86-debug`, `linux-x86-release` |
 
-Each of the four combinations runs as its own job, so one failing host or configuration does not cancel the others. A job resolves `asio`, `catch2`, `libpq` and `tomlplusplus` from the pinned `vcpkg.json` baseline, configures, builds and runs the tests. The workflow uses read-only repository permissions, publishes no artifacts and needs no secrets, so pull requests from forks run unchanged.
+Each of the four combinations runs as its own job, so one failing host or configuration does not cancel the others. A job resolves `asio`, `catch2`, `libpq` and `tomlplusplus` from the pinned `vcpkg.json` baseline, configures, builds and runs the tests. The workflow uses read-only repository permissions and needs no secrets, so pull requests from forks run unchanged. The Linux i386 Debug job uploads its PostgreSQL test log when that step fails.
 
-The integration tests are not part of CI: the test step excludes the `integration` label, so `dbsrv-loopback`, `tmsrv-smoke`, `posix-smoke` and `db-integration` stay local because they need fixed ports, process timing or a container runtime. Run them locally with `ctest --preset <preset>` (without `-LE integration`).
+The normal test step excludes the `integration` label, so `dbsrv-loopback`, `tmsrv-smoke` and `posix-smoke` stay local because they need fixed ports or process timing. The Linux i386 Debug job additionally runs the `db-integration` suite after the non-integration suite with `ctest --preset linux-x86-debug -L db --output-on-failure`; it uses the Compose stack described in [Database integration tests](#database-integration-tests), so the runner needs Docker and the Compose plugin, but no service container, external database or secret. The other three jobs keep the non-integration gate only.
 
 The commands that reproduce a job are the ones from [Building from source](#building-from-source) with the integration label excluded and the release-tree copy disabled:
 
@@ -122,13 +122,15 @@ export VCPKG_ROOT="$HOME/vcpkg"
 cmake --preset linux-x86-debug -DW2PP_RELEASE_ROOT=
 cmake --build --preset linux-x86-debug
 ctest --preset linux-x86-debug -LE integration --output-on-failure
+# The Linux i386 Debug job also runs the PostgreSQL suite (requires Docker + Compose):
+ctest --preset linux-x86-debug -L db --output-on-failure
 
 cmake --preset linux-x86-release -DW2PP_RELEASE_ROOT=
 cmake --build --preset linux-x86-release
 ctest --preset linux-x86-release -LE integration --output-on-failure
 ```
 
-The Linux jobs also install `gcc-multilib`, `g++-multilib`, `libc6-dev-i386` and `ninja-build` before configuring, and the workflow caches the vcpkg binary archives so a cold run stays practical.
+The Linux jobs also install `gcc-multilib`, `g++-multilib`, `libc6-dev-i386` and `ninja-build` before configuring, and the workflow caches the vcpkg binary archives so a cold run stays practical. The Linux i386 Debug job also needs a reachable Docker daemon with the Compose v2 plugin for the PostgreSQL step; the other jobs do not.
 
 ## Running the servers
 

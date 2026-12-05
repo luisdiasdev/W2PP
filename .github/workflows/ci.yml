@@ -106,6 +106,7 @@ jobs:
             preset: linux-x86-debug
             name: Linux i386 Debug
             triplet: x86-linux
+            db: true
           - os: ubuntu-24.04
             preset: linux-x86-release
             name: Linux i386 Release
@@ -192,3 +193,35 @@ jobs:
 
       - name: Test (non-integration)
         run: ctest --preset ${{ matrix.preset }} -LE integration --output-on-failure
+
+      - name: Check Docker Compose prerequisites
+        if: matrix.db
+        shell: bash
+        run: |
+          if ! docker info >/dev/null 2>&1; then
+            echo "::error::A reachable Docker daemon is required for the PostgreSQL integration tests; start the daemon (or install a Docker-compatible runtime) on the runner."
+            exit 1
+          fi
+          if ! docker compose version >/dev/null 2>&1; then
+            echo "::error::The Docker Compose v2 plugin is required for the PostgreSQL integration tests; install the Compose plugin on the runner."
+            exit 1
+          fi
+
+      - name: Test (PostgreSQL integration)
+        if: matrix.db
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          log="build/${{ matrix.preset }}/ctest-db.log"
+          set -o pipefail
+          ctest --preset ${{ matrix.preset }} -L db --output-on-failure 2>&1 | tee "$log"
+
+      - name: Upload PostgreSQL test log
+        if: failure() && matrix.db
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-tests-${{ matrix.preset }}
+          path: |
+            build/${{ matrix.preset }}/ctest-db.log
+            build/${{ matrix.preset }}/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
