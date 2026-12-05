@@ -18,8 +18,8 @@
 
 - [x] 3.1 Run the local Linux Debug configure/build and `ctest -L db`; verify the Compose stack starts, the DB suite passes and the containers/volumes are removed.
 - [x] 3.2 Run the normal non-integration suite on Linux Debug; verify it still passes and remains independent of Docker.
-- [ ] 3.3 Open a PR and verify the Linux Debug job runs the DB step, the other three jobs are unchanged and all jobs pass.
-- [ ] 3.4 Verify a deliberately failing DB test fails the job and uploads the log.
+- [x] 3.3 Open a PR and verify the Linux Debug job runs the DB step, the other three jobs are unchanged and all jobs pass.
+- [x] 3.4 Verify a deliberately failing DB test fails the job and uploads the log.
 - [x] 3.5 Confirm no repository secrets or service containers are required.
 
 ## Workflow follow-up
