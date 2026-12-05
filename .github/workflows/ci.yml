@@ -14,8 +14,80 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Decide whether the build matrix is needed. The workflow still starts for
+  # every pull request so required checks are always reported; the matrix jobs
+  # are skipped (and count as success) for documentation-only changes.
+  changes:
+    name: Classify changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether the build matrix is needed
+        id: classify
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          # Manual and unknown events keep the full matrix.
+          if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "push" ]]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Manual run; keeping the full build matrix."
+            exit 0
+          fi
+
+          # No usable base means there is nothing to diff against; build.
+          if [[ -z "${BASE_SHA:-}" || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::No usable base revision; keeping the full build matrix."
+            exit 0
+          fi
+
+          git fetch --no-tags --quiet origin "$BASE_SHA" || true
+
+          mapfile -t changed < <(
+            git diff --name-only --no-renames --diff-filter=ACDMRT "$BASE_SHA" "$HEAD_SHA"
+          )
+
+          code=false
+          for file in "${changed[@]}"; do
+            case "$file" in
+              docs/*|openspec/*|*.md|LICENSE|.gitignore|.gitattributes|.editorconfig|.agents/*|.opencode/*|.codegraph/*|.vscode/*)
+                ;;
+              *)
+                code=true
+                break
+                ;;
+            esac
+          done
+
+          if [[ "$code" == "true" ]]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Non-documentation changes detected; running the full build matrix."
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Documentation/OpenSpec-only change; skipping the build matrix."
+            if (( ${#changed[@]} > 0 )); then
+              printf '  %s\n' "${changed[@]}"
+            fi
+          fi
+
   validate:
     name: ${{ matrix.name }}
+    needs: changes
+    # Run when classification fails too: a skipped required check must never
+    # hide a broken classifier.
+    if: needs.changes.result != 'success' || needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
