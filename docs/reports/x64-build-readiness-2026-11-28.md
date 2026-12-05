@@ -1,6 +1,9 @@
 # x64 build readiness — investigation findings
 
 **Date:** 2026-11-28  
+**Update (2026-12-05):** the change was renamed to `x64-port` and now covers
+Windows x64 as well as Linux x86_64; this report keeps the 2026-11-28 findings
+as evidence and is not the current plan.  
 **Status:** findings only; no source or build changes were made.  
 **Scope:** what it would take to produce a 64-bit build of the W2PP servers, and
 which issues block it today.
