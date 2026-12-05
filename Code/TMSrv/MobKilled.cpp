@@ -2076,17 +2076,6 @@ void MobKilled(int target, int conn, int PosX, int PosY)
 		{
 			SendClientMessage(target, g_pMessageStringTable[_NN_In_Arena_No_Exp_Loss]);
 
-			if (arena == 5 && village != 5)
-			{
-				FILE *fpp = NULL;
-
-				fpp = fopen("TesteDie.txt", "a+");
-
-				fprintf(fpp, "%s %s %d %d %d %d\n", pMob[conn].MOB.MobName, pMob[target].MOB.MobName, conn, target, pMob[target].TargetX, pMob[target].TargetY);
-
-				fclose(fpp);
-			}
-
 			if (arena >= 0 && arena < MAX_GUILDZONE)
 			{
 				STRUCT_ITEM item;

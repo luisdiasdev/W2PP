@@ -697,6 +697,19 @@ if(BUILD_TESTING)
     )
   endif()
 
+  # Portable static guard: server sources must not reintroduce the legacy
+  # loaders, dormant NPC export state or production debug dumps.
+  add_test(
+    NAME legacy-surface-check
+    COMMAND ${CMAKE_COMMAND}
+            "-DCODE_DIR=${CMAKE_SOURCE_DIR}/Code"
+            -P "${CMAKE_SOURCE_DIR}/tests/tools/check_removed_legacy_surface.cmake"
+  )
+  set_tests_properties(legacy-surface-check PROPERTIES
+    LABELS static
+    TIMEOUT 120
+  )
+
   # Login probe: developer tool that plays one _MSG_AccountLogin against a
   # running server and prints the replies.
   add_executable(login_probe

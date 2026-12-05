@@ -97,7 +97,6 @@ int   GenerateSummon(int conn, int SummonID, STRUCT_ITEM *sItem, int Num);
 int   CreateMob(char *MobName, int PosX, int PosY, char *folder, int Type); 
 void  GenerateMob(int index, int PosX, int PosY);
 void  RebuildGenerator();
-FILE* WriteHeader(char *fileName);
 void  WriteArmor(FILE *fp);
 void  WriteWeapon(FILE *fp);
 void  BuildList();

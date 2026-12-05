@@ -2445,8 +2445,6 @@ void BASE_ApplyAttribute(char *pHeight, int size);
 void BASE_InitModuleDir();
 int  BASE_GetSum(char * p, int size);
 int  BASE_GetSum2(char *p, int size);
-int  BASE_ReadSkillBin();
-int  BASE_ReadItemList();
 void BASE_SpaceToUnderBar(char *szStr);
 void BASE_UnderBarToSpace(char *szStr);
 void BASE_ClearMob(STRUCT_MOB *mob);
@@ -2466,9 +2464,6 @@ int  BASE_CanCarry(STRUCT_ITEM *item, STRUCT_ITEM *carry, int DestX, int DestY, 
 int  BASE_CanCargo(STRUCT_ITEM *item, STRUCT_ITEM *cargo, int DestX, int DestY);
 void BASE_SortTradeItem(STRUCT_ITEM *Item, int Type);
 int  BASE_CanTrade(STRUCT_ITEM *Dest, STRUCT_ITEM *Carry, unsigned char *MyTrade, STRUCT_ITEM *OpponentTrade, int MaxCarry);
-void BASE_WriteMessageBin();
-int  BASE_ReadMessageBin();
-void BASE_InitializeEffectName();
 void BASE_InitializeHitRate();
 int  BASE_UpdateItem(int maskidx, int CurrentState, int NextState, int xx, int yy, char *pHeight, int rotate, int *height);
 int  BASE_UpdateItem2(int maskidx, int CurrentState, int NextState, int xx, int yy, char *pHeight, int rotate, int height);
@@ -2482,14 +2477,10 @@ int  BASE_GetRoute(int x, int y, int *targetx, int *targety, char *Route, int di
 int  BASE_GetDistance(int x1, int y1, int x2, int y2);
 //void BASE_GetHitPosition		(int,int,int *,int *,char *)
 //void BASE_GetHitPosition2		(int,int,int *,int *,char *)
-void BASE_WriteInitItem();
-int  BASE_ReadInitItem();
-void BASE_InitializeInitItem();
 int  IsClearString3(char *str, int nTarget);
 void BASE_InitializeClientGuildName(int group);
 void BASE_InitializeGuildName();
 int  BASE_ApplyServerList(const config::ServerListSettings &list);
-int  BASE_GetHttpRequest(char *httpname, char *Request, int MaxBuffer);
 int  BASE_GetSkillDamage(int skillnum, STRUCT_MOB *mob, int weather, int weapondamage);
 int  BASE_GetEnglish(char *name);
 int  BASE_GetWeekNumber();

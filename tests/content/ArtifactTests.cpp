@@ -16,7 +16,6 @@
 #include "content/ClientArtifacts.h"
 #include "content/ClientSalts.h"
 #include "content/Convert.h"
-#include "content/LegacyApply.h"
 
 namespace
 {
@@ -41,25 +40,6 @@ struct TempDir
 	}
 
 	std::filesystem::path path;
-};
-
-class ScopedWorkingDirectory
-{
-public:
-	explicit ScopedWorkingDirectory(const std::filesystem::path &path)
-		: original(std::filesystem::current_path())
-	{
-		std::filesystem::current_path(path);
-	}
-
-	~ScopedWorkingDirectory()
-	{
-		std::error_code code;
-		std::filesystem::current_path(original, code);
-	}
-
-private:
-	std::filesystem::path original;
 };
 
 std::string ReadFile(const std::filesystem::path &path)
@@ -268,38 +248,6 @@ TEST_CASE("client message and initial-item artifacts use the legacy layout",
 	REQUIRE(initItem.PosY == 21);
 	REQUIRE(initItem.ItemIndex == 101);
 	REQUIRE(initItem.Rotate == 2);
-}
-
-TEST_CASE("client message and initial-item artifacts match the legacy writers",
-	"[content][artifacts][convert]")
-{
-	const std::string fixture
-		= std::string(W2PP_SOURCE_DIR) + "/tests/fixtures/content/legacy";
-	content::ConvertResult result;
-	REQUIRE(content::ConvertLegacy(fixture, &result));
-
-	TempDir generated;
-	content::ClientSalts salts;
-	std::string error;
-	REQUIRE(content::WriteClientArtifacts(result.snapshot, salts,
-		generated.path.string(), &error));
-
-	TempDir legacy;
-	const std::filesystem::path runDir = legacy.path / "run" / "bin";
-	std::filesystem::create_directories(runDir / "UI");
-	std::filesystem::create_directories(legacy.path / "Common");
-
-	{
-		ScopedWorkingDirectory cwd(runDir);
-		REQUIRE(content::ApplyShared(result.snapshot, &error));
-		BASE_WriteMessageBin();
-		BASE_WriteInitItem();
-	}
-
-	REQUIRE(ReadFile(generated.path / "UI" / "strdef.bin")
-		== ReadFile(runDir / "UI" / "strdef.bin"));
-	REQUIRE(ReadFile(generated.path / "InitItem.bin")
-		== ReadFile(legacy.path / "Common" / "InitItem.bin"));
 }
 
 TEST_CASE("a deliberate value change changes the artifact checksum",

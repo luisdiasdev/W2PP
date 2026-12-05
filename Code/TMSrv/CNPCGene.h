@@ -44,20 +44,9 @@ struct NPCGENLIST // 2988 total
 	char DieAction[4][80];
 	int  Formation;
 	int  RouteType;
-	int	 Offset;
 
 	STRUCT_MOB   Leader;                    // 缚狼 技何 郴侩.
 	STRUCT_MOB   Follower;                  // 妒付聪 技何郴侩
-};
-
-struct MAPREGION
-{
-	int minX;
-	int minY;
-	int maxX;
-	int maxY;
-
-	char RegionName[128];
 };
 
 class CNPCSummon
@@ -79,17 +68,10 @@ public:
 	int NumOld		 [MAX_NPCGENERATOR];
 	int NumList;
 
-	MAPREGION pRegion[MAX_NPCGENERATOR];
-	int NumRegion;
-
 public:
 
 	CNPCGenerator();
 	~CNPCGenerator();
-
-	void ReadRegion();
-	void DropList();
-	void LevelList();
 };
 
 

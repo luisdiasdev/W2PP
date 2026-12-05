@@ -3088,30 +3088,6 @@ static void PlatformDiagnosticSink(const char *line)
 	Log(buffer, systemTag, 0);
 }
 
-FILE*  WriteHeader(char *fileName)
-{
-	FILE *fp = NULL;
-
-	fp = fopen(fileName, "wt");
-
-	fprintf(fp, "<script>\n");
-	fprintf(fp, "function f_show(idx) \n");
-	fprintf(fp, "{\n");
-	fprintf(fp, "opener.document.frmRegist.item_code.value=idx;\n");
-	fprintf(fp, "self.close();\n");
-	fprintf(fp, "}\n");
-	fprintf(fp, "</script>\n");
-	fprintf(fp, "<style><!--\n");
-	fprintf(fp, "A:link {color:#111111;font-size:9pt;text-decoration:none}\n");
-	fprintf(fp, "A:visited {color:#333333;font-size:9pt;text-decoration:none}\n");
-	fprintf(fp, "A:active {color:red;font-size:9pt}\n");
-	fprintf(fp, "A:hover {text-color:red;text-decoration:underline}\n");
-	fprintf(fp, "BODY,TD,TH {font-size: 9pt}\n");
-	fprintf(fp, "--></style>\n");
-
-	return fp;
-}
-
 void  WriteArmor(FILE *fp)
 {
 }
