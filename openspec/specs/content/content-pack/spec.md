@@ -484,13 +484,13 @@ Pack text SHALL be valid UTF-8 TOML in which each codepoint up to `U+00FF` repre
 
 ### Requirement: Client artifact generation
 
-`content-pack build --client` SHALL generate `ItemList.bin`, `SkillData.bin`, `ItemCSum.h` and `SkillCSum.h` from the pack into a requested output directory, reproducing the legacy file format and checksum for the fully applied item and skill tables. The servers SHALL NOT write these artifacts at runtime.
+`content-pack build --client` SHALL generate `ItemList.bin`, `SkillData.bin`, `ItemCSum.h`, `SkillCSum.h`, `UI/strdef.bin` and `InitItem.bin` from the pack into a requested output directory, reproducing the legacy file format and checksum for the fully applied item, skill, message and initial-item tables. The servers SHALL NOT write these artifacts at runtime.
 
 #### Scenario: Artifacts generated
 
-- **GIVEN** a valid pack with items and skills
+- **GIVEN** a valid pack with items, skills, messages and initial items
 - **WHEN** the client build runs with an output directory
-- **THEN** the four artifacts exist in that directory
+- **THEN** all six artifacts exist below that directory, with `strdef.bin` under `UI/`
 
 #### Scenario: Format and checksum parity
 
@@ -509,6 +509,18 @@ Pack text SHALL be valid UTF-8 TOML in which each codepoint up to `U+00FF` repre
 - **GIVEN** an extra-item override for an index
 - **WHEN** the client build runs
 - **THEN** the item artifact contains the merged row, not the pre-override value
+
+#### Scenario: Message artifact parity
+
+- **GIVEN** a pack whose messages match a legacy `Language.txt`
+- **WHEN** the client build runs
+- **THEN** `UI/strdef.bin` is the `MAX_STRING * 128` byte table XOR `0x5A` followed by the legacy `BASE_GetSum` checksum
+
+#### Scenario: Initial-item artifact parity
+
+- **GIVEN** a pack whose initial items match a legacy `InitItem.csv`
+- **WHEN** the client build runs
+- **THEN** `InitItem.bin` is exactly `STRUCT_INITITEM * MAX_INITITEM` bytes XOR `0xFF` with no trailing salt
 
 #### Scenario: Server writes no artifacts
 
@@ -724,3 +736,65 @@ The servers SHALL NOT create the legacy combat debug files during normal operati
 - **GIVEN** a combat/arena session that previously triggered the debug writers
 - **WHEN** it runs
 - **THEN** no `TesteDie.txt`, `AttackDieTeste.txt` or `Gethalf.txt` is created
+
+### Requirement: Map pack
+
+The content pack SHALL define a TMSrv-only `maps` pack that references a heightmap sidecar and an attribute-map sidecar under the pack root. Each sidecar SHALL declare its exact byte size and SHA-256. The loader SHALL verify both values before returning the pack, and TMSrv SHALL apply the verified bytes before `Reboot` uses the grids.
+
+#### Scenario: Map pack loads
+
+- **GIVEN** a `maps.toml` with a valid 16 MiB heightmap and 1 MiB attribute sidecar
+- **WHEN** TMSrv loads the content
+- **THEN** the height and attribute grids contain the sidecar bytes
+
+#### Scenario: Missing sidecar
+
+- **GIVEN** a `maps.toml` naming a file absent from the pack root
+- **WHEN** the content loads
+- **THEN** loading fails with a diagnostic naming the pack, file and expected size
+
+#### Scenario: Wrong size
+
+- **GIVEN** a heightmap sidecar whose size differs from the declared size
+- **WHEN** the content loads
+- **THEN** loading fails and reports the declared and actual sizes
+
+#### Scenario: Hash mismatch
+
+- **GIVEN** a sidecar whose bytes do not match the declared SHA-256
+- **WHEN** the content loads
+- **THEN** loading fails and names the pack and sidecar
+
+#### Scenario: DBSrv ignores the map pack
+
+- **GIVEN** a manifest containing the maps pack
+- **WHEN** DBSrv loads content
+- **THEN** it does not require or read the map sidecars
+
+#### Scenario: Legacy map files are ignored
+
+- **GIVEN** a valid map pack and legacy `heightmap.dat`/`AttributeMap.dat` files with conflicting bytes
+- **WHEN** TMSrv starts
+- **THEN** the pack bytes are used and neither legacy file is read
+
+### Requirement: Map migration and verification
+
+The migration operation SHALL copy the legacy `heightmap.dat` and `AttributeMap.dat` into the map pack, compute their sizes and SHA-256, and write `maps.toml` and the manifest entry. Verification SHALL fail on a missing, resized or corrupted sidecar.
+
+#### Scenario: Migration copies the maps
+
+- **GIVEN** a legacy tree containing `heightmap.dat` and `AttributeMap.dat`
+- **WHEN** the migration runs
+- **THEN** the sidecars exist under the pack root, `maps.toml` declares their hashes and the verification passes
+
+#### Scenario: Re-run refuses to overwrite
+
+- **GIVEN** a tree already migrated
+- **WHEN** the migration runs again
+- **THEN** it reports the existing map pack rather than overwriting operator edits
+
+#### Scenario: Verification catches corruption
+
+- **GIVEN** a migrated map pack whose heightmap was modified after generation
+- **WHEN** verification runs
+- **THEN** it reports the map pack and sidecar mismatch
