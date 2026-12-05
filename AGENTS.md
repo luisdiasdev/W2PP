@@ -79,7 +79,7 @@ ctest --preset x86-debug --output-on-failure
 
 ```bash
 # Linux (linux-x86-debug/linux-x86-release or linux-x64-debug/linux-x64-release)
-export VCPKG_ROOT="$HOME/vcpkg"
+export VCPKG_ROOT="$HOME/.vcpkg"   # this host's vcpkg clone (see WSL2 note below)
 cmake --preset linux-x86-debug
 cmake --build --preset linux-x86-debug
 ctest --preset linux-x86-debug --output-on-failure
@@ -111,6 +111,68 @@ and process timing; `db-integration` also needs Docker with Compose v2 and uses
 host port `55432` by default. Without Docker, configure with
 `-DW2PP_DB_TESTS=OFF`; the DB binary exits with CTest's skip code `77` when no
 DSN is provided. Do not assume the full `ctest` suite is CI-safe.
+
+### Validating Linux targets through WSL2
+
+A WSL2 distro `Ubuntu-24.04` is available on the Windows host, so Linux i386
+(and, once it lands, Linux x86_64) builds can be validated locally instead of
+waiting for CI. Use the clone that already lives **inside** the WSL filesystem:
+
+```text
+distro : Ubuntu-24.04 (WSL2)
+repo   : /home/luisdias/dev/github/luisdiasdev/w2pp   (remote: origin = the fork)
+vcpkg  : /home/luisdias/.vcpkg   -> export VCPKG_ROOT="$HOME/.vcpkg"
+```
+
+Never build the Windows checkout across the boundary
+(`/mnt/e/wyd/test-setup/w2pp`): 9p I/O makes CMake/vcpkg/Ninja crawl and path
+case/permission mismatches produce confusing failures. Keep the Windows checkout
+authoritative and move code through git only:
+
+```powershell
+# Windows side: publish the branch under validation
+git push -u origin <branch>
+```
+
+```bash
+# WSL side: wsl -d Ubuntu-24.04, then
+export VCPKG_ROOT="$HOME/.vcpkg"
+cd ~/dev/github/luisdiasdev/w2pp
+git fetch origin
+git checkout <branch>        # or `git pull --ff-only` if already on it
+cmake --preset linux-x86-debug
+cmake --build --preset linux-x86-debug
+ctest --preset linux-x86-debug -LE integration --output-on-failure
+```
+
+Or as a single non-interactive call from Windows (single quotes so PowerShell
+leaves `$HOME` to bash):
+
+```powershell
+wsl -d Ubuntu-24.04 -- bash -lc 'export VCPKG_ROOT="$HOME/.vcpkg" && cd ~/dev/github/luisdiasdev/w2pp && git fetch origin && git checkout <branch> && cmake --preset linux-x86-debug && cmake --build --preset linux-x86-debug && ctest --preset linux-x86-debug -LE integration --output-on-failure'
+```
+
+- The distro already has the CI prerequisites: CMake 3.28, Ninja, GCC 13 with a
+  working `-m32` (meaning `gcc-multilib g++-multilib libc6-dev-i386`). If it is
+  ever recreated, install them with the same package list the Linux CI jobs use
+  in `.github/workflows/ci.yml`.
+- Only the `linux-x86-*` presets exist today. The `linux-x64-debug` /
+  `linux-x64-release` presets (`x64-linux` triplet) arrive with the `x64-port`
+  change; once they exist, they are the local gate for Linux x86_64 work.
+- Docker Compose is reachable from WSL (Rancher Desktop), so `ctest --preset
+  linux-x86-debug -L db` works there too; it uses the same host port `55432` as
+  on Windows, so do not run both at once. Without Docker, configure with
+  `-DW2PP_DB_TESTS=OFF`.
+- Reproduce the Linux CI job exactly: configure with `-DW2PP_RELEASE_ROOT=` so no
+  release tree is touched, and keep `-LE integration` for the fast loop.
+- Servers read commands from a terminal only; under WSL use
+  `W2PP_FORCE_CONSOLE=1` when piping input (`settings.sample.toml` copied to
+  `settings.toml` next to the binary as usual).
+- Do not create commits in the WSL clone that you then have to hand-carry back —
+  treat it as a throwaway validation mirror and re-sync from `origin`. A dirty
+  tree there will also block `git checkout <branch>`.
+- WSL is an addition, never a replacement: the Windows x86 (and x64) presets
+  still have to pass on the host before a change is done.
 
 ## Run locally
 
@@ -243,7 +305,8 @@ archived.
 
 1. Code builds in the affected Debug configuration; build-system or ABI changes
    also build Release on every target the change affects (Windows x86/x64,
-   Linux i386/x86_64 for ABI or build changes).
+   Linux i386/x86_64 for ABI or build changes). Windows x86/x64 run on the host;
+   the Linux targets go through the WSL2 clone described above.
 2. Focused tests pass, then the non-integration suite; affected integration/DB
    tests pass or are explicitly reported as skipped.
 3. `Code/AbiGuards.h` still compiles on all four targets; wire/on-disk bytes and
