@@ -13,7 +13,7 @@
 - [x] 2.1 Reduce the `validate` matrix in `.github/workflows/ci.yml` to four entries (Windows x64 Debug/Release, Linux x86_64 Debug/Release) using the new preset names and keeping `fail-fast: false`; verify the expanded matrix has four uniquely named jobs and no `x86`/`i386` entry.
 - [x] 2.2 Delete the multilib installation and `-m32` probe from the Linux prerequisite step and drop the `arch` matrix field and its conditionals; verify the step installs only `ninja-build` and `rg -n 'multilib|-m32|arch ==' .github/workflows/ci.yml` returns nothing.
 - [x] 2.3 Move the PostgreSQL flag to the `linux-x64-debug` entry and keep the archive cache keyed by preset/triplet and the DB log upload tied to that job; verify the workflow still runs `ctest -L db` on exactly one job and the cache key stays unique per job.
-- [ ] 2.4 Exercise the workflow with a manual `workflow_dispatch` run on the branch; verify all four jobs configure, build and pass their non-integration gate and the PostgreSQL step runs on `linux-x64-debug`.
+- [x] 2.4 Exercise the workflow with a manual `workflow_dispatch` run on the branch; verify all four jobs configure, build and pass their non-integration gate and the PostgreSQL step runs on `linux-x64-debug`.
 
 ## 3. Developer tooling, docs and specs
 
