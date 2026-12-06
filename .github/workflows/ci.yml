@@ -117,55 +117,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Resolve the pinned vcpkg checkout
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          baseline="$(grep -Eo '"builtin-baseline"[[:space:]]*:[[:space:]]*"[0-9a-f]{40}"' vcpkg.json \
-            | grep -Eo '[0-9a-f]{40}' | head -n1)"
-          if [ -z "$baseline" ]; then
-            echo "::error::vcpkg.json does not declare a 40-character builtin-baseline"
-            exit 1
-          fi
-
-          root="${VCPKG_INSTALLATION_ROOT:-}"
-          if [ -z "$root" ] || [ ! -d "$root/.git" ]; then
-            echo "Runner image provides no vcpkg checkout; cloning one into $RUNNER_TEMP/vcpkg"
-            root="$RUNNER_TEMP/vcpkg"
-            git clone --quiet https://github.com/microsoft/vcpkg.git "$root"
-          fi
-
-          if [ ! -x "$root/vcpkg" ] && [ ! -x "$root/vcpkg.exe" ]; then
-            echo "Bootstrapping vcpkg in $root"
-            case "$RUNNER_OS" in
-              Windows) ( cd "$root" && cmd.exe //c bootstrap-vcpkg.bat -disableMetrics ) ;;
-              *) "$root/bootstrap-vcpkg.sh" -disableMetrics ;;
-            esac
-          fi
-
-          if ! git -C "$root" cat-file -e "${baseline}^{commit}" 2>/dev/null; then
-            echo "Baseline commit $baseline is missing from $root; fetching it"
-            git -C "$root" fetch --quiet origin "$baseline" 2>/dev/null \
-              || git -C "$root" fetch --quiet --unshallow origin 2>/dev/null \
-              || git -C "$root" fetch --quiet origin 2>/dev/null \
-              || true
-          fi
-
-          if ! git -C "$root" cat-file -e "${baseline}^{commit}" 2>/dev/null; then
-            echo "::error::vcpkg checkout $root cannot resolve the pinned baseline $baseline"
-            exit 1
-          fi
-
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            archives="${LOCALAPPDATA}\\vcpkg\\archives"
-          else
-            archives="$HOME/.cache/vcpkg/archives"
-          fi
-
-          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
-          echo "VCPKG_ARCHIVES_PATH=$archives" >> "$GITHUB_ENV"
-          echo "Using vcpkg at $root with baseline $baseline"
-          echo "Caching vcpkg binary archives from $archives"
+        uses: ./.github/actions/resolve-vcpkg
 
       - name: Install Linux prerequisites
         if: runner.os == 'Linux'
@@ -222,3 +174,129 @@ jobs:
             build/${{ matrix.preset }}/ctest-db.log
             build/${{ matrix.preset }}/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
+
+  # Tag-gated release. Self-contained on purpose: it repeats the configure,
+  # build and non-integration test of the Linux x86_64 Release configuration and
+  # then packages it, so a documentation-only commit that is tagged still
+  # publishes and a failing test still blocks it. This is the only job with
+  # write access; every validation job stays read-only.
+  release:
+    name: Publish Linux x86_64 release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Resolve the pinned vcpkg checkout
+        uses: ./.github/actions/resolve-vcpkg
+
+      - name: Install Linux prerequisites
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build binutils
+
+      - name: Cache vcpkg binary archives
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_ARCHIVES_PATH }}
+          key: vcpkg-${{ runner.os }}-x64-linux-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-x64-linux-
+
+      - name: Configure
+        run: cmake --preset linux-x64-release -DW2PP_RELEASE_ROOT=
+
+      - name: Build
+        run: cmake --build --preset linux-x64-release
+
+      - name: Test (non-integration)
+        run: ctest --preset linux-x64-release -LE integration --output-on-failure
+
+      - name: Check the tag matches the packaged version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="$(sed -n 's/.*#define W2PP_VERSION "\(.*\)"/\1/p' \
+            build/linux-x64-release/generated/Version.h)"
+          if [ -z "$version" ]; then
+            echo "::error::cannot read the project version from the generated header"
+            exit 1
+          fi
+
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the project version $version (CMakeLists.txt project(VERSION ...))"
+            exit 1
+          fi
+
+      - name: Verify the runtime dependency closure
+        shell: bash
+        run: |
+          sh tests/tools/check_release_dependencies.sh \
+            build/linux-x64-release/dbsrv build/linux-x64-release/tmsrv
+
+      - name: Package
+        run: |
+          cd build/linux-x64-release
+          cpack
+
+      - name: Prepare release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd build/linux-x64-release
+          archive="$(ls w2pp-*-linux-x64.tar.gz)"
+          sha256sum "$archive" > "$archive.sha256"
+          echo "W2PP_ARCHIVE=build/linux-x64-release/$archive" >> "$GITHUB_ENV"
+          echo "W2PP_CHECKSUM=build/linux-x64-release/$archive.sha256" >> "$GITHUB_ENV"
+
+      # Publishes through the REST API instead of a third-party action: no extra
+      # supply-chain surface and no dependency on the gh CLI (which is not
+      # installed on any supported host). Re-running the job replaces an asset of
+      # the same name so a retried tag publishes cleanly.
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}"
+          auth="Authorization: Bearer ${GH_TOKEN}"
+
+          release="$(curl -fsS -H "$auth" -H 'Accept: application/vnd.github+json' \
+            "$api/releases/tags/${GITHUB_REF_NAME}" || true)"
+
+          if [ -z "$release" ]; then
+            release="$(curl -fsS -X POST -H "$auth" \
+              -H 'Accept: application/vnd.github+json' \
+              "$api/releases" \
+              -d "$(jq -n --arg tag "$GITHUB_REF_NAME" \
+                    '{tag_name: $tag, name: $tag, generate_release_notes: true}')")"
+          fi
+
+          release_id="$(printf '%s' "$release" | jq -r '.id')"
+          upload="$(printf '%s' "$release" | jq -r '.upload_url' | sed 's/{.*$//')"
+
+          for asset in "$W2PP_ARCHIVE" "$W2PP_CHECKSUM"; do
+            name="$(basename "$asset")"
+            existing="$(curl -fsS -H "$auth" "$api/releases/${release_id}/assets" \
+              | jq -r --arg name "$name" '.[] | select(.name == $name) | .id')"
+            if [ -n "$existing" ]; then
+              curl -fsS -X DELETE -H "$auth" "$api/releases/assets/${existing}"
+            fi
+            curl -fsS -X POST -H "$auth" \
+              -H 'Content-Type: application/octet-stream' \
+              --data-binary "@${asset}" \
+              "${upload}?name=${name}&label=${name}"
+          done

@@ -811,6 +811,18 @@ if(BUILD_TESTING)
       message(FATAL_ERROR "bash is required for the POSIX smoke test")
     endif()
 
+    # The packaged servers must need only system libraries: a new shared
+    # dependency or a build-tree RPATH would break a clean host.
+    add_test(
+      NAME release-dependency-closure
+      COMMAND ${W2PP_BASH} "${CMAKE_SOURCE_DIR}/tests/tools/check_release_dependencies.sh"
+              $<TARGET_FILE:dbsrv> $<TARGET_FILE:tmsrv>
+    )
+    set_tests_properties(release-dependency-closure PROPERTIES
+      LABELS static
+      TIMEOUT 60
+    )
+
     add_test(
       NAME posix-smoke
       COMMAND ${W2PP_BASH} "${CMAKE_SOURCE_DIR}/tests/integration/posix_smoke.sh"
