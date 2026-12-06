@@ -849,6 +849,20 @@ if(BUILD_TESTING)
       TIMEOUT 300
       SKIP_RETURN_CODE 77
     )
+
+    # Container smoke: the same archive, run on a stock ubuntu:24.04 with nothing
+    # installed, which proves the runtime dependency closure in a clean image.
+    add_test(
+      NAME release-container-smoke
+      COMMAND ${W2PP_BASH} "${CMAKE_SOURCE_DIR}/tests/integration/release_container_smoke.sh"
+              --archive "${CMAKE_BINARY_DIR}/w2pp-${PROJECT_VERSION}-${W2PP_TARGET_ARCH}.tar.gz"
+              --source-dir "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(release-container-smoke PROPERTIES
+      LABELS integration
+      TIMEOUT 300
+      SKIP_RETURN_CODE 77
+    )
   endif()
 
   # Every binary reports the same version the release archive and the packaged
