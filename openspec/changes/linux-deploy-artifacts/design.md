@@ -68,8 +68,10 @@ w2pp-<version>-linux-x64/
   bin/content-pack, dbimport, settings-migrate
   share/settings.sample.toml
   share/w2pp-version.txt
-  systemd/dbsrv.service, tmsrv@.service, dbsrv.env.example
-  logrotate/w2pp
+  systemd/dbsrv.service, tmsrv@.service, w2pp-logretention.service,
+          w2pp-logretention.timer, dbsrv.env.example
+  bin/log-retention.sh
+  install.sh
 ```
 
 `TMSRV/run` and `DBSRV/run` mirror the existing `W2PP_RELEASE_ROOT` layout, so
@@ -129,9 +131,12 @@ the symlink, and log writes would land inside an otherwise immutable payload.
 
 - `dbsrv.service` — a plain unit; `After=network-online.target`, `Wants=network-online.target`.
 - `tmsrv@.service` — a template; the instance name is the instance label
-  (`tmsrv@0-0` for group 0 slot 0). The default deployment enables exactly one
-  instance; adding a second is a new instance file plus a run directory, no
-  payload change.
+  (`tmsrv@0-0` for group 0 slot 0) and selects the per-instance environment file
+  (`/etc/w2pp/tmsrv-%i.env`). The default deployment enables exactly one
+  instance, whose run directory is `<root>/TMSRV/run`. A second instance needs
+  its own runtime root (so `<root>/Common` still resolves) plus a drop-in that
+  overrides `WorkingDirectory`, `ExecStartPre`, `ExecStart` and
+  `ReadWritePaths`; no payload change is involved.
 - Both: `User=w2pp`, `Group=w2pp`, `WorkingDirectory=<root>/<SRV>/run`,
   `ExecStart=<root>/<SRV>/run/<binary>`, `KillSignal=SIGTERM`,
   `Restart=on-failure`, `RestartSec=5`, and hardening that keeps the content
@@ -159,38 +164,50 @@ require a wrapper to translate the credential file into the environment variable
 DBSrv reads; a libpq `PGPASSFILE` is supported as an equal alternative and is
 documented.
 
-### logrotate with `copytruncate`
+### Retention timer instead of logrotate
 
 The servers append to dated files under `Log/`, `DayLog/`, `chat_log/` and
-`item_log/` and hold the handles open, with no reopen command. The drop-in
-therefore rotates `daily`, `rotate 14`, `compress`, `delaycompress`,
-`missingok`, `notifempty`, `copytruncate`. `copytruncate` can drop lines written
-during the copy window; the alternative (restart the servers to release handles)
-is worse for uptime. Owner/group are the service account so rotation does not
-change file ownership.
+`item_log/` and hold the active handle open, with no reopen command. The file
+names already encode the date, and the servers open a new file when the date
+changes, so `logrotate` is the wrong tool: a glob matches files that are already
+closed (rotating them renames history) and `copytruncate` truncates every
+matched file, including ones that must keep their content.
 
-### Link the system libpq, verify the closure
+The deployment therefore ships `bin/log-retention.sh` plus a daily
+`w2pp-logretention.timer`: closed files older than one day are compressed and
+anything older than `W2PP_LOG_RETENTION_DAYS` (14 by default) is deleted. The
+active file is never touched, so no line can be lost, and a single timer covers
+both servers and all four directories.
 
-The packaged binaries are built against vcpkg's libpq, but the payload ships no
-shared library. The deployment documentation names the distribution package
-(`libpq5` on Debian/Ubuntu, `libpq` on Fedora/RHEL), and the release job gates
-the artifact on the dynamic dependency list: `readelf -d` must show
-`libpq.so.5` plus glibc/libstdc++ only, and a clean `ubuntu:24.04` container
-must run `--version`, `--check-settings` and `--check-content` against an
-installed copy. CMake's install rules strip the build-tree RPATH, which the
-same inspection confirms.
+- Alternative — `logrotate` with `copytruncate`: zeroes historical files that
+  match the glob.
+- Alternative — `logrotate` without `copytruncate`: leaves the running process
+  writing into a renamed file and creates an empty replacement per day.
 
-- Alternative — bundle vcpkg's libpq and its OpenSSL/zlib/zstd/lz4 closure with
-  `$ORIGIN` RPATH: heavier, and the crypto/zstd versions would then be ours to
-  patch.
-- Alternative — static triplet: fights the existing "consistent runtime
-  linkage" contract and grows the binary considerably.
+### No external runtime library; the closure is gated in CI
+
+The vcpkg `x64-linux` triplet resolves `libpq` (and its OpenSSL dependency) as
+static archives, so the packaged servers need only the C++ runtime and libc:
+`readelf -d` on a Release build reports `libstdc++.so.6`, `libm.so.6`,
+`libgcc_s.so.1` and `libc.so.6`, and no `RPATH`/`RUNPATH`. The archive therefore
+ships no shared library and the deployment documentation names no database
+client package.
+
+The release job gates on exactly that: an allowlist for the `NEEDED` entries and
+a rejection of any `RPATH`/`RUNPATH`. A future dependency that switches to a
+shared library fails the job instead of producing an archive that cannot start
+on a clean host.
+
+- Alternative — bundle vcpkg's libraries with an `$ORIGIN` RPATH: unnecessary
+  today and would make crypto/zstd patching our responsibility.
+- Alternative — document a system `libpq5` prerequisite (the original plan):
+  wrong after checking the actual link line, which uses `libpq.a`.
 
 ## Risks / Trade-offs
 
-- [System libpq version differs from the vcpkg-built one] → libpq's client ABI
-  is stable and the archive pins the soname via the `readelf` gate plus the
-  clean-container smoke run; the documented packages are the tested ones.
+- [A dependency starts linking shared] → the release job's `NEEDED` allowlist
+  and the clean-container smoke run fail before an unusable archive is
+  published.
 - [`copytruncate` loses lines written during rotation] → daily rotation,
   compression and 14-file retention keep the window small; the alternative is
   a server-side reopen hook that does not exist.

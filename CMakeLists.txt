@@ -834,6 +834,21 @@ if(BUILD_TESTING)
       TIMEOUT 120
       SKIP_RETURN_CODE 77
     )
+
+    # Release payload: unpacks the packaged archive, installs it with install.sh
+    # and runs both servers from the installed tree. The archive is produced by
+    # `cpack`, so the test skips when it has not been built.
+    add_test(
+      NAME release-payload-smoke
+      COMMAND ${W2PP_BASH} "${CMAKE_SOURCE_DIR}/tests/integration/release_payload_smoke.sh"
+              --archive "${CMAKE_BINARY_DIR}/w2pp-${PROJECT_VERSION}-${W2PP_TARGET_ARCH}.tar.gz"
+              --source-dir "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(release-payload-smoke PROPERTIES
+      LABELS integration
+      TIMEOUT 300
+      SKIP_RETURN_CODE 77
+    )
   endif()
 
   # Every binary reports the same version the release archive and the packaged

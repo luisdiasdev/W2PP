@@ -137,6 +137,8 @@ Both executables are console applications. They open no window, need no desktop 
 
 No preset deploys into a release tree by default; the builds run from `build/windows-x64-<config>/<Config>` and `build/linux-x64-<config>` unless the build is configured with an explicit `-DW2PP_RELEASE_ROOT=<path>`.
 
+Every binary answers `--version` with the project version, and the Linux x86_64 Release configuration also produces a versioned deploy archive (`w2pp-<version>-linux-x64.tar.gz`): configure with `cmake --preset linux-x64-release`, build, then run `cpack` in the build directory. Release archives are published on `v<version>` tags. See [docs/deployment-linux.md](docs/deployment-linux.md) for installing it as systemd services, including the service units, log retention and upgrade/rollback procedure.
+
 Both servers read one `settings.toml` from the executable directory. Start from the repository template `settings.sample.toml`, copy it there as `settings.toml`, and validate it with `dbsrv --check-settings` / `tmsrv --check-settings`.
 
 Ports are unchanged: TMSrv listens on game port `8281`, DBSrv on game-server `7514` and NP admin `8895`, the TMSrv -> DBSrv link uses `7514`, and the optional billing link uses `[tmsrv.billing]` in `settings.toml`.
@@ -161,6 +163,8 @@ Console commands are read only when stdin is a terminal; set `W2PP_FORCE_CONSOLE
 | --- | --- |
 | TMSrv | `saveall`, `reboot`, `readguild`, `readguildname`, `readgameconfig`, `reloadmob`, `status`, `quit` |
 | DBSrv | `readmobbase`, `status`, `quit` |
+
+On a deployed host, see [docs/deployment-linux.md](docs/deployment-linux.md#console-commands-while-the-service-runs) for sending these commands to a service-managed process through a FIFO.
 
 `quit`, `Ctrl+C`, `SIGINT` and `SIGTERM` share one graceful shutdown path: listeners stop, links close, pending data is flushed/closed, logs are flushed and the process exits successfully.
 
