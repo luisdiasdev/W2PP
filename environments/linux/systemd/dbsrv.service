@@ -45,6 +45,10 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
+# Created files (logs, runtime.toml) stay group-readable only, not world-readable.
+UMask=0027
+RestrictSUIDSGID=yes
+LockPersonality=yes
 ReadWritePaths=@W2PP_ROOT@/DBSRV/run
 
 [Install]

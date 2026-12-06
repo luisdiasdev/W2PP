@@ -16,6 +16,9 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+UMask=0027
+RestrictSUIDSGID=yes
+LockPersonality=yes
 # Only the runtime root is writable: the script compresses and deletes log
 # files there.
 ReadWritePaths=@W2PP_ROOT@
