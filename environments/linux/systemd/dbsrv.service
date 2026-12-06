@@ -6,7 +6,6 @@
 
 [Unit]
 Description=W2PP DB server
-Documentation=file:@W2PP_ROOT@/DBSRV/run/settings.toml
 After=network-online.target
 Wants=network-online.target
 # A misconfiguration fails the preflight below; stop retrying instead of
