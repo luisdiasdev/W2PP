@@ -24,6 +24,7 @@ set -eu
 root=/opt/w2pp
 user=w2pp
 unit_dir=/etc/systemd/system
+env_dir=/etc/w2pp
 payload=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 dry_run=no
 
@@ -36,6 +37,7 @@ usage: install.sh [options]
   --payload <dir>    unpacked release payload (default: this script's directory)
   --user <name>      service account (default: w2pp)
   --unit-dir <dir>   unit install directory (default: /etc/systemd/system)
+  --env-dir <dir>    service environment directory (default: /etc/w2pp)
   --dry-run          print the operations without changing anything
   --help             show this text
 EOF
@@ -47,6 +49,7 @@ while [ $# -gt 0 ]; do
 		--payload) payload=$2; shift 2 ;;
 		--user) user=$2; shift 2 ;;
 		--unit-dir) unit_dir=$2; shift 2 ;;
+		--env-dir) env_dir=$2; shift 2 ;;
 		--dry-run) dry_run=yes; shift ;;
 		--help | -h) usage; exit 0 ;;
 		*) echo "install.sh: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
@@ -125,12 +128,15 @@ for unit in "$payload"/systemd/*.service "$payload"/systemd/*.timer; do
 done
 
 if [ -f "$payload/systemd/dbsrv.env.example" ]; then
-	run mkdir -p /etc/w2pp
-	run install -m 0640 "$payload/systemd/dbsrv.env.example" \
-		/etc/w2pp/dbsrv.env.example
+	if run mkdir -p "$env_dir"; then
+		run install -m 0640 "$payload/systemd/dbsrv.env.example" \
+			"$env_dir/dbsrv.env.example"
+	else
+		echo "install.sh: could not create '$env_dir'; install the environment example by hand" >&2
+	fi
 	# Never overwrite an existing credential file.
-	if [ ! -f /etc/w2pp/dbsrv.env ]; then
-		echo "next: write /etc/w2pp/dbsrv.env (mode 0600 root:$user) with W2PP_PG_PASSWORD"
+	if [ ! -f "$env_dir/dbsrv.env" ]; then
+		echo "next: write $env_dir/dbsrv.env (mode 0600 root:$user) with W2PP_PG_PASSWORD"
 	fi
 fi
 
