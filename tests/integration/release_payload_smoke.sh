@@ -201,10 +201,13 @@ mkfifo "$CONSOLE_FIFO" || fail "mkfifo"
 (cd "$RUNTIME/TMSRV/run" && W2PP_FORCE_CONSOLE=1 exec "$RUNTIME/TMSRV/run/tmsrv") \
 	< "$CONSOLE_FIFO" > "$ROOT/tmsrv-console.log" 2>&1 &
 TMSRV_PID=$!
+
+# Open the write end before waiting for the listener: the child blocks opening
+# the FIFO for reading until a writer appears.
+exec 3> "$CONSOLE_FIFO"
 wait_for_port 8281 20 || fail "TMSrv did not listen on 8281"
 pass "TMSrv starts from the installed run directory"
 
-exec 3> "$CONSOLE_FIFO"
 printf 'reloadmob\n' >&3
 
 reload_deadline=$((SECONDS + 15))
