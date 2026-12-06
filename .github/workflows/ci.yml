@@ -223,20 +223,8 @@ jobs:
       - name: Check the tag matches the packaged version
         shell: bash
         run: |
-          set -euo pipefail
-
-          version="$(sed -n 's/.*#define W2PP_VERSION "\(.*\)"/\1/p' \
-            build/linux-x64-release/generated/Version.h)"
-          if [ -z "$version" ]; then
-            echo "::error::cannot read the project version from the generated header"
-            exit 1
-          fi
-
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$version" != "$tag" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match the project version $version (CMakeLists.txt project(VERSION ...))"
-            exit 1
-          fi
+          sh tests/tools/check_release_tag.sh \
+            "$GITHUB_REF_NAME" build/linux-x64-release/generated/Version.h
 
       - name: Verify the runtime dependency closure
         shell: bash
