@@ -193,10 +193,42 @@ DBSRV_PID=$!
 wait_for_port 7514 20 || fail "DBSrv did not listen on 7514"
 pass "DBSrv starts from the installed run directory with the environment file"
 
-(cd "$RUNTIME/TMSRV/run" && exec "$RUNTIME/TMSRV/run/tmsrv") > "$ROOT/tmsrv.log" 2>&1 &
+# First run: the console FIFO the runbook documents. A reload command must be
+# applied while the service runs, and quit must exit cleanly.
+CONSOLE_FIFO="$ROOT/tmsrv.fifo"
+mkfifo "$CONSOLE_FIFO" || fail "mkfifo"
+
+(cd "$RUNTIME/TMSRV/run" && W2PP_FORCE_CONSOLE=1 exec "$RUNTIME/TMSRV/run/tmsrv") \
+	< "$CONSOLE_FIFO" > "$ROOT/tmsrv-console.log" 2>&1 &
 TMSRV_PID=$!
 wait_for_port 8281 20 || fail "TMSrv did not listen on 8281"
 pass "TMSrv starts from the installed run directory"
+
+exec 3> "$CONSOLE_FIFO"
+printf 'reloadmob\n' >&3
+
+reload_deadline=$((SECONDS + 15))
+while [ "$SECONDS" -lt "$reload_deadline" ]; do
+	grep -q "npc generator reloaded" "$ROOT/tmsrv-console.log" 2>/dev/null && break
+	sleep 0.2
+done
+grep -q "npc generator reloaded" "$ROOT/tmsrv-console.log" ||
+	fail "the reloadmob command through the console FIFO was not applied"
+pass "console FIFO applies reloadmob while the server runs"
+
+printf 'quit\n' >&3
+exec 3>&-
+wait_for_exit "$TMSRV_PID" 30
+quit_status=$?
+TMSRV_PID=""
+[ "$quit_status" -eq 0 ] || fail "TMSrv exited with status $quit_status after quit"
+pass "TMSrv exits 0 after the console quit command"
+
+# Second run: SIGTERM must take the same graceful path as quit, which is what
+# systemd sends on `systemctl stop`.
+(cd "$RUNTIME/TMSRV/run" && exec "$RUNTIME/TMSRV/run/tmsrv") > "$ROOT/tmsrv.log" 2>&1 &
+TMSRV_PID=$!
+wait_for_port 8281 20 || fail "TMSrv did not listen on 8281 for the SIGTERM run"
 
 kill -TERM "$TMSRV_PID" 2>/dev/null || fail "cannot send SIGTERM to TMSrv"
 wait_for_exit "$TMSRV_PID" 30
