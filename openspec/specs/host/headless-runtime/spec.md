@@ -102,11 +102,10 @@ The runtime SHALL provide a status snapshot equivalent to the former painted win
 
 ### Requirement: POSIX terminal and signal integration
 
-On Linux i386 and Linux x86_64 the runtime SHALL detect whether stdin is a
-terminal, start the console reader only for a TTY or when the force-console
-option is set, and route SIGINT and SIGTERM through the same graceful shutdown
-path as the console quit command. It SHALL not require a Windows console or
-desktop session.
+On Linux x86_64 the runtime SHALL detect whether stdin is a terminal, start the
+console reader only for a TTY or when the force-console option is set, and route
+SIGINT and SIGTERM through the same graceful shutdown path as the console quit
+command. It SHALL not require a Windows console or desktop session.
 
 #### Scenario: Interactive console on Linux
 
@@ -135,5 +134,5 @@ desktop session.
 
 #### Scenario: Windows console unchanged
 
-- **WHEN** a Windows x86 or Windows x64 server runs with an interactive console
+- **WHEN** a Windows x64 server runs with an interactive console
 - **THEN** it uses the existing console and signal behavior without requiring the POSIX detection path

@@ -8,15 +8,15 @@ Keeps every supported build host and configuration continuously verified by host
 
 ### Requirement: Supported matrix validation
 
-Hosted CI SHALL validate the full supported build matrix: Windows x86, Windows
-x64, Linux i386 and Linux x86_64, each in Debug and Release, using the
-project's documented CMake presets. Every combination SHALL run as its own job
-so one failing host or configuration does not hide the result of another.
+Hosted CI SHALL validate the full supported build matrix: Windows x64 and Linux
+x86_64, each in Debug and Release, using the project's documented CMake
+presets. Every combination SHALL run as its own job so one failing host or
+configuration does not hide the result of another.
 
 #### Scenario: Pull request runs every combination
 
 - **WHEN** a pull request is opened or updated
-- **THEN** a Windows x86 Debug job, a Windows x86 Release job, a Windows x64 Debug job, a Windows x64 Release job, a Linux i386 Debug job, a Linux i386 Release job, a Linux x86_64 Debug job and a Linux x86_64 Release job each configure, build and run their tests
+- **THEN** a Windows x64 Debug job, a Windows x64 Release job, a Linux x86_64 Debug job and a Linux x86_64 Release job each configure, build and run their tests
 
 #### Scenario: One configuration fails
 
@@ -26,12 +26,17 @@ so one failing host or configuration does not hide the result of another.
 #### Scenario: Default branch is validated
 
 - **WHEN** a commit is pushed to the default branch
-- **THEN** the same eight combinations are validated
+- **THEN** the same four combinations are validated
 
 #### Scenario: Manual validation
 
 - **WHEN** a maintainer triggers the workflow manually
-- **THEN** the same eight combinations are validated and reported
+- **THEN** the same four combinations are validated and reported
+
+#### Scenario: No 32-bit job exists
+
+- **WHEN** the workflow matrix is inspected
+- **THEN** it contains no Windows x86 or Linux i386 job, preset or triplet
 
 ### Requirement: Pinned dependency resolution
 
@@ -47,8 +52,8 @@ CI SHALL NOT rely on machine-global dependency installs or floating versions.
 
 #### Scenario: Triplet selection
 
-- **WHEN** the Windows x86, Windows x64, Linux i386 and Linux x86_64 jobs configure
-- **THEN** dependencies are built for the `x86-windows`, `x64-windows`, `x86-linux` and `x64-linux` triplets respectively, and the project targets match the selected architecture
+- **WHEN** the Windows x64 and Linux x86_64 jobs configure
+- **THEN** dependencies are built for the `x64-windows` and `x64-linux` triplets respectively, and the project targets match the selected architecture
 
 #### Scenario: Manifest change
 
@@ -81,12 +86,17 @@ Each job SHALL run the CTest suite with the integration label excluded and SHALL
 
 ### Requirement: PostgreSQL integration gate
 
-Hosted CI SHALL run the PostgreSQL-labelled test suite on the Linux i386 Debug job for every pull request, default-branch push and manual run. The suite SHALL use the repository's Compose test stack and pinned PostgreSQL image, SHALL need no external database or repository secret, and SHALL fail the job when any selected test fails. The existing non-integration gate SHALL remain in place for every matrix job.
+Hosted CI SHALL run the PostgreSQL-labelled test suite on the Linux x86_64
+Debug job for every pull request, default-branch push and manual run. The suite
+SHALL use the repository's Compose test stack and pinned PostgreSQL image,
+SHALL need no external database or repository secret, and SHALL fail the job
+when any selected test fails. The existing non-integration gate SHALL remain in
+place for every matrix job.
 
 #### Scenario: Pull request runs the DB suite
 
 - **WHEN** a pull request is opened or updated
-- **THEN** the Linux i386 Debug job builds, runs the non-integration suite and then runs `ctest -L db`
+- **THEN** the Linux x86_64 Debug job builds, runs the non-integration suite and then runs `ctest -L db`
 
 #### Scenario: DB test failure fails the job
 
@@ -110,24 +120,6 @@ Hosted CI SHALL run the PostgreSQL-labelled test suite on the Linux i386 Debug j
 
 - **WHEN** a pull request from a fork runs the workflow
 - **THEN** the DB step uses only the local Compose stack and requires no secrets or repository write access
-
-### Requirement: Linux 32-bit prerequisites
-
-The Linux i386 jobs SHALL install the 32-bit multilib C and C++ runtime and
-development packages before configuring, and SHALL surface the project's
-existing configure diagnostic when the toolchain cannot produce a 32-bit binary
-with 64-bit `time_t`.
-
-#### Scenario: Clean Linux runner
-
-- **GIVEN** a fresh Linux runner without 32-bit development headers
-- **WHEN** a Linux i386 job prepares the environment
-- **THEN** the multilib packages are installed and the i386 configure completes
-
-#### Scenario: Missing multilib support
-
-- **WHEN** the 32-bit toolchain is unavailable despite the setup step
-- **THEN** configure fails with the documented message naming the required multilib packages and 64-bit `time_t` requirement
 
 ### Requirement: Hermetic and reusable runs
 
@@ -185,8 +177,8 @@ The CI documentation SHALL name the PostgreSQL step, the `db` label and the loca
 
 Windows x64 jobs SHALL use the runner's Visual Studio 2022 x64 toolchain and the
 `x64-windows` vcpkg triplet. They SHALL NOT require additional system packages
-and SHALL run the same non-integration test gate as the Windows x86 jobs,
-including the PowerShell integration harnesses.
+and SHALL run the non-integration test gate, including the PowerShell
+integration harnesses.
 
 #### Scenario: Clean Windows x64 runner
 
@@ -196,7 +188,7 @@ including the PowerShell integration harnesses.
 
 #### Scenario: Windows x64 configure and test
 
-- **WHEN** the `x64-debug` and `x64-release` jobs run
+- **WHEN** the `windows-x64-debug` and `windows-x64-release` jobs run
 - **THEN** each configures with `x64-windows`, builds every target and runs the non-integration CTest gate
 
 #### Scenario: Windows x64 harnesses
@@ -207,15 +199,15 @@ including the PowerShell integration harnesses.
 ### Requirement: Linux x86_64 job prerequisites
 
 Linux x86_64 jobs SHALL use the runner's native x86_64 compiler and Ninja, and
-SHALL NOT require the i386 multilib packages. They SHALL configure with the
-`x64-linux` triplet and run the same non-integration test gate as the other
-Linux jobs.
+SHALL NOT require 32-bit multilib packages or a `-m32` capability probe. They
+SHALL configure with the `x64-linux` triplet and run the non-integration test
+gate.
 
 #### Scenario: Clean Linux x86_64 runner
 
 - **GIVEN** a Linux x86_64 runner with the native compiler and CMake
-- **WHEN** an x64 job prepares the environment
-- **THEN** Ninja is available and no 32-bit multilib package is required
+- **WHEN** a Linux x86_64 job prepares the environment
+- **THEN** Ninja is installed and no 32-bit multilib package or compiler probe is required
 
 #### Scenario: Linux x86_64 configure and test
 
@@ -224,5 +216,5 @@ Linux jobs.
 
 #### Scenario: Architecture-specific cache
 
-- **WHEN** the x86 and x64 Linux jobs restore the vcpkg archive cache
-- **THEN** each job uses an entry keyed by its own triplet and does not reuse binaries built for the other architecture
+- **WHEN** the dependency archive cache is restored by the Linux x86_64 and Windows x64 jobs
+- **THEN** each job uses an entry keyed by its own triplet and does not reuse binaries built for another platform

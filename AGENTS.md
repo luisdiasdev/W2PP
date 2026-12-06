@@ -296,11 +296,11 @@ Rules that matter:
 - Keep behavior docs (`docs/`) and capability specs consistent. If code and a
   spec disagree, stop and ask which is authoritative.
 
-**Known repo state:** the active change is `drop-x86-build-targets`, which
-removed Windows x86 (Win32) and Linux i386. Once archived it lives under
-`openspec/changes/archive/`. The `x64-port` change (formerly `linux-x64-port`)
-added the two 64-bit targets and is archived at
-`openspec/changes/archive/2026-12-05-x64-port/`. The two-target matrix lives in
+**Known repo state:** no change is active. `drop-x86-build-targets` removed
+Windows x86 (Win32) and Linux i386 and is archived at
+`openspec/changes/archive/2026-12-05-drop-x86-build-targets/`; the `x64-port`
+change (formerly `linux-x64-port`) added the two 64-bit targets and is archived
+at `openspec/changes/archive/2026-12-05-x64-port/`. The two-target matrix lives in
 `openspec/specs/build/cmake-vcpkg`, `openspec/specs/build/ci-validation`,
 `openspec/specs/host/headless-runtime` and
 `openspec/specs/platform/win32-free-code`.
