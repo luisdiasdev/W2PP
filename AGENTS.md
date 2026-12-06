@@ -18,21 +18,22 @@ Both servers are console applications. They open no window, require no desktop,
 change their working directory to the executable's directory and are controlled
 through console commands or `Ctrl+C`/`SIGINT`/`SIGTERM`.
 
-Supported host targets are **Windows x86 (Win32)**, **Windows x64**,
-**Linux i386 (32-bit)** and **Linux x86_64**, in Debug and Release. The legacy
-on-disk and on-wire layouts depend on the Win32 x86 ABI; the Linux i386 build
-intentionally reproduces it, and every target pins the record layout with
-fixed-width fields (see invariants).
+Supported host targets are **Windows x64** and **Linux x86_64**, in Debug and
+Release. The legacy on-disk and on-wire layouts stay pinned to the historical
+Win32 x86 ABI on both targets, with fixed-width fields and compile-time guards
+(see invariants). Windows x86 (Win32) and Linux i386 are no longer supported and
+fail configure.
 
 ## Non-negotiable invariants
 
 1. **Frozen x86 record ABI on every supported target.** The 12-byte header,
    816/536/1352/7808/840-byte records and their field offsets are pinned by
    `Code/AbiGuards.h`. Layout-sensitive fields must use fixed-width integer
-   types, never bare `long`, pointer-sized types or `long double`. Windows
-   x86/x64 and Linux x86_64 use their native alignment; the Linux i386 build
-   adds `-malign-double` and `_TIME_BITS=64` / `_FILE_OFFSET_BITS=64` to match
-   Win32 x86. Do not remove those flags or add ARM/ARM64 presets.
+   types, never bare `long`, pointer-sized types or `long double`. Both
+   supported targets use their native alignment and 64-bit `time_t`; the Linux
+   configure step asserts them, and no per-target alignment flags exist. Do not
+   add ARM/ARM64 presets, and do not reintroduce a 32-bit target: its layout
+   emulation was removed deliberately.
 2. **Frozen wire format.** The frame header is 12 bytes and the
    keyword/transform/checksum scheme is fixed by the closed-source client. See
    `Code/net/Protocol.h`, `docs/net-protocol.md` and `Code/AbiGuards.h`.
@@ -65,38 +66,37 @@ fixed-width fields (see invariants).
 ## Build and test
 
 Requirements: CMake >= 3.25, vcpkg with `VCPKG_ROOT` set, and a toolchain for
-the target (Visual Studio 2022 Win32 or x64 on Windows; native GCC/Ninja for
-Linux x86_64 or multilib GCC/Ninja for Linux i386). Always use the presets;
-they select the correct architecture, triplet and build directory.
+the target (Visual Studio 2022 x64 on Windows; native GCC/Ninja for Linux
+x86_64). Always use the presets; they select the correct architecture, triplet
+and build directory.
 
 ```powershell
-# Windows (x86-debug/x86-release or x64-debug/x64-release)
+# Windows (windows-x64-debug/windows-x64-release)
 $env:VCPKG_ROOT = "C:\dev\vcpkg"
-cmake --preset x86-debug
-cmake --build --preset x86-debug
-ctest --preset x86-debug --output-on-failure
+cmake --preset windows-x64-debug
+cmake --build --preset windows-x64-debug
+ctest --preset windows-x64-debug --output-on-failure
 ```
 
 ```bash
-# Linux (linux-x86-debug/linux-x86-release or linux-x64-debug/linux-x64-release)
+# Linux (linux-x64-debug/linux-x64-release)
 export VCPKG_ROOT="$HOME/.vcpkg"   # this host's vcpkg clone (see WSL2 note below)
-cmake --preset linux-x86-debug
-cmake --build --preset linux-x86-debug
-ctest --preset linux-x86-debug --output-on-failure
+cmake --preset linux-x64-debug
+cmake --build --preset linux-x64-debug
+ctest --preset linux-x64-debug --output-on-failure
 ```
 
-- Also verify the matching Release preset (`x86-release`, `x64-release`,
-  `linux-x86-release`, `linux-x64-release`) when changing build files,
-  ABI-sensitive code or shared behavior.
-- Binaries land in `build/x86-<config>/<Config>/` and
-  `build/x64-<config>/<Config>/` (`.exe` on Windows) and in
-  `build/linux-x86-<config>/` or `build/linux-x64-<config>/`.
-- On Windows x86 a post-build step copies the servers (and Debug PDBs) into
-  `../release/TMSRV/run` and `../release/DBSRV/run`. Disable with
-  `-DW2PP_RELEASE_ROOT=`. Windows x64 and Linux copies are opt-in, so an x64
-  build never overwrites the x86 release tree.
-- Reproduce CI with `-DW2PP_RELEASE_ROOT=` at configure time and
-  `ctest --preset <preset> -LE integration --output-on-failure`.
+- Also verify the matching Release preset (`windows-x64-release`,
+  `linux-x64-release`) when changing build files, ABI-sensitive code or shared
+  behavior.
+- Binaries land in `build/windows-x64-<config>/<Config>/` (`.exe` on Windows)
+  and in `build/linux-x64-<config>/`.
+- No preset copies into a release tree by default: the build tree is the run
+  location. The post-build copy into `<root>/TMSRV/run` and
+  `<root>/DBSRV/run` (with the Debug PDBs) runs only when the build is
+  configured with an explicit `-DW2PP_RELEASE_ROOT=<path>`.
+- Reproduce CI with `ctest --preset <preset> -LE integration
+  --output-on-failure`.
 
 Test selection:
 
@@ -114,9 +114,9 @@ DSN is provided. Do not assume the full `ctest` suite is CI-safe.
 
 ### Validating Linux targets through WSL2
 
-A WSL2 distro `Ubuntu-24.04` is available on the Windows host, so Linux i386
-(and, once it lands, Linux x86_64) builds can be validated locally instead of
-waiting for CI. Use the clone that already lives **inside** the WSL filesystem:
+A WSL2 distro `Ubuntu-24.04` is available on the Windows host, so Linux x86_64
+builds can be validated locally instead of waiting for CI. Use the clone that
+already lives **inside** the WSL filesystem:
 
 ```text
 distro : Ubuntu-24.04 (WSL2)
@@ -140,41 +140,40 @@ export VCPKG_ROOT="$HOME/.vcpkg"
 cd ~/dev/github/luisdiasdev/w2pp
 git fetch origin
 git checkout <branch>        # or `git pull --ff-only` if already on it
-cmake --preset linux-x86-debug
-cmake --build --preset linux-x86-debug
-ctest --preset linux-x86-debug -LE integration --output-on-failure
+cmake --preset linux-x64-debug
+cmake --build --preset linux-x64-debug
+ctest --preset linux-x64-debug -LE integration --output-on-failure
 ```
 
 Or as a single non-interactive call from Windows (single quotes so PowerShell
 leaves `$HOME` to bash):
 
 ```powershell
-wsl -d Ubuntu-24.04 -- bash -lc 'export VCPKG_ROOT="$HOME/.vcpkg" && cd ~/dev/github/luisdiasdev/w2pp && git fetch origin && git checkout <branch> && cmake --preset linux-x86-debug && cmake --build --preset linux-x86-debug && ctest --preset linux-x86-debug -LE integration --output-on-failure && cmake --preset linux-x64-debug && cmake --build --preset linux-x64-debug && ctest --preset linux-x64-debug -LE integration --output-on-failure'
+wsl -d Ubuntu-24.04 -- bash -lc 'export VCPKG_ROOT="$HOME/.vcpkg" && cd ~/dev/github/luisdiasdev/w2pp && git fetch origin && git checkout <branch> && cmake --preset linux-x64-debug && cmake --build --preset linux-x64-debug && ctest --preset linux-x64-debug -LE integration --output-on-failure && cmake --preset linux-x64-release && cmake --build --preset linux-x64-release && ctest --preset linux-x64-release -LE integration --output-on-failure'
 ```
 
-- The distro already has the CI prerequisites: CMake 3.28, Ninja, GCC 13 with a
-  working `-m32` (meaning `gcc-multilib g++-multilib libc6-dev-i386`). If it is
-  ever recreated, install them with the same package list the Linux CI jobs use
-  in `.github/workflows/ci.yml`.
-- The `linux-x86-*` presets (i386, `x86-linux` + community overlay) remain the
-  local gate for the 32-bit target, and `linux-x64-*` (`x64-linux`, native
-  compiler) is the local gate for Linux x86_64 work. Run both when a change
-  touches the build files, `Code/AbiGuards.h`, record codecs or any
-  pointer-width-sensitive code.
+- The distro already has the CI prerequisites: CMake 3.28, Ninja and GCC 13.
+  If it is ever recreated, install them with the same package list the Linux CI
+  jobs use in `.github/workflows/ci.yml` (only `ninja-build` is needed beyond
+  the base toolchain).
+- The `linux-x64-*` presets (`x64-linux`, native compiler) are the local gate
+  for Linux x86_64 work. Run both Debug and Release when a change touches the
+  build files, `Code/AbiGuards.h`, record codecs or any pointer-width-sensitive
+  code.
 - Docker Compose is reachable from WSL (Rancher Desktop), so `ctest --preset
-  linux-x86-debug -L db` and `ctest --preset linux-x64-debug -L db` work there
-  too; both use the same host port `55432` as on Windows, so do not run them at
-  the same time. Without Docker, configure with `-DW2PP_DB_TESTS=OFF`.
-- Reproduce the Linux CI job exactly: configure with `-DW2PP_RELEASE_ROOT=` so no
-  release tree is touched, and keep `-LE integration` for the fast loop.
+  linux-x64-debug -L db` works there too; it uses the same host port `55432` as
+  on Windows, so do not run it at the same time. Without Docker, configure with
+  `-DW2PP_DB_TESTS=OFF`.
+- Reproduce the Linux CI job exactly: keep `-LE integration` for the fast loop
+  (no release tree is populated unless `-DW2PP_RELEASE_ROOT` is set).
 - Servers read commands from a terminal only; under WSL use
   `W2PP_FORCE_CONSOLE=1` when piping input (`settings.sample.toml` copied to
   `settings.toml` next to the binary as usual).
 - Do not create commits in the WSL clone that you then have to hand-carry back —
   treat it as a throwaway validation mirror and re-sync from `origin`. A dirty
   tree there will also block `git checkout <branch>`.
-- WSL is an addition, never a replacement: the Windows x86 (and x64) presets
-  still have to pass on the host before a change is done.
+- WSL is an addition, never a replacement: the Windows x64 presets still have
+  to pass on the host before a change is done.
 
 ## Run locally
 
@@ -297,23 +296,24 @@ Rules that matter:
 - Keep behavior docs (`docs/`) and capability specs consistent. If code and a
   spec disagree, stop and ask which is authoritative.
 
-**Known repo state:** no change is active. The `x64-port` change (formerly
-`linux-x64-port`) added Windows x64 and Linux x86_64 while keeping Windows x86
-and Linux i386, and is archived at
-`openspec/changes/archive/2026-12-05-x64-port/`. The four-target matrix now
-lives in `openspec/specs/build/cmake-vcpkg`, `openspec/specs/build/ci-validation`,
+**Known repo state:** no change is active. `drop-x86-build-targets` removed
+Windows x86 (Win32) and Linux i386 and is archived at
+`openspec/changes/archive/2026-12-05-drop-x86-build-targets/`; the `x64-port`
+change (formerly `linux-x64-port`) added the two 64-bit targets and is archived
+at `openspec/changes/archive/2026-12-05-x64-port/`. The two-target matrix lives in
+`openspec/specs/build/cmake-vcpkg`, `openspec/specs/build/ci-validation`,
 `openspec/specs/host/headless-runtime` and
 `openspec/specs/platform/win32-free-code`.
 
 ## Definition of done for a change
 
 1. Code builds in the affected Debug configuration; build-system or ABI changes
-   also build Release on every target the change affects (Windows x86/x64,
-   Linux i386/x86_64 for ABI or build changes). Windows x86/x64 run on the host;
-   the Linux targets go through the WSL2 clone described above.
+   also build Release on every target the change affects (Windows x64 and Linux
+   x86_64 for ABI or build changes). Windows x64 runs on the host; the Linux
+   target goes through the WSL2 clone described above.
 2. Focused tests pass, then the non-integration suite; affected integration/DB
    tests pass or are explicitly reported as skipped.
-3. `Code/AbiGuards.h` still compiles on all four targets; wire/on-disk bytes and
+3. `Code/AbiGuards.h` still compiles on both targets; wire/on-disk bytes and
    sizes are unchanged unless the change explicitly says otherwise.
 4. No new Win32/MSVC usage outside `Code/platform/`; no Boost; toml++ stays
    header-only; no removed legacy surface returns.
@@ -329,12 +329,20 @@ lives in `openspec/specs/build/cmake-vcpkg`, `openspec/specs/build/ci-validation
 - `.opencode/agents/` and `.opencode/commands/` provide architecture reports,
   ADRs, C4/Mermaid diagrams and dependency audits. Their output goes under
   `docs/reports/`; do not hand-edit generated reports.
-- CI lives in `.github/workflows/ci.yml` and runs the eight-job matrix
-  (Windows x86/x64 and Linux i386/x86_64, each Debug and Release) with
-  `fail-fast: false`; the Linux i386 jobs install multilib and the Linux i386
-  Debug job owns the PostgreSQL suite. Docs/OpenSpec-only changes
-  intentionally skip the build matrix. Run the same configure/build/test
-  commands locally before changing the workflow.
+- **GitHub access goes through the MCP server, never the `gh` CLI.** Use the
+  `mcp__github` tools (via code mode) for repositories, files, issues, pull
+  requests, reviews and CI status: `create_pull_request`, `pull_request_read`,
+  `update_pull_request`, `add_issue_comment`, and so on. The `gh` CLI is not
+  installed on the supported hosts and must not be installed, scripted or
+  assumed; do not write docs, workflows or automation that depend on it. If a
+  GitHub operation has no MCP tool (for example `workflow_dispatch`), say so and
+  use an equivalent signal such as the pull-request run, rather than falling
+  back to `gh`.
+- CI lives in `.github/workflows/ci.yml` and runs the four-job matrix
+  (Windows x64 and Linux x86_64, each Debug and Release) with
+  `fail-fast: false`; the Linux x86_64 Debug job owns the PostgreSQL suite.
+  Docs/OpenSpec-only changes intentionally skip the build matrix. Run the same
+  configure/build/test commands locally before changing the workflow.
 - Commit messages follow Conventional Commits with an area scope, e.g.
   `feat(storage): ...`, `fix(content): ...`, `docs(openspec): ...`,
   `ci: ...`, `chore: ...`.

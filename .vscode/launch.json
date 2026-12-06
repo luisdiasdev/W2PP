@@ -1,10 +1,13 @@
 {
-  // Debugs the server executables that the x86-debug build copies into the
-  // legacy release tree (see W2PP_RELEASE_ROOT in CMakeLists.txt, by default
-  // ../release). The processes set their own working directory to the folder
-  // that contains the executable, so `cwd` only matters for the very first
-  // file lookups. The console is the integrated terminal because both servers
-  // read operator commands (`status`, `quit`, ...) from stdin.
+  // Debugs the server executables that a build copies into a release tree.
+  // W2PP_RELEASE_ROOT is empty by default, so configure the Windows preset with
+  // an explicit -DW2PP_RELEASE_ROOT=<path> (for example ../release) to populate
+  // the tree these configurations run. Without it, start the servers from
+  // build/windows-x64-<config>/<Config>. The processes set their own working
+  // directory to the folder that contains the executable, so `cwd` only matters
+  // for the very first file lookups. The console is the integrated terminal
+  // because both servers read operator commands (`status`, `quit`, ...) from
+  // stdin.
   "version": "0.2.0",
   "configurations": [
     {
@@ -17,7 +20,7 @@
       "stopAtEntry": false,
       // Symbols are looked up next to the executable first, then in the build
       // outputs for the case where only the .exe was refreshed.
-      "symbolSearchPath": "${workspaceFolder}/../release/DBSRV/run;${workspaceFolder}/build/x86-debug/Debug;${workspaceFolder}/build/x86-release/Release"
+      "symbolSearchPath": "${workspaceFolder}/../release/DBSRV/run;${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
     },
     {
       "name": "TMSrv (release tree)",
@@ -27,7 +30,7 @@
       "cwd": "${workspaceFolder}/../release/TMSRV/run",
       "console": "integratedTerminal",
       "stopAtEntry": false,
-      "symbolSearchPath": "${workspaceFolder}/../release/TMSRV/run;${workspaceFolder}/build/x86-debug/Debug;${workspaceFolder}/build/x86-release/Release"
+      "symbolSearchPath": "${workspaceFolder}/../release/TMSRV/run;${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
     },
     {
       // Same binaries, but started by hand (or by another tool) from the
@@ -37,14 +40,14 @@
       "type": "cppvsdbg",
       "request": "attach",
       "processName": "dbsrv.exe",
-      "symbolSearchPath": "${workspaceFolder}/../release/DBSRV/run;${workspaceFolder}/build/x86-debug/Debug;${workspaceFolder}/build/x86-release/Release"
+      "symbolSearchPath": "${workspaceFolder}/../release/DBSRV/run;${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
     },
     {
       "name": "Attach to TMSrv",
       "type": "cppvsdbg",
       "request": "attach",
       "processName": "tmsrv.exe",
-      "symbolSearchPath": "${workspaceFolder}/../release/TMSRV/run;${workspaceFolder}/build/x86-debug/Debug;${workspaceFolder}/build/x86-release/Release"
+      "symbolSearchPath": "${workspaceFolder}/../release/TMSRV/run;${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
     }
   ],
   "compounds": [

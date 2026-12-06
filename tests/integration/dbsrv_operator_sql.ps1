@@ -18,7 +18,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if ($ExeDir -eq "") { $ExeDir = Join-Path $PSScriptRoot "..\..\build\x86-debug\Debug" }
+if ($ExeDir -eq "") { $ExeDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
 
 $ExeDir = (Resolve-Path $ExeDir).Path
 

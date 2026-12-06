@@ -150,10 +150,11 @@ Runtime log, day-log, chat-log, item-log and dump paths SHALL use platform-neutr
 ### Requirement: Pointer-width portability
 
 Project sources SHALL NOT convert pointers to 32-bit integers or use pointer
-size as an object size on any supported target. The Windows x64 and Linux
-x86_64 builds SHALL compile without pointer-truncation diagnostics and without
-GCC `-fpermissive`, and the platform-dependency check SHALL fail when a
-pointer-to-int cast is reintroduced.
+size as an object size. Both supported targets are 64-bit, so such a cast
+truncates on every build; the Windows x64 and Linux x86_64 compilations SHALL
+remain free of pointer-truncation diagnostics and of GCC `-fpermissive`, and
+the platform-dependency check SHALL fail when a pointer-to-int cast is
+reintroduced.
 
 #### Scenario: Pointer-to-int cast is added
 
@@ -169,6 +170,11 @@ pointer-to-int cast is reintroduced.
 
 - **WHEN** the shared sources are compiled for Linux x86_64
 - **THEN** the compiler reports no pointer-truncation error and no permissive-mode override is required
+
+#### Scenario: Pointer width on every supported target
+
+- **WHEN** a project source assumes a pointer can be stored in a 32-bit integer
+- **THEN** the assumption is rejected on both supported targets, because no build with 32-bit pointers exists any more
 
 #### Scenario: Fixed-size object copy
 

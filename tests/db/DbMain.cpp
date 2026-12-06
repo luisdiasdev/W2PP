@@ -1,12 +1,11 @@
 /*
  * Entry point for the PostgreSQL integration tests.
  *
- * This file is compiled without the project's Win32-ABI layout flags on Linux
- * (see CMakeLists.txt): Catch2's Session/ConfigData carry `double` members, and
- * vcpkg builds Catch2 with the platform default alignment. Constructing the
- * session in a translation unit compiled with `-malign-double` would make the
- * two layouts disagree. Keep this file free of project headers that depend on
- * the legacy ABI.
+ * Catch2's Session/ConfigData carry `double` members and vcpkg builds Catch2
+ * with the platform default alignment. Both supported targets use that same
+ * default, so the session can be constructed here directly; keeping this file
+ * free of project headers that depend on the legacy ABI preserves that option
+ * if the build ever changes alignment again.
  */
 
 #include <catch2/catch_session.hpp>

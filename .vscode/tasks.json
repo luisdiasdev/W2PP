@@ -1,99 +1,57 @@
 {
   // Plain CMake CLI tasks; they do not require the CMake Tools extension.
-  // Building x86-debug also copies the fresh executables (and their PDBs) into
-  // the release tree, which is what the launch configurations run. The x64
-  // presets leave their binaries in build/x64-<config>/<Config>; configure them
-  // with an explicit -DW2PP_RELEASE_ROOT=<path> to populate an x64 release tree.
+  // The Windows presets build x64 binaries into build/windows-x64-<config>/<Config>
+  // and only copy tmsrv.exe/dbsrv.exe (plus PDBs) into a release tree when they
+  // are configured with an explicit -DW2PP_RELEASE_ROOT=<path>.
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "cmake: configure (x86-debug)",
+      "label": "cmake: configure (windows-x64-debug)",
       "type": "shell",
       "command": "cmake",
-      "args": ["--preset", "x86-debug"],
+      "args": ["--preset", "windows-x64-debug"],
       "problemMatcher": []
     },
     {
-      "label": "cmake: configure (x86-release)",
+      "label": "cmake: configure (windows-x64-release)",
       "type": "shell",
       "command": "cmake",
-      "args": ["--preset", "x86-release"],
+      "args": ["--preset", "windows-x64-release"],
       "problemMatcher": []
     },
     {
-      "label": "cmake: configure (x64-debug)",
+      "label": "cmake: build (windows-x64-debug)",
+      "detail": "Builds the x64 servers and tests; the binaries stay in build/windows-x64-debug/Debug",
       "type": "shell",
       "command": "cmake",
-      "args": ["--preset", "x64-debug"],
-      "problemMatcher": []
-    },
-    {
-      "label": "cmake: configure (x64-release)",
-      "type": "shell",
-      "command": "cmake",
-      "args": ["--preset", "x64-release"],
-      "problemMatcher": []
-    },
-    {
-      "label": "cmake: build (x86-debug)",
-      "detail": "Builds the servers and copies tmsrv.exe/dbsrv.exe (plus PDBs) into ../release",
-      "type": "shell",
-      "command": "cmake",
-      "args": ["--build", "--preset", "x86-debug"],
+      "args": ["--build", "--preset", "windows-x64-debug"],
       "problemMatcher": "$msCompile",
-      "dependsOn": "cmake: configure (x86-debug)",
+      "dependsOn": "cmake: configure (windows-x64-debug)",
       "group": { "kind": "build", "isDefault": true }
     },
     {
-      "label": "cmake: build (x86-release)",
+      "label": "cmake: build (windows-x64-release)",
+      "detail": "Builds the x64 servers and tests; the binaries stay in build/windows-x64-release/Release",
       "type": "shell",
       "command": "cmake",
-      "args": ["--build", "--preset", "x86-release"],
+      "args": ["--build", "--preset", "windows-x64-release"],
       "problemMatcher": "$msCompile",
-      "dependsOn": "cmake: configure (x86-release)",
+      "dependsOn": "cmake: configure (windows-x64-release)",
       "group": "build"
     },
     {
-      "label": "cmake: build (x64-debug)",
-      "detail": "Builds the x64 servers and tests; the binaries stay in build/x64-debug/Debug",
-      "type": "shell",
-      "command": "cmake",
-      "args": ["--build", "--preset", "x64-debug"],
-      "problemMatcher": "$msCompile",
-      "dependsOn": "cmake: configure (x64-debug)",
-      "group": "build"
-    },
-    {
-      "label": "cmake: build (x64-release)",
-      "detail": "Builds the x64 servers and tests; the binaries stay in build/x64-release/Release",
-      "type": "shell",
-      "command": "cmake",
-      "args": ["--build", "--preset", "x64-release"],
-      "problemMatcher": "$msCompile",
-      "dependsOn": "cmake: configure (x64-release)",
-      "group": "build"
-    },
-    {
-      "label": "ctest (x86-debug)",
+      "label": "ctest (windows-x64-debug)",
       "type": "shell",
       "command": "ctest",
-      "args": ["--preset", "x86-debug", "--output-on-failure"],
+      "args": ["--preset", "windows-x64-debug", "--output-on-failure"],
       "problemMatcher": [],
       "group": "test"
     },
     {
-      "label": "ctest (x64-debug)",
+      "label": "ctest (windows-x64-release)",
       "type": "shell",
       "command": "ctest",
-      "args": ["--preset", "x64-debug", "--output-on-failure"],
-      "problemMatcher": [],
-      "group": "test"
-    },
-    {
-      "label": "ctest (x64-release)",
-      "type": "shell",
-      "command": "ctest",
-      "args": ["--preset", "x64-release", "--output-on-failure"],
+      "args": ["--preset", "windows-x64-release", "--output-on-failure"],
       "problemMatcher": [],
       "group": "test"
     }

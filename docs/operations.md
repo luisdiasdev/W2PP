@@ -7,24 +7,21 @@ session on Windows or on Linux. The listener ports are unchanged: game-server
 
 ## Supported targets and build outputs
 
-DBSrv and TMSrv build for Windows x86 (Win32), Windows x64, Linux i386 and
-Linux x86_64, in Debug and Release. The runtime tree, ports, `settings.toml`,
-content packs and record formats are identical on all four targets; only the
-directory the binaries land in differs:
+DBSrv and TMSrv build for Windows x64 and Linux x86_64, in Debug and Release.
+The runtime tree, ports, `settings.toml`, content packs and record formats are
+identical on both targets; only the directory the binaries land in differs:
 
 | Target | Presets | Executables |
 |---|---|---|
-| Windows x86 | `x86-debug`, `x86-release` | `build/x86-<config>/<Config>/tmsrv.exe`, `dbsrv.exe`; also copied to `../release/<PROJECT>/run` |
-| Windows x64 | `x64-debug`, `x64-release` | `build/x64-<config>/<Config>/tmsrv.exe`, `dbsrv.exe`; release-tree copy is opt-in |
-| Linux i386 | `linux-x86-debug`, `linux-x86-release` | `build/linux-x86-<config>/tmsrv`, `dbsrv` |
+| Windows x64 | `windows-x64-debug`, `windows-x64-release` | `build/windows-x64-<config>/<Config>/tmsrv.exe`, `dbsrv.exe` |
 | Linux x86_64 | `linux-x64-debug`, `linux-x64-release` | `build/linux-x64-<config>/tmsrv`, `dbsrv` |
 
-The x64 and Linux builds stay in the build tree unless the build is configured
-with an explicit `-DW2PP_RELEASE_ROOT=<path>`; only the Windows x86 presets
-default to the legacy `../release` tree, so an x64 build cannot overwrite the
-x86 executables and PDBs. A prepared x64 tree still needs the `../../Common`
-content and the runtime data files copied or generated before the binaries can
-run.
+No preset copies into a release tree by default: the build tree is the normal
+run location. A build configured with an explicit `-DW2PP_RELEASE_ROOT=<path>`
+additionally copies `tmsrv`/`dbsrv` (and the Debug `.pdb`) into
+`<path>/TMSRV/run` and `<path>/DBSRV/run`. A prepared release tree still needs
+the `../../Common` content and the runtime data files copied or generated
+before the binaries can run.
 
 Relative paths (`../../Common`, `./Log`, `./DayLog`) and case-sensitivity are
 the platform rules described in
@@ -746,14 +743,14 @@ DBSrv, and verifies:
 Run it through CTest:
 
 ```powershell
-ctest --preset x86-debug -R dbsrv-loopback --output-on-failure
+ctest --preset windows-x64-debug -R dbsrv-loopback --output-on-failure
 ```
 
 Or directly:
 
 ```powershell
 pwsh -NoProfile -File tests/integration/dbsrv_loopback.ps1 `
-  -ExeDir build/x86-debug/Debug `
+  -ExeDir build/windows-x64-debug/Debug `
   -CommonDir build/Common
 ```
 
@@ -927,20 +924,20 @@ real executable and verifies:
 Run it through CTest:
 
 ```powershell
-ctest --preset x86-debug -R tmsrv-smoke --output-on-failure
+ctest --preset windows-x64-debug -R tmsrv-smoke --output-on-failure
 ```
 
 Or directly:
 
 ```powershell
 pwsh -NoProfile -File tests/integration/tmsrv_smoke.ps1 `
-  -ExeDir build/x86-debug/Debug `
+  -ExeDir build/windows-x64-debug/Debug `
   -CommonDir build/Common
 ```
 
 ### POSIX smoke test
 
-On Linux i386 and Linux x86_64, `tests/integration/posix_smoke.sh` builds a
+On Linux x86_64, `tests/integration/posix_smoke.sh` builds a
 temporary runtime tree, migrating content from a throwaway copy of the legacy
 fixture with generated map sidecars (see
 `tests/fixtures/content/prepare_legacy_source.sh`). It runs `dbimport --empty`
@@ -958,16 +955,11 @@ yourself:
 ```bash
 tests/db/run_db_tests.sh -- \
   bash tests/integration/posix_smoke.sh \
-    --exe-dir build/linux-x86-debug --source-dir .
-
-# Linux x86_64 uses the same script with the x64 preset.
-tests/db/run_db_tests.sh -- \
-  bash tests/integration/posix_smoke.sh \
     --exe-dir build/linux-x64-debug --source-dir .
 ```
 
-`ctest --preset linux-x86-debug -R posix-smoke` (or the `linux-x64-*` preset)
-reports the test as skipped unless `W2PP_PG_*` is exported in the environment.
+`ctest --preset linux-x64-debug -R posix-smoke` reports the test as skipped
+unless `W2PP_PG_*` is exported in the environment.
 
 The static source check (`platform-dependency-check`) also runs on Linux and
 rejects Win32 or MSVC-only headers/functions outside `Code/platform/`.
