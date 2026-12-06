@@ -1,0 +1,38 @@
+// Generated from Code/Version.h.in by CMake and written into the build tree.
+//
+// The value comes from the project version in CMakeLists.txt, so the release
+// archive name, the generated share/w2pp-version.txt and every binary report
+// one string. Do not hard-code a version anywhere else.
+#ifndef W2PP_VERSION_H
+#define W2PP_VERSION_H
+
+#include <cstdio>
+#include <cstring>
+
+#define W2PP_VERSION "@PROJECT_VERSION@"
+
+namespace w2pp
+{
+
+inline constexpr const char *kVersion = W2PP_VERSION;
+
+// Handles the "--version" option before any configuration, content or database
+// access: prints "<program> <version>" and reports whether the option was
+// present, so a caller can return success without starting the process.
+inline bool PrintVersionIfRequested(int argc, char **argv, const char *program)
+{
+	for (int i = 1; i < argc; ++i)
+	{
+		if (argv[i] != nullptr && std::strcmp(argv[i], "--version") == 0)
+		{
+			std::printf("%s %s\n", program, kVersion);
+			return true;
+		}
+	}
+
+	return false;
+}
+
+} // namespace w2pp
+
+#endif

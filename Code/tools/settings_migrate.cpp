@@ -7,6 +7,7 @@
  */
 
 #include "../config/LegacyMigration.h"
+#include "Version.h"
 
 #include <cstdio>
 #include <string>
@@ -34,6 +35,9 @@ void PrintUsage()
 
 int main(int argc, char **argv)
 {
+	if (w2pp::PrintVersionIfRequested(argc, argv, "settings-migrate"))
+		return EXIT_SUCCESS;
+
 	config::MigrationOptions options;
 
 	for (int i = 1; i < argc; ++i)

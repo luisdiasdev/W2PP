@@ -2,6 +2,18 @@ cmake_minimum_required(VERSION 3.25)
 
 project(w2pp VERSION 1.0.0 LANGUAGES C CXX)
 
+# One version source for the binaries, the release archive name and the
+# packaged version file. The generated header lives in the build tree so the
+# source tree stays free of generated files.
+set(W2PP_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/Code/Version.h.in
+  ${W2PP_GENERATED_INCLUDE_DIR}/Version.h
+  @ONLY)
+
+add_library(w2pp_version INTERFACE)
+target_include_directories(w2pp_version INTERFACE ${W2PP_GENERATED_INCLUDE_DIR})
+
 # Supported targets: Windows x64 and Linux x86_64. The on-disk and on-wire
 # layouts are pinned to the historical Win32 x86 ABI, so the compiler target is
 # verified rather than the pointer width alone: an ARM or ARM64 toolchain would
@@ -281,7 +293,7 @@ target_include_directories(w2pp_config PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/Code
 )
 
-target_link_libraries(w2pp_config PUBLIC w2pp_toml)
+target_link_libraries(w2pp_config PUBLIC w2pp_toml w2pp_version)
 
 # One-time conversion of a legacy runtime tree into settings.toml/runtime.toml.
 add_executable(settings-migrate
@@ -751,6 +763,24 @@ if(BUILD_TESTING)
       SKIP_RETURN_CODE 77
     )
   endif()
+
+  # Every binary reports the same version the release archive and the packaged
+  # version file carry. The dots are escaped so "1.0.0" cannot match a looser
+  # string, and the program name is part of the pattern so a binary that prints
+  # the wrong name also fails.
+  string(REPLACE "." "\\." W2PP_VERSION_PATTERN "${CMAKE_PROJECT_VERSION}")
+  foreach(w2pp_version_target
+      tmsrv dbsrv content-pack dbimport settings-migrate)
+    add_test(
+      NAME version-${w2pp_version_target}
+      COMMAND $<TARGET_FILE:${w2pp_version_target}> --version
+    )
+    set_tests_properties(version-${w2pp_version_target} PROPERTIES
+      LABELS static
+      TIMEOUT 60
+      PASS_REGULAR_EXPRESSION "^${w2pp_version_target} ${W2PP_VERSION_PATTERN}"
+    )
+  endforeach()
 
   # Portable static guard: server sources must not reintroduce the legacy
   # loaders, dormant NPC export state or production debug dumps.

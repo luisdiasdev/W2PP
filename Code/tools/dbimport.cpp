@@ -17,6 +17,7 @@
 #include "../storage/LegacyImporter.h"
 #include "../storage/Schema.h"
 #include "../storage/StorageConfig.h"
+#include "Version.h"
 
 #include <cctype>
 #include <cstdio>
@@ -98,6 +99,9 @@ bool ApplyDsn(storage::StorageConfig *config, const std::string &dsn,
 
 int main(int argc, char **argv)
 {
+	if (w2pp::PrintVersionIfRequested(argc, argv, "dbimport"))
+		return EXIT_SUCCESS;
+
 	storage::ImportOptions options;
 	std::string dsn;
 	std::string settingsPath = "settings.toml";

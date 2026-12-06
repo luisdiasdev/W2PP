@@ -17,6 +17,7 @@
 #include "../net/Session.h"
 #include "../platform/Diagnostics.h"
 #include "../platform/Path.h"
+#include "Version.h"
 #include "../storage/StorageConfig.h"
 #include "../config/RuntimeSettings.h"
 #include "../config/Settings.h"
@@ -593,6 +594,9 @@ void Shutdown()
 int main(int argc, char **argv)
 {
 	platform::SetWorkingDirectoryToExecutable();
+
+	if (w2pp::PrintVersionIfRequested(argc, argv, "dbsrv"))
+		return EXIT_SUCCESS;
 
 	if (HasFlag(argc, argv, "--check-settings"))
 		return CheckSettings();
