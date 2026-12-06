@@ -1,0 +1,47 @@
+# W2PP game server (TMSrv) service template.
+#
+# The instance name identifies one game server. The default deployment enables
+# a single instance (for example `tmsrv@0-0`) whose run directory is
+# @W2PP_ROOT@/TMSRV/run, so the executable-relative ../../Common content root
+# resolves to @W2PP_ROOT@/Common. A second instance lives under another runtime
+# root and is added with a drop-in that overrides WorkingDirectory, ExecStartPre,
+# ExecStart and ReadWritePaths; see docs/deployment-linux.md.
+#
+# environments/linux/install.sh renders @W2PP_ROOT@ with the configured runtime
+# root and installs the result to /etc/systemd/system.
+
+[Unit]
+Description=W2PP game server (TMSrv) instance %i
+After=network-online.target dbsrv.service
+# Ordering without a hard requirement: restarting DBSrv must not stop the game
+# server, and TMSrv is started after DBSrv so the DB link succeeds on the first
+# attempt.
+Wants=network-online.target dbsrv.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=w2pp
+Group=w2pp
+WorkingDirectory=@W2PP_ROOT@/TMSRV/run
+# Per-instance environment (for example a billing password). Nothing here is
+# required for the default single-server deployment.
+EnvironmentFile=-/etc/w2pp/tmsrv-%i.env
+ExecStartPre=@W2PP_ROOT@/TMSRV/run/tmsrv --check-settings
+ExecStartPre=@W2PP_ROOT@/TMSRV/run/tmsrv --check-content
+ExecStart=@W2PP_ROOT@/TMSRV/run/tmsrv
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=60
+StandardInput=null
+StandardError=journal
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=@W2PP_ROOT@/TMSRV/run
+
+[Install]
+WantedBy=multi-user.target

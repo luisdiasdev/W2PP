@@ -575,6 +575,66 @@ endfunction()
 w2pp_copy_to_release(tmsrv TMSRV)
 w2pp_copy_to_release(dbsrv DBSRV)
 
+# ---------------------------------------------------------------------------
+# Install layout and release archive
+#
+# The install rules are the single description of a deployable payload: the
+# servers land under <prefix>/<SRV>/run so the executable-relative ../../Common
+# content root keeps working, the operator CLIs land in bin/, and the sample
+# settings document and the service definitions land in share/ and their own
+# directories. Nothing operator-owned is installed: no settings.toml,
+# runtime.toml, log, content pack or credential.
+#
+# The archive is Linux-only because it is the Linux x86_64 Release artifact
+# published on version tags. The rules themselves are harmless on Windows and
+# stay inert without an install or package step.
+# ---------------------------------------------------------------------------
+
+set(W2PP_INSTALL_SERVER_DIR_TMSRV "TMSRV/run")
+set(W2PP_INSTALL_SERVER_DIR_DBSRV "DBSRV/run")
+
+install(TARGETS tmsrv RUNTIME DESTINATION ${W2PP_INSTALL_SERVER_DIR_TMSRV})
+install(TARGETS dbsrv RUNTIME DESTINATION ${W2PP_INSTALL_SERVER_DIR_DBSRV})
+install(TARGETS content-pack dbimport settings-migrate RUNTIME DESTINATION bin)
+
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/settings.sample.toml
+        DESTINATION share)
+
+# One generated version file next to the sample settings, written from the same
+# project version the binaries report.
+file(WRITE "${W2PP_GENERATED_INCLUDE_DIR}/w2pp-version.txt"
+     "${PROJECT_NAME} ${PROJECT_VERSION}\n")
+install(FILES "${W2PP_GENERATED_INCLUDE_DIR}/w2pp-version.txt"
+        DESTINATION share)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Service and retention assets are packaged from their repository location,
+  # which stays the source of truth.
+  install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/environments/linux/systemd/
+          DESTINATION systemd
+          FILES_MATCHING PATTERN "*.service" PATTERN "*.timer" PATTERN "*.example")
+  install(PROGRAMS
+          ${CMAKE_CURRENT_SOURCE_DIR}/environments/linux/scripts/log-retention.sh
+          DESTINATION bin)
+  install(PROGRAMS
+          ${CMAKE_CURRENT_SOURCE_DIR}/environments/linux/install.sh
+          DESTINATION .)
+
+  set(CPACK_GENERATOR "TGZ")
+  set(CPACK_PACKAGE_NAME "w2pp")
+  set(CPACK_PACKAGE_VENDOR "W2PP")
+  set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+      "W2PP headless game and DB servers for Linux x86_64")
+  set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+  set(CPACK_PACKAGE_FILE_NAME
+      "w2pp-${PROJECT_VERSION}-${W2PP_TARGET_ARCH}")
+  # One top-level directory keeps unpacking from scattering files into the
+  # current directory and makes the unpacked tree a valid runtime root.
+  set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
+  set(CPACK_SOURCE_GENERATOR "")
+  include(CPack)
+endif()
+
 
 # ---------------------------------------------------------------------------
 # Tests

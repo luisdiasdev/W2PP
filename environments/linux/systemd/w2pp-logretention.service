@@ -1,0 +1,21 @@
+# Compresses and prunes the servers' in-tree log files once a day.
+#
+# environments/linux/install.sh renders @W2PP_ROOT@ and installs this unit next
+# to its timer.
+
+[Unit]
+Description=W2PP log retention
+Documentation=file:@W2PP_ROOT@/bin/log-retention.sh
+
+[Service]
+Type=oneshot
+ExecStart=@W2PP_ROOT@/bin/log-retention.sh @W2PP_ROOT@
+Nice=19
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# Only the runtime root is writable: the script compresses and deletes log
+# files there.
+ReadWritePaths=@W2PP_ROOT@
