@@ -2,56 +2,151 @@ cmake_minimum_required(VERSION 3.25)
 
 project(w2pp VERSION 1.0.0 LANGUAGES C CXX)
 
-# The servers are 32-bit binaries and the on-disk / on-wire layouts depend on
-# the Win32 x86 ABI. Refuse any other platform or architecture instead of
-# emitting a mismatched binary.
-if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
-  if(WIN32)
-    message(FATAL_ERROR
-      "w2pp only supports 32-bit x86 (Win32) builds on Windows. Configure with "
-      "`cmake --preset x86-debug` or `cmake --preset x86-release`.")
-  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR
-      "w2pp only supports i386 (32-bit) builds on Linux. Configure with "
-      "`cmake --preset linux-x86-debug` or `cmake --preset linux-x86-release`; "
-      "the presets select the vcpkg x86-linux triplet.")
+# Supported targets: Windows x86 (Win32), Windows x64, Linux i386 and Linux
+# x86_64. The on-disk and on-wire layouts are pinned to the Win32 x86 ABI, so
+# the compiler target is verified rather than the pointer width alone: a 32-bit
+# ARM or 64-bit ARM toolchain would otherwise pass a pointer-width-only gate and
+# silently produce records the closed-source client cannot read.
+if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  message(FATAL_ERROR
+    "w2pp supports Windows x86, Windows x64, Linux i386 and Linux x86_64 only; "
+    "${CMAKE_SYSTEM_NAME} is not supported. Configure on Windows with "
+    "`cmake --preset x86-debug`/`x86-release`/`x64-debug`/`x64-release` or on "
+    "Linux with `cmake --preset linux-x86-debug`/`linux-x86-release`/"
+    "`linux-x64-debug`/`linux-x64-release`.")
+endif()
+
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_FLAGS "${CMAKE_CXX_FLAGS}")
+set(CMAKE_REQUIRED_QUIET ON)
+
+if(WIN32)
+  # MSVC and clang-cl expose the compiler target through _M_IX86/_M_X64 (and
+  # _M_ARM/_M_ARM64 for the architectures w2pp does not support).
+  check_cxx_source_compiles([[
+    #if !defined(_M_IX86)
+    #error not a Win32 x86 target
+    #endif
+    static_assert(sizeof(void *) == 4, "Win32 x86 requires 32-bit pointers");
+    int main() { return 0; }
+  ]] W2PP_TARGET_WIN32_X86)
+
+  check_cxx_source_compiles([[
+    #if !defined(_M_X64)
+    #error not a Windows x64 target
+    #endif
+    static_assert(sizeof(void *) == 8, "Windows x64 requires 64-bit pointers");
+    int main() { return 0; }
+  ]] W2PP_TARGET_WINDOWS_X64)
+
+  if(W2PP_TARGET_WIN32_X86)
+    set(W2PP_TARGET_ARCH "win32-x86")
+  elseif(W2PP_TARGET_WINDOWS_X64)
+    set(W2PP_TARGET_ARCH "windows-x64")
   else()
+    check_cxx_source_compiles([[
+      #if !defined(_M_ARM) && !defined(_M_ARM64)
+      #error not an ARM target
+      #endif
+      int main() { return 0; }
+    ]] W2PP_TARGET_WINDOWS_ARM)
+    if(W2PP_TARGET_WINDOWS_ARM)
+      message(FATAL_ERROR
+        "w2pp does not support Windows on ARM. Configure with "
+        "`cmake --preset x86-debug`/`x64-debug` (or the matching Release "
+        "preset).")
+    endif()
     message(FATAL_ERROR
-      "w2pp only supports 32-bit x86 (i386) builds. Configure on Windows with "
-      "`cmake --preset x86-debug`/`x86-release` or on Linux with "
-      "`cmake --preset linux-x86-debug`/`linux-x86-release`.")
+      "w2pp supports Windows x86 (Win32) and Windows x64 only; this "
+      "toolchain targets an unsupported architecture. Configure with "
+      "`cmake --preset x86-debug`/`x64-debug` (or the matching Release preset).")
+  endif()
+else()
+  # Linux: GCC/Clang expose the target through __i386__/__x86_64__, and the
+  # pointer width has to agree with the detected architecture so a mixed
+  # toolchain fails instead of producing a binary with the wrong layout.
+  check_cxx_source_compiles([[
+    #if !defined(__i386__)
+    #error not an i386 target
+    #endif
+    static_assert(sizeof(void *) == 4, "Linux i386 requires 32-bit pointers");
+    int main() { return 0; }
+  ]] W2PP_TARGET_LINUX_I386)
+
+  check_cxx_source_compiles([[
+    #if !defined(__x86_64__)
+    #error not an x86_64 target
+    #endif
+    static_assert(sizeof(void *) == 8, "Linux x86_64 requires 64-bit pointers");
+    int main() { return 0; }
+  ]] W2PP_TARGET_LINUX_X86_64)
+
+  if(W2PP_TARGET_LINUX_I386)
+    set(W2PP_TARGET_ARCH "linux-i386")
+  elseif(W2PP_TARGET_LINUX_X86_64)
+    set(W2PP_TARGET_ARCH "linux-x86_64")
+  else()
+    check_cxx_source_compiles([[
+      #if !defined(__arm__) && !defined(__aarch64__)
+      #error not an ARM target
+      #endif
+      int main() { return 0; }
+    ]] W2PP_TARGET_LINUX_ARM)
+    if(W2PP_TARGET_LINUX_ARM)
+      message(FATAL_ERROR
+        "w2pp does not support Linux on ARM. Configure with "
+        "`cmake --preset linux-x86-debug` or `cmake --preset linux-x64-debug` "
+        "(or the matching Release preset).")
+    endif()
+    message(FATAL_ERROR
+      "w2pp supports Linux i386 and Linux x86_64 only; this toolchain targets "
+      "an unsupported architecture. Configure with "
+      "`cmake --preset linux-x86-debug` or `cmake --preset linux-x64-debug` "
+      "(or the matching Release preset).")
   endif()
 endif()
 
-if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  message(FATAL_ERROR
-    "w2pp targets Windows x86 and Linux i386 only; ${CMAKE_SYSTEM_NAME} is not supported.")
-endif()
+message(STATUS "w2pp target architecture: ${W2PP_TARGET_ARCH}")
 
 # Linux i386: reproduce the Win32 x86 layout instead of inheriting the i386
 # System V defaults. -malign-double aligns long long/double to 8 bytes and
 # _TIME_BITS=64 gives the persisted fields the 64-bit time_t MSVC uses. Project
-# targets only; vcpkg-built dependencies keep their platform default.
+# targets only; vcpkg-built dependencies keep their platform default. Linux
+# x86_64 already has the 8-byte alignment and 64-bit time_t, so it only gains
+# the time_t assertion.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  add_compile_options(-malign-double)
-  add_compile_definitions(_TIME_BITS=64 _FILE_OFFSET_BITS=64)
+  if(W2PP_TARGET_LINUX_I386)
+    add_compile_options(-malign-double)
+    add_compile_definitions(_TIME_BITS=64 _FILE_OFFSET_BITS=64)
 
-  include(CheckCXXSourceCompiles)
-  set(CMAKE_REQUIRED_FLAGS "${CMAKE_CXX_FLAGS}")
-  set(CMAKE_REQUIRED_DEFINITIONS -D_TIME_BITS=64 -D_FILE_OFFSET_BITS=64)
-  check_cxx_source_compiles("
-    #include <time.h>
-    static_assert(sizeof(void *) == 4, \"w2pp requires 32-bit pointers\");
-    static_assert(sizeof(time_t) == 8, \"w2pp requires a 64-bit time_t\");
-    int main() { return 0; }
-  " W2PP_LINUX_I386_ABI)
+    set(CMAKE_REQUIRED_DEFINITIONS -D_TIME_BITS=64 -D_FILE_OFFSET_BITS=64)
+    check_cxx_source_compiles("
+      #include <time.h>
+      static_assert(sizeof(void *) == 4, \"w2pp requires 32-bit pointers\");
+      static_assert(sizeof(time_t) == 8, \"w2pp requires a 64-bit time_t\");
+      int main() { return 0; }
+    " W2PP_LINUX_I386_ABI)
+    set(CMAKE_REQUIRED_DEFINITIONS)
 
-  if(NOT W2PP_LINUX_I386_ABI)
-    message(FATAL_ERROR
-      "The Linux build requires a 32-bit i386 toolchain with 64-bit time_t "
-      "(gcc-multilib/g++-multilib/libc6-dev-i386 and glibc >= 2.34). Install "
-      "the 32-bit multilib packages and reconfigure with "
-      "`cmake --preset linux-x86-debug` or `cmake --preset linux-x86-release`.")
+    if(NOT W2PP_LINUX_I386_ABI)
+      message(FATAL_ERROR
+        "The Linux i386 build requires a 32-bit i386 toolchain with 64-bit "
+        "time_t (gcc-multilib/g++-multilib/libc6-dev-i386 and glibc >= 2.34). "
+        "Install the 32-bit multilib packages and reconfigure with "
+        "`cmake --preset linux-x86-debug` or `cmake --preset linux-x86-release`.")
+    endif()
+  else()
+    check_cxx_source_compiles("
+      #include <time.h>
+      static_assert(sizeof(time_t) == 8, \"w2pp requires a 64-bit time_t\");
+      int main() { return 0; }
+    " W2PP_LINUX_X86_64_ABI)
+
+    if(NOT W2PP_LINUX_X86_64_ABI)
+      message(FATAL_ERROR
+        "The Linux x86_64 build requires a 64-bit time_t. Reconfigure with "
+        "`cmake --preset linux-x64-debug` or `cmake --preset linux-x64-release`.")
+    endif()
   endif()
 endif()
 
@@ -173,7 +268,8 @@ target_link_libraries(dbimport PRIVATE w2pp_storage w2pp_core)
 # TOML parser: header-only toml++ with the project ABI.
 #
 # The vcpkg port ships a static library built with the plain i386 System V ABI,
-# while every project target is compiled with -malign-double to match Win32 x86.
+# while every Linux i386 project target is compiled with -malign-double to match
+# Win32 x86.
 # Linking that library mixes two different layouts of toml++'s own value/table
 # types, and toml++ then misreads parsed values (for example every integer is
 # returned as 0). Use the header-only mode instead, which keeps the parser and
@@ -463,14 +559,17 @@ target_link_libraries(dbsrv PRIVATE w2pp_core w2pp_storage)
 # -DW2PP_RELEASE_ROOT=<path> (or an empty value to disable the copy).
 # ---------------------------------------------------------------------------
 
-if(WIN32)
+if(W2PP_TARGET_WIN32_X86)
   set(_w2pp_release_root_default "${CMAKE_CURRENT_SOURCE_DIR}/../release")
 else()
+  # Windows x64 would overwrite the Win32 x86 executables and PDBs in the
+  # shared release tree, so its copy is opt-in too. Pass an explicit
+  # -DW2PP_RELEASE_ROOT=<path> to populate a prepared x64 tree.
   set(_w2pp_release_root_default "")
 endif()
 
 set(W2PP_RELEASE_ROOT "${_w2pp_release_root_default}" CACHE PATH
-    "Legacy release tree that receives the built server executables (opt-in on Linux)")
+    "Legacy release tree that receives the built server executables (opt-in unless preset to the Win32 x86 tree)")
 
 function(w2pp_copy_to_release target folder)
   if(W2PP_RELEASE_ROOT)
@@ -559,13 +658,14 @@ if(BUILD_TESTING)
     tests/db/ImportTests.cpp
   )
 
-  # Catch2 is prebuilt by vcpkg with the platform default alignment, while
-  # project targets use -malign-double to reproduce the Win32 x86 layout. The
-  # Catch2 Session/ConfigData carry doubles, so the translation unit that
-  # constructs the session must use the library's layout or the two disagree
-  # and Catch2 reports spurious startup exceptions. Keep it isolated in
-  # DbMain.cpp, which includes no legacy-ABI headers.
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  # Catch2 is prebuilt by vcpkg with the platform default alignment, while the
+  # Linux i386 project targets use -malign-double to reproduce the Win32 x86
+  # layout. The Catch2 Session/ConfigData carry doubles, so the translation unit
+  # that constructs the session must use the library's layout or the two
+  # disagree and Catch2 reports spurious startup exceptions. Keep it isolated in
+  # DbMain.cpp, which includes no legacy-ABI headers. Linux x86_64 needs no
+  # override because its default alignment already matches.
+  if(W2PP_TARGET_LINUX_I386 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(tests/db/DbMain.cpp PROPERTIES
       COMPILE_OPTIONS "-mno-align-double")
   endif()

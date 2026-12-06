@@ -5,7 +5,9 @@
 # 2. Starts DBSrv and waits for its game port.
 # 3. Starts TMSrv with W2PP_FORCE_CONSOLE=1, connects to the 8281 listener,
 #    sends the init handshake, then sends "quit" through the console pipe.
-# 4. Starts TMSrv a second time and shuts it down with SIGINT.
+# 4. Repeats the run and shuts TMSrv down with SIGINT, then with SIGTERM, so
+#    both termination paths are proven to use the same graceful handler as
+#    "quit".
 #
 # Every wait is timeout-bounded and the temporary tree is removed on exit.
 
@@ -110,9 +112,13 @@ printf 'config_version = 1\n\n[[server_list.groups]]\naddress = "127.0.0.1"\ngam
 
 # Generate the content pack before any content check: the servers load the
 # migrated packs from ../../Common/content and do not fall back to the legacy
-# files.
+# files. The helper adds the 16 MiB heightmap and 1 MiB attribute map the
+# repository does not keep, because the game server requires the maps pack.
+MIGRATE_SOURCE="$ROOT/migrate-source"
+bash "$SOURCE_DIR/tests/fixtures/content/prepare_legacy_source.sh" "$MIGRATE_SOURCE" > /dev/null ||
+	fail "tests/fixtures/content/prepare_legacy_source.sh failed"
 "$EXE_DIR/content-pack" migrate \
-	--source "$SOURCE_DIR/tests/fixtures/content/legacy" \
+	--source "$MIGRATE_SOURCE" \
 	--output "$COMMON_DIR/content" > "$ROOT/content-migrate.log" 2>&1 ||
 	fail "content-pack migrate failed (see $ROOT/content-migrate.log)"
 
@@ -165,7 +171,9 @@ wait_for_exit() {
 }
 
 send_init_handshake() {
-	exec 9<>"/dev/tcp/127.0.0.1/8281" 2>/dev/null || return 1
+	# Scope the redirection to the group: a bare `exec ... 2>/dev/null` would
+	# silence the script's own stderr (and its FAIL diagnostics) permanently.
+	{ exec 9<>"/dev/tcp/127.0.0.1/8281"; } 2>/dev/null || return 1
 	printf '\x11\xf3\x11\x1f' >&9 || { exec 9>&-; return 1; }
 	# A successful open already proves the listener accepted; keep the socket
 	# briefly so the server observes the init bytes.
@@ -175,7 +183,7 @@ send_init_handshake() {
 }
 
 send_oversized_frame() {
-	exec 8<>"/dev/tcp/127.0.0.1/8281" 2>/dev/null || return 1
+	{ exec 8<>"/dev/tcp/127.0.0.1/8281"; } 2>/dev/null || return 1
 	# Init handshake followed by a header declaring a 0xFFFF-byte frame, which
 	# is outside the supported size window.
 	printf '\x11\xf3\x11\x1f\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' >&8 ||
@@ -243,27 +251,48 @@ TMSRV_PID=""
 [ "$TMSRV_STATUS" -eq 0 ] || fail "TMSrv quit exit status $TMSRV_STATUS"
 pass "TMSrv exits cleanly after quit"
 
-# --- TMSrv: SIGINT ---------------------------------------------------------
+# --- TMSrv: SIGINT and SIGTERM --------------------------------------------
 
-"$RUN_DIR/tmsrv" > "$ROOT/tmsrv-sigint.log" 2>&1 < /dev/null &
-TMSRV_PID=$!
+# Both signals must take the same graceful path as "quit": the listener
+# stops, the accepted session is closed (and logged) through the shutdown
+# handler, and the process exits with success.
 
-wait_for_port 8281 20 || fail "second TMSrv did not listen on 8281"
-send_init_handshake || fail "second init handshake on 8281 failed"
+check_signal_shutdown() {
+	local signal="$1"
+	local log="$2"
 
-kill -INT "$TMSRV_PID" || fail "failed to send SIGINT"
+	# Force-console mirrors the log to stdout (a non-TTY run keeps it only in
+	# Log/), so the assertions below can read the same trace on every host.
+	W2PP_FORCE_CONSOLE=1 "$RUN_DIR/tmsrv" > "$log" 2>&1 < /dev/null &
+	TMSRV_PID=$!
 
-wait_for_exit "$TMSRV_PID" 20
-TMSRV_STATUS=$?
+	wait_for_port 8281 20 || fail "the SIG$signal probe did not listen on 8281"
+	send_init_handshake || fail "the SIG$signal probe init handshake on 8281 failed"
 
-if kill -0 "$TMSRV_PID" 2>/dev/null; then
-	kill -TERM "$TMSRV_PID" 2>/dev/null || true
-	fail "TMSrv did not exit after SIGINT"
-fi
+	kill "-$signal" "$TMSRV_PID" || fail "failed to send SIG$signal"
 
-TMSRV_PID=""
+	wait_for_exit "$TMSRV_PID" 20
+	local status=$?
 
-[ "$TMSRV_STATUS" -eq 0 ] || fail "TMSrv SIGINT exit status $TMSRV_STATUS"
-pass "TMSrv exits cleanly on SIGINT"
+	if kill -0 "$TMSRV_PID" 2>/dev/null; then
+		kill -TERM "$TMSRV_PID" 2>/dev/null || true
+		fail "TMSrv did not exit after SIG$signal"
+	fi
+
+	TMSRV_PID=""
+
+	[ "$status" -eq 0 ] || fail "TMSrv SIG$signal exit status $status"
+
+	# A killed process would leave a non-zero status; the shared signal handler
+	# also has to have completed the normal startup/accept path before it ran.
+	grep -q "game server starting" "$log" ||
+		fail "SIG$signal log is missing the startup banner"
+	grep -q "sys,accept" "$log" ||
+		fail "SIG$signal log is missing the accepted session"
+	pass "TMSrv exits cleanly on SIG$signal through the graceful handler"
+}
+
+check_signal_shutdown INT "$ROOT/tmsrv-sigint.log"
+check_signal_shutdown TERM "$ROOT/tmsrv-sigterm.log"
 
 exit 0

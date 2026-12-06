@@ -2,6 +2,7 @@
 
 #include "../Basedef.h"
 
+#include <cstdint>
 #include <cstring>
 
 namespace storage
@@ -132,7 +133,7 @@ void CelestialToStruct(const CelestialRecord &record, STRUCT_MOBEXTRA *extra,
 	save.SPX = static_cast<short>(record.spx);
 	save.SPY = static_cast<short>(record.spy);
 	ScoreToStruct(record.base_score, &save.BaseScore);
-	save.LearnedSkill = static_cast<long>(record.learned_skill);
+	save.LearnedSkill = static_cast<std::int32_t>(record.learned_skill);
 	save.ScoreBonus = static_cast<unsigned short>(record.score_bonus);
 	save.SpecialBonus = static_cast<unsigned short>(record.special_bonus);
 	save.SkillBonus = static_cast<unsigned short>(record.skill_bonus);
@@ -390,7 +391,7 @@ void MobFromCharacterRecord(const CharacterRecord &record, STRUCT_MOB *mob,
 		value.Exp = record.exp;
 		value.SPX = static_cast<short>(record.spx);
 		value.SPY = static_cast<short>(record.spy);
-		value.LearnedSkill = static_cast<long>(record.learned_skill);
+		value.LearnedSkill = static_cast<std::int32_t>(record.learned_skill);
 		value.Magic = static_cast<unsigned int>(record.magic);
 		value.ScoreBonus = static_cast<unsigned short>(record.score_bonus);
 		value.SpecialBonus = static_cast<unsigned short>(record.special_bonus);

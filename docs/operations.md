@@ -5,6 +5,34 @@ session on Windows or on Linux. The listener ports are unchanged: game-server
 `7514` and NP admin `8895`. On Linux the binary is `dbsrv`; the Windows name is
 `dbsrv.exe`.
 
+## Supported targets and build outputs
+
+DBSrv and TMSrv build for Windows x86 (Win32), Windows x64, Linux i386 and
+Linux x86_64, in Debug and Release. The runtime tree, ports, `settings.toml`,
+content packs and record formats are identical on all four targets; only the
+directory the binaries land in differs:
+
+| Target | Presets | Executables |
+|---|---|---|
+| Windows x86 | `x86-debug`, `x86-release` | `build/x86-<config>/<Config>/tmsrv.exe`, `dbsrv.exe`; also copied to `../release/<PROJECT>/run` |
+| Windows x64 | `x64-debug`, `x64-release` | `build/x64-<config>/<Config>/tmsrv.exe`, `dbsrv.exe`; release-tree copy is opt-in |
+| Linux i386 | `linux-x86-debug`, `linux-x86-release` | `build/linux-x86-<config>/tmsrv`, `dbsrv` |
+| Linux x86_64 | `linux-x64-debug`, `linux-x64-release` | `build/linux-x64-<config>/tmsrv`, `dbsrv` |
+
+The x64 and Linux builds stay in the build tree unless the build is configured
+with an explicit `-DW2PP_RELEASE_ROOT=<path>`; only the Windows x86 presets
+default to the legacy `../release` tree, so an x64 build cannot overwrite the
+x86 executables and PDBs. A prepared x64 tree still needs the `../../Common`
+content and the runtime data files copied or generated before the binaries can
+run.
+
+Relative paths (`../../Common`, `./Log`, `./DayLog`) and case-sensitivity are
+the platform rules described in
+[platform-abstractions.md](platform-abstractions.md): Linux file names are
+byte-exact and log directories are created with forward slashes, so a dated
+`Log/` and `DayLog/` entry is a real file rather than a name containing a
+backslash.
+
 ## Settings document
 
 Both servers read deployment and gameplay settings from one operator-owned
@@ -912,24 +940,34 @@ pwsh -NoProfile -File tests/integration/tmsrv_smoke.ps1 `
 
 ### POSIX smoke test
 
-On Linux, `tests/integration/posix_smoke.sh` builds a temporary runtime tree,
-runs `dbimport --empty` to mark the database as an intentionally empty store,
-starts the real `dbsrv` and `tmsrv`, verifies the `8281` listener accepts the
-init handshake, sends `quit` through a console FIFO, and starts a second TMSrv
-that is shut down with `SIGINT`. Both runs must exit with status `0`; every
-wait is timeout-bounded and the temporary tree is removed on exit. DBSrv needs
-a database, so the script reads the `W2PP_PG_*` variables and exits with
-CTest's skip code `77` when they are not set. Run it through the Compose
-runner, or point it at a database yourself:
+On Linux i386 and Linux x86_64, `tests/integration/posix_smoke.sh` builds a
+temporary runtime tree, migrating content from a throwaway copy of the legacy
+fixture with generated map sidecars (see
+`tests/fixtures/content/prepare_legacy_source.sh`). It runs `dbimport --empty`
+to mark the database as an intentionally empty store, starts the real `dbsrv`
+and `tmsrv`, verifies the `8281` listener accepts the init handshake, sends
+`quit` through a console FIFO, then starts TMSrv twice more and shuts it down
+with `SIGINT` and with `SIGTERM`. Every run must exit with status `0` and log
+the startup banner and the accepted session, which proves both signals use the
+same graceful handler as `quit`; every wait is timeout-bounded and the
+temporary tree is removed on exit. DBSrv needs a database, so the script reads
+the `W2PP_PG_*` variables and exits with CTest's skip code `77` when they are
+not set. Run it through the Compose runner, or point it at a database
+yourself:
 
 ```bash
 tests/db/run_db_tests.sh -- \
   bash tests/integration/posix_smoke.sh \
     --exe-dir build/linux-x86-debug --source-dir .
+
+# Linux x86_64 uses the same script with the x64 preset.
+tests/db/run_db_tests.sh -- \
+  bash tests/integration/posix_smoke.sh \
+    --exe-dir build/linux-x64-debug --source-dir .
 ```
 
-`ctest --preset linux-x86-debug -R posix-smoke` reports the test as skipped
-unless `W2PP_PG_*` is exported in the environment.
+`ctest --preset linux-x86-debug -R posix-smoke` (or the `linux-x64-*` preset)
+reports the test as skipped unless `W2PP_PG_*` is exported in the environment.
 
 The static source check (`platform-dependency-check`) also runs on Linux and
 rejects Win32 or MSVC-only headers/functions outside `Code/platform/`.

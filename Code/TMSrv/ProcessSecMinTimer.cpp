@@ -162,7 +162,7 @@ lbl_PST1:
 				bool bSend = pUser[bb].cSock.SendMessageA();
 				if (!bSend)
 				{
-					sprintf(temp, "err,send fail close %d/%d %d/%d",
+					sprintf(temp, "err,send fail close %d %d/%d",
 						bb, pUser[bb].cSock.IsOpen(), (int)pUser[bb].cSock.QueuedBytes());
 
 					pUser[bb].AccountName[ACCOUNTNAME_LENGTH - 1] = 0;

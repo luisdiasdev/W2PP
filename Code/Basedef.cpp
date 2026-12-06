@@ -1384,7 +1384,7 @@ void BASE_GetClientGuildName(int ServerGroup, unsigned short usGuild, char *szGu
 			else
 			{
 				strcat(szGuildName, "-");
-				memcpy(szGuildNum, (void*)(((int)&g_pGuildSub - 2) + 2 * Sub), 2);
+				memcpy(szGuildNum, &g_pGuildSub[2 * Sub - 2], 2);
 				strcat(&szGuildName[0], szGuildNum);
 			}
 		}
@@ -1430,7 +1430,7 @@ void BASE_GetClientGuildName(int ServerGroup, unsigned short usGuild, char *szGu
 
 	if(Sub >= 1 && Sub <= 3)
 	{
-		memcpy(&szGuildNum, (void*)(((int)&g_pGuildSub - 2) + 2 * Sub), 2);
+		memcpy(&szGuildNum, &g_pGuildSub[2 * Sub - 2], 2);
 		strcat(szGuildName, szGuildNum);
 	}
 }
@@ -4323,8 +4323,7 @@ void BASE_SortTradeItem(STRUCT_ITEM *Item, int Type)
 
 		Buffer[MaxBufferIndex] = -1;
 
-		*(int*)&ItemTemp[i] = *(int*)&Item[MaxBufferIndex];
-		*(int*)((int)&ItemTemp[i] + 4) = *(int*)((int)&Item[MaxBufferIndex] + 4);
+		ItemTemp[i] = Item[MaxBufferIndex];
 	}
 
 	memcpy(Item, ItemTemp, sizeof(ItemTemp));

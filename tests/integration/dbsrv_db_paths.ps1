@@ -35,11 +35,31 @@ $ExeDir = (Resolve-Path $ExeDir).Path
 $CommonDir = [System.IO.Path]::GetFullPath($CommonDir)
 
 $packRoot = Join-Path $CommonDir "content"
-if (-not (Test-Path (Join-Path $packRoot "manifest.toml"))) {
-    & (Join-Path $ExeDir "content-pack.exe") migrate `
-        --source (Join-Path $PSScriptRoot "..\fixtures\content\legacy") `
-        --output $packRoot | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
+$manifest = Join-Path $packRoot "manifest.toml"
+
+# The game server requires the maps pack, so a cached manifest that predates it
+# (for example one written by an older harness run) is rebuilt instead of
+# reused.
+$needsMigrate = -not (Test-Path $manifest)
+if (-not $needsMigrate) {
+    $needsMigrate = -not (Select-String -Path $manifest -Pattern 'id = "maps"' -Quiet)
+}
+if ($needsMigrate) {
+    # content-pack migrate needs the legacy map sidecars to emit the maps pack
+    # the game server requires. The repository does not keep the 16 MiB and
+    # 1 MiB files, so the helper generates them into a throwaway source tree.
+    $tempRoot = [System.IO.Path]::GetTempPath()
+    $migrateSource = Join-Path $tempRoot ("w2pp-content-" + [guid]::NewGuid().ToString("N"))
+    try {
+        $preparer = Join-Path $PSScriptRoot "..\fixtures\content\prepare_legacy_source.ps1"
+        & $preparer -Destination $migrateSource | Out-Null
+        $packer = Join-Path $ExeDir "content-pack.exe"
+        & $packer migrate --source $migrateSource --output $packRoot | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
+    }
+    finally {
+        Remove-Item $migrateSource -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 if (-not $env:W2PP_PG_HOST) {
@@ -322,7 +342,8 @@ SELECT count(*) FROM (
     # ----------------------------------------------- capsule paths
     Assert-Exit (Invoke-Probe "putin" ($login + @("0"))) 0 "capsule put-in"
 
-    if (Test-Path (Join-Path $CommonDir "ImportItem")) {
+    $importItem = Join-Path $CommonDir "ImportItem"
+    if (-not $legacyBefore[$importItem] -and (Test-Path $importItem)) {
         throw "capsule put-in created Common/ImportItem"
     }
 
