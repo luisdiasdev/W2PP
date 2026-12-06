@@ -329,6 +329,15 @@ at `openspec/changes/archive/2026-12-05-x64-port/`. The two-target matrix lives 
 - `.opencode/agents/` and `.opencode/commands/` provide architecture reports,
   ADRs, C4/Mermaid diagrams and dependency audits. Their output goes under
   `docs/reports/`; do not hand-edit generated reports.
+- **GitHub access goes through the MCP server, never the `gh` CLI.** Use the
+  `mcp__github` tools (via code mode) for repositories, files, issues, pull
+  requests, reviews and CI status: `create_pull_request`, `pull_request_read`,
+  `update_pull_request`, `add_issue_comment`, and so on. The `gh` CLI is not
+  installed on the supported hosts and must not be installed, scripted or
+  assumed; do not write docs, workflows or automation that depend on it. If a
+  GitHub operation has no MCP tool (for example `workflow_dispatch`), say so and
+  use an equivalent signal such as the pull-request run, rather than falling
+  back to `gh`.
 - CI lives in `.github/workflows/ci.yml` and runs the four-job matrix
   (Windows x64 and Linux x86_64, each Debug and Release) with
   `fail-fast: false`; the Linux x86_64 Debug job owns the PostgreSQL suite.
