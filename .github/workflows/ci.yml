@@ -95,46 +95,22 @@ jobs:
       matrix:
         include:
           - os: windows-2022
-            preset: x86-debug
-            name: Windows x86 Debug
-            triplet: x86-windows
-            arch: x86
-          - os: windows-2022
-            preset: x86-release
-            name: Windows x86 Release
-            triplet: x86-windows
-            arch: x86
-          - os: windows-2022
-            preset: x64-debug
+            preset: windows-x64-debug
             name: Windows x64 Debug
             triplet: x64-windows
-            arch: x64
           - os: windows-2022
-            preset: x64-release
+            preset: windows-x64-release
             name: Windows x64 Release
             triplet: x64-windows
-            arch: x64
-          - os: ubuntu-24.04
-            preset: linux-x86-debug
-            name: Linux i386 Debug
-            triplet: x86-linux
-            arch: i386
-            db: true
-          - os: ubuntu-24.04
-            preset: linux-x86-release
-            name: Linux i386 Release
-            triplet: x86-linux
-            arch: i386
           - os: ubuntu-24.04
             preset: linux-x64-debug
             name: Linux x86_64 Debug
             triplet: x64-linux
-            arch: x86_64
+            db: true
           - os: ubuntu-24.04
             preset: linux-x64-release
             name: Linux x86_64 Release
             triplet: x64-linux
-            arch: x86_64
 
     steps:
       - name: Check out the repository
@@ -191,20 +167,12 @@ jobs:
           echo "Using vcpkg at $root with baseline $baseline"
           echo "Caching vcpkg binary archives from $archives"
 
-      # Every Linux job needs Ninja; only the i386 jobs need the 32-bit
-      # multilib runtime, and only they run the -m32 probe.
       - name: Install Linux prerequisites
         if: runner.os == 'Linux'
         shell: bash
-        env:
-          MULTILIB: ${{ matrix.arch == 'i386' && 'gcc-multilib g++-multilib libc6-dev-i386' || '' }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build $MULTILIB
-          if [ -n "$MULTILIB" ]; then
-            echo 'int main(){}' | gcc -m32 -x c - -o /tmp/w2pp-m32-probe
-            /tmp/w2pp-m32-probe
-          fi
+          sudo apt-get install -y --no-install-recommends ninja-build
 
       - name: Cache vcpkg binary archives
         uses: actions/cache@v4

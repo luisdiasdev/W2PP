@@ -7,26 +7,25 @@ are covered by `tests/platform/PlatformTests.cpp`, and
 `tests/tools/check_platform_dependencies.cmake` enforces the no-direct-use rule
 on POSIX builds (the PowerShell equivalent covers Windows).
 
-The supported targets are Windows x86 (Win32), Windows x64, Linux i386 and
-Linux x86_64. The same sources and the same header/record layout are used on
-all four.
+The supported targets are Windows x64 and Linux x86_64. The same sources and
+the same header/record layout are used on both.
 
 ## Record layout and pointer width
 
 The wire header and the account, character, capsule and selected-character
-records keep the Win32 x86 layout on every supported target, even though the
-64-bit targets use the LLP64 (Windows x64) and LP64 (Linux x86_64) data models.
-Two rules keep that true:
+records keep the historical Win32 x86 layout on the two supported targets, even
+though they use the LLP64 (Windows x64) and LP64 (Linux x86_64) data models.
+The Win32 x86 layout is kept as the frozen reference rather than as a build
+target. Two rules keep that true:
 
 - **Fixed-width fields.** Layout-sensitive structures use `<cstdint>` types
   (`std::int32_t`, `std::uint16_t`, ...) instead of bare `long`, pointer-sized
   types or `long double`. `STRUCT_MOB::LearnedSkill` and
   `STRUCT_MOBEXTRA::SaveCelestial[].LearnedSkill` are the fields that would
-  widen under LP64. Linux i386 additionally selects the Win32 alignment
-  (`-malign-double`, `_TIME_BITS=64`, `_FILE_OFFSET_BITS=64`) because its
-  System V defaults differ from Win32 x86; Windows x64 and Linux x86_64 keep
-  their native alignment, which already matches, and only assert the 64-bit
-  `time_t`.
+  widen under LP64. Both supported targets keep their native alignment and
+  64-bit `time_t`, which already match the reference layout, and the Linux
+  configure step asserts the 64-bit `time_t` so a different toolchain fails
+  instead of writing records with another layout.
 - **No pointer-to-int casts.** Sources never convert a pointer to a 32-bit
   integer and never use the size of a pointer as an object or packet size. GCC
   rejects such a cast on x86_64 while MSVC only warns (C4311/C4312/C4302) and
@@ -36,7 +35,7 @@ Two rules keep that true:
 
 `Code/AbiGuards.h` pins the 12-byte header, the 7808/816/536/1352/840-byte
 records and the layout-sensitive field offsets as compile-time assertions, so
-either rule regressing fails the build on all four targets.
+either rule regressing fails the build on both targets.
 
 ## Error model
 
@@ -133,10 +132,9 @@ paths such as `../../Common`, `./account` and `./char` resolved. The wrappers
 preserve that:
 
 - `ExecutablePath()` returns the running executable's absolute path, or an
-  empty string if it cannot be determined. Windows x86 and Windows x64 read
-  `_pgmptr`; Linux i386 and Linux x86_64 read the `/proc/self/exe` link,
-  growing the buffer when the link is truncated. It never depends on `argv[0]`
-  or on the pointer width.
+  empty string if it cannot be determined. Windows x64 reads `_pgmptr`; Linux
+  x86_64 reads the `/proc/self/exe` link, growing the buffer when the link is
+  truncated. It never depends on `argv[0]` or on the pointer width.
 - `SetWorkingDirectoryToExecutable()` returns `false` when the directory is
   unavailable instead of silently using an unexpected directory.
 
@@ -145,9 +143,9 @@ Covered by `platform path resolves siblings from a foreign working directory`.
 ## Paths, case and encoding
 
 - Runtime log, day-log, chat-log, item-log and dump paths use `/` on both
-  platforms and on both architectures. Windows accepts forward slashes, so one
-  literal serves all four targets; on Linux a dated entry is a real file under
-  `Log/` or `DayLog/`, never a name containing a backslash.
+  platforms. Windows accepts forward slashes, so one literal serves both
+  targets; on Linux a dated entry is a real file under `Log/` or `DayLog/`,
+  never a name containing a backslash.
 - Windows path lookup is case-insensitive; Linux lookup and directory pattern
   matching are case-sensitive. Wrappers expose the platform rule rather than
   papering over it, so a scan never returns a name a later `fopen` cannot open.

@@ -14,9 +14,9 @@ The initial code was created by Klafke and TheHouse and is maintained by an acti
 
 ## Building from source
 
-The servers build with CMake and vcpkg on four targets: Windows x86 (Win32), Windows x64, Linux i386 (32-bit) and Linux x86_64. The legacy on-disk and on-wire layouts are pinned to the Win32 x86 ABI on every target, so the records and frames stay byte-identical across the 32-bit and 64-bit builds; any other platform or architecture (Windows on ARM, ARM64 Linux, macOS, BSD) fails configure with a clear message.
+The servers build with CMake and vcpkg on two targets: Windows x64 and Linux x86_64. The legacy on-disk and on-wire layouts stay pinned to the historical Win32 x86 ABI, so the records and frames keep their original bytes on both 64-bit builds; any other platform or architecture (Windows x86/Win32, Windows on ARM, Linux i386, ARM64 Linux, macOS, BSD) fails configure with a clear message.
 
-### Windows x86
+### Windows x64
 
 Prerequisites:
 
@@ -29,63 +29,17 @@ Prerequisites:
 $env:VCPKG_ROOT = "C:\dev\vcpkg"
 
 # Debug
-cmake --preset x86-debug
-cmake --build --preset x86-debug
-ctest --preset x86-debug
+cmake --preset windows-x64-debug
+cmake --build --preset windows-x64-debug
+ctest --preset windows-x64-debug
 
 # Release
-cmake --preset x86-release
-cmake --build --preset x86-release
-ctest --preset x86-release
+cmake --preset windows-x64-release
+cmake --build --preset windows-x64-release
+ctest --preset windows-x64-release
 ```
 
-Configure and build into `build/x86-<config>`. The executables are written to `build/x86-<config>/<Config>/` (`tmsrv.exe`, `dbsrv.exe`, `w2pp_tests.exe`). Run a subset of the tests with `ctest --preset x86-debug -R <regex>`.
-
-### Windows x64
-
-The Windows x64 presets use the same Visual Studio 2022 toolchain as the x86 presets plus the vcpkg `x64-windows` triplet, so they need no additional prerequisites.
-
-```powershell
-$env:VCPKG_ROOT = "C:\dev\vcpkg"
-
-# Debug
-cmake --preset x64-debug
-cmake --build --preset x64-debug
-ctest --preset x64-debug
-
-# Release
-cmake --preset x64-release
-cmake --build --preset x64-release
-ctest --preset x64-release
-```
-
-Configure and build into `build/x64-<config>` and run the executables from `build/x64-<config>/<Config>/`. Unlike the x86 presets, the x64 presets do **not** copy into `../release` by default, so an x64 build cannot overwrite the Win32 x86 executables and PDBs; pass `-DW2PP_RELEASE_ROOT=<path>` to copy into a prepared x64 tree.
-
-### Linux i386
-
-Prerequisites:
-
-* A 32-bit toolchain and multilib C/C++ runtime: on Debian/Ubuntu, `gcc-multilib`, `g++-multilib` and `libc6-dev-i386`
-* glibc 2.34 or newer (required for the 64-bit `time_t` used by the persisted structures)
-* CMake 3.25 or newer plus Ninja (or Make)
-* A bootstrapped vcpkg checkout (`bootstrap-vcpkg.sh`) with `VCPKG_ROOT` pointing at it
-* Docker (or another Docker-compatible runtime) for the PostgreSQL integration tests; the build itself does not need it
-
-```bash
-export VCPKG_ROOT="$HOME/vcpkg"
-
-# Debug
-cmake --preset linux-x86-debug
-cmake --build --preset linux-x86-debug
-ctest --preset linux-x86-debug
-
-# Release
-cmake --preset linux-x86-release
-cmake --build --preset linux-x86-release
-ctest --preset linux-x86-release
-```
-
-The Linux presets select the vcpkg `x86-linux` triplet (with the community triplet overlay) and pass `-m32`. Configure and build into `build/linux-x86-<config>`; the executables are `tmsrv`, `dbsrv` and `w2pp_tests`. Configure fails with an actionable message when 32-bit multilib is missing or `time_t` is not 64-bit.
+Configure and build into `build/windows-x64-<config>`. The executables are written to `build/windows-x64-<config>/<Config>/` (`tmsrv.exe`, `dbsrv.exe`, `w2pp_tests.exe`). Run a subset of the tests with `ctest --preset windows-x64-debug -R <regex>`.
 
 ### Linux x86_64
 
@@ -110,13 +64,13 @@ cmake --build --preset linux-x64-release
 ctest --preset linux-x64-release
 ```
 
-The Linux x86_64 presets use Ninja, the native compiler and the vcpkg `x64-linux` triplet (no overlay). Configure and build into `build/linux-x64-<config>`; the executables are `tmsrv`, `dbsrv` and `w2pp_tests`. The release-tree copy is opt-in, as on i386.
+The Linux x86_64 presets use Ninja, the native compiler and the vcpkg `x64-linux` triplet. Configure and build into `build/linux-x64-<config>`; the executables are `tmsrv`, `dbsrv` and `w2pp_tests`.
 
 Third-party dependencies (`asio`, `catch2`, `libpq`, `tomlplusplus`) are declared in `vcpkg.json` and pinned with `builtin-baseline` (`ec48c11eae9448c8c6e7739d93e06fa2433aa95f`), so no machine-global installs or floating SDK selections are used. `asio` is the standalone (no Boost) header-only build. `libpq` is the PostgreSQL client library used by DBSrv. `tomlplusplus` parses `settings.toml` and `runtime.toml` and is compiled header-only (see below). The BCrypt implementation is vendored under `third_party/bcrypt` (see its `README.md` and `LICENSE`) and built as the `w2pp_bcrypt` target.
 
-To reproduce the Win32 x86 data layout on i386 Linux, project targets are compiled with `-malign-double` and `_TIME_BITS=64` + `_FILE_OFFSET_BITS=64`; Windows x64 and Linux x86_64 keep their native alignment. Layout-sensitive records use fixed-width integer fields instead of the platform width of `long`, so `Code/AbiGuards.h` pins the same header and record sizes and the layout-sensitive field offsets at compile time on all four targets, and a field that grew under LLP64/LP64 fails the build. Because the i386 `-malign-double` changes C++ type layouts, `tomlplusplus` is compiled from its headers with the project's flags (`TOML_HEADER_ONLY=1`) instead of linking the vcpkg static library, which is built with the default i386 ABI; mixing the two layouts makes the parser misread values such as every integer. Do not replace this with `target_link_libraries(... tomlplusplus::tomlplusplus)`.
+Layout-sensitive records use fixed-width integer fields instead of the platform width of `long`, so `Code/AbiGuards.h` pins the historical Win32 x86 header and record sizes and the layout-sensitive field offsets at compile time on both targets, and a field that grew under LLP64/LP64 fails the build. `tomlplusplus` is compiled from its headers with the project's flags (`TOML_HEADER_ONLY=1`) as a standing invariant; do not replace this with `target_link_libraries(... tomlplusplus::tomlplusplus)`.
 
-On Windows x86, the post-build step also copies `tmsrv.exe` and `dbsrv.exe` into the legacy release tree (by default `../release/TMSRV/run` and `../release/DBSRV/run`), so they can be started next to the existing runtime data. Debug builds also copy the companion `.pdb` so a debugger can resolve symbols for the deployed binary. Override the destination with `-DW2PP_RELEASE_ROOT=<path>`, or set it to an empty value to disable the copy. Windows x64 and both Linux targets default to no copy: the build tree is the normal run location, and an explicit `-DW2PP_RELEASE_ROOT=<path>` enables the same post-build copy into a prepared tree.
+No preset copies into a release tree by default: the build tree is the normal run location and nothing outside the workspace is written. Pass an explicit `-DW2PP_RELEASE_ROOT=<path>` to copy `tmsrv` and `dbsrv` into `<path>/TMSRV/run` and `<path>/DBSRV/run`, for example to refresh an existing runtime tree; Debug builds also copy the companion `.pdb` so a debugger can resolve symbols for the deployed binary. `-DW2PP_RELEASE_ROOT=` keeps the copy disabled.
 
 ### Database integration tests
 
@@ -124,12 +78,12 @@ The storage layer is tested against a real PostgreSQL 19 instance. `tests/db/doc
 
 ```powershell
 # PowerShell (Windows)
-tests/db/run_db_tests.ps1 -Command "& '.\build\x86-debug\Debug\w2pp_db_tests.exe'"
+tests/db/run_db_tests.ps1 -Command "& '.\build\windows-x64-debug\Debug\w2pp_db_tests.exe'"
 ```
 
 ```bash
 # POSIX (Linux host with Linux containers)
-tests/db/run_db_tests.sh -- ./build/linux-x86-debug/w2pp_db_tests
+tests/db/run_db_tests.sh -- ./build/linux-x64-debug/w2pp_db_tests
 ```
 
 Running `ctest --preset <preset>` includes the `db-integration` test, which invokes the matching runner for `w2pp_db_tests`. The stack uses `W2PP_DB_PORT` (default `55432`) when that port is busy. Hosts without a container runtime can configure with `-DW2PP_DB_TESTS=OFF`; configure then prints a status line and no database test is registered. Setting `W2PP_DB_TESTS=ON` without Docker also prints a status line and omits the test. Running `w2pp_db_tests` directly without `W2PP_TEST_DSN` exits with CTest's skip code `77`.
@@ -140,66 +94,48 @@ Every pull request, every push to `master` and every manual run validates the su
 
 | Host | Runner | Presets | Triplet |
 | --- | --- | --- | --- |
-| Windows x86 | `windows-2022` | `x86-debug`, `x86-release` | `x86-windows` |
-| Windows x64 | `windows-2022` | `x64-debug`, `x64-release` | `x64-windows` |
-| Linux i386 | `ubuntu-24.04` | `linux-x86-debug`, `linux-x86-release` | `x86-linux` |
+| Windows x64 | `windows-2022` | `windows-x64-debug`, `windows-x64-release` | `x64-windows` |
 | Linux x86_64 | `ubuntu-24.04` | `linux-x64-debug`, `linux-x64-release` | `x64-linux` |
 
-Each of the eight combinations runs as its own job, so one failing host or configuration does not cancel the others. A job resolves `asio`, `catch2`, `libpq` and `tomlplusplus` from the pinned `vcpkg.json` baseline, configures, builds and runs the tests. The workflow uses read-only repository permissions and needs no secrets, so pull requests from forks run unchanged. The Linux i386 Debug job uploads its PostgreSQL test log when that step fails.
+Each of the four combinations runs as its own job, so one failing host or configuration does not cancel the others. A job resolves `asio`, `catch2`, `libpq` and `tomlplusplus` from the pinned `vcpkg.json` baseline, configures, builds and runs the tests. The workflow uses read-only repository permissions and needs no secrets, so pull requests from forks run unchanged. The Linux x86_64 Debug job uploads its PostgreSQL test log when that step fails.
 
-The normal test step excludes the `integration` label, so `dbsrv-loopback`, `tmsrv-smoke` and `posix-smoke` stay local because they need fixed ports or process timing. The Linux i386 Debug job additionally runs the `db-integration` suite after the non-integration suite with `ctest --preset linux-x86-debug -L db --output-on-failure`; it uses the Compose stack described in [Database integration tests](#database-integration-tests), so the runner needs Docker and the Compose plugin, but no service container, external database or secret. The other seven jobs keep the non-integration gate only.
+The normal test step excludes the `integration` label, so `dbsrv-loopback`, `tmsrv-smoke` and `posix-smoke` stay local because they need fixed ports or process timing. The Linux x86_64 Debug job additionally runs the `db-integration` suite after the non-integration suite with `ctest --preset linux-x64-debug -L db --output-on-failure`; it uses the Compose stack described in [Database integration tests](#database-integration-tests), so the runner needs Docker and the Compose plugin, but no service container, external database or secret. The other three jobs keep the non-integration gate only.
 
-The commands that reproduce a job are the ones from [Building from source](#building-from-source) with the integration label excluded and the release-tree copy disabled:
+The commands that reproduce a job are the ones from [Building from source](#building-from-source) with the integration label excluded:
 
 ```powershell
 $env:VCPKG_ROOT = "C:\dev\vcpkg"
 
-cmake --preset x86-debug -DW2PP_RELEASE_ROOT=
-cmake --build --preset x86-debug
-ctest --preset x86-debug -LE integration --output-on-failure
+cmake --preset windows-x64-debug
+cmake --build --preset windows-x64-debug
+ctest --preset windows-x64-debug -LE integration --output-on-failure
 
-cmake --preset x86-release -DW2PP_RELEASE_ROOT=
-cmake --build --preset x86-release
-ctest --preset x86-release -LE integration --output-on-failure
-
-cmake --preset x64-debug -DW2PP_RELEASE_ROOT=
-cmake --build --preset x64-debug
-ctest --preset x64-debug -LE integration --output-on-failure
-
-cmake --preset x64-release -DW2PP_RELEASE_ROOT=
-cmake --build --preset x64-release
-ctest --preset x64-release -LE integration --output-on-failure
+cmake --preset windows-x64-release
+cmake --build --preset windows-x64-release
+ctest --preset windows-x64-release -LE integration --output-on-failure
 ```
 
 ```bash
 export VCPKG_ROOT="$HOME/vcpkg"
 
-cmake --preset linux-x86-debug -DW2PP_RELEASE_ROOT=
-cmake --build --preset linux-x86-debug
-ctest --preset linux-x86-debug -LE integration --output-on-failure
-# The Linux i386 Debug job also runs the PostgreSQL suite (requires Docker + Compose):
-ctest --preset linux-x86-debug -L db --output-on-failure
-
-cmake --preset linux-x86-release -DW2PP_RELEASE_ROOT=
-cmake --build --preset linux-x86-release
-ctest --preset linux-x86-release -LE integration --output-on-failure
-
-cmake --preset linux-x64-debug -DW2PP_RELEASE_ROOT=
+cmake --preset linux-x64-debug
 cmake --build --preset linux-x64-debug
 ctest --preset linux-x64-debug -LE integration --output-on-failure
+# The Linux x86_64 Debug job also runs the PostgreSQL suite (requires Docker + Compose):
+ctest --preset linux-x64-debug -L db --output-on-failure
 
-cmake --preset linux-x64-release -DW2PP_RELEASE_ROOT=
+cmake --preset linux-x64-release
 cmake --build --preset linux-x64-release
 ctest --preset linux-x64-release -LE integration --output-on-failure
 ```
 
-The Linux i386 jobs install `gcc-multilib`, `g++-multilib` and `libc6-dev-i386` before configuring; every Linux job installs `ninja-build` and uses its runner's compiler, and the workflow caches the vcpkg binary archives per triplet so a cold run stays practical. The Linux i386 Debug job also needs a reachable Docker daemon with the Compose v2 plugin for the PostgreSQL step; the other jobs do not.
+The Linux jobs install `ninja-build` and use the runner's native compiler, and the workflow caches the vcpkg binary archives per triplet so a cold run stays practical. The Linux x86_64 Debug job also needs a reachable Docker daemon with the Compose v2 plugin for the PostgreSQL step; the other jobs do not.
 
 ## Running the servers
 
 Both executables are console applications. They open no window, need no desktop session, and change their working directory to the executable's folder, preserving the legacy layout (`../../Common`, `./account`, `./char`, `./Log`). The full runtime trees and startup requirements are documented in [docs/operations.md](docs/operations.md).
 
-The x86 presets deploy into the legacy release tree; the Windows x64 and Linux builds run from their build tree (`build/x64-<config>/<Config>` and `build/linux-x64-<config>`) unless the build is configured with an explicit `W2PP_RELEASE_ROOT`.
+No preset deploys into a release tree by default; the builds run from `build/windows-x64-<config>/<Config>` and `build/linux-x64-<config>` unless the build is configured with an explicit `-DW2PP_RELEASE_ROOT=<path>`.
 
 Both servers read one `settings.toml` from the executable directory. Start from the repository template `settings.sample.toml`, copy it there as `settings.toml`, and validate it with `dbsrv --check-settings` / `tmsrv --check-settings`.
 
@@ -230,15 +166,16 @@ Console commands are read only when stdin is a terminal; set `W2PP_FORCE_CONSOLE
 
 ## Debugging with VS Code
 
-`.vscode/` ships launch configurations for both servers. They run the copies in the release tree, which the `x86-debug` build refreshes together with the matching PDB:
+`.vscode/` ships launch configurations for both servers. They run the copies in a release tree, which a build refreshes together with the matching PDB when it is configured with an explicit `W2PP_RELEASE_ROOT`:
 
-1. Build with `Ctrl+Shift+B` (`cmake: build (x86-debug)`).
-2. Pick `DBSrv (release tree)`, `TMSrv (release tree)`, or the `Servers: DBSrv + TMSrv` compound in Run and Debug, then press `F5`. Start DBSrv before TMSrv: if both DB connect attempts fail during boot, TMSrv exits.
-3. `Attach to DBSrv` / `Attach to TMSrv` attach to an instance you started yourself from the release tree.
+1. Build with `Ctrl+Shift+B` (`cmake: build (windows-x64-debug)`).
+2. To debug the release-tree copies, configure once with an explicit root, for example `cmake --preset windows-x64-debug -DW2PP_RELEASE_ROOT=../release`.
+3. Pick `DBSrv (release tree)`, `TMSrv (release tree)`, or the `Servers: DBSrv + TMSrv` compound in Run and Debug, then press `F5`. Start DBSrv before TMSrv: if both DB connect attempts fail during boot, TMSrv exits.
+4. `Attach to DBSrv` / `Attach to TMSrv` attach to an instance you started yourself from the release tree.
 
-The launch configurations use the integrated terminal, so the console commands (`status`, `quit`, ...) keep working while debugging. If `W2PP_RELEASE_ROOT` was overridden, update the `program`/`cwd` paths in `.vscode/launch.json` accordingly.
+The launch configurations use the integrated terminal, so the console commands (`status`, `quit`, ...) keep working while debugging. If `W2PP_RELEASE_ROOT` points somewhere else, update the `program`/`cwd` paths in `.vscode/launch.json` accordingly.
 
-The launch configurations target the Win32 x86 release tree. The `x64-debug`/`x64-release` tasks build and test the x64 binaries, which stay in the build tree; to debug an x64 build, point `program`/`cwd` at `build/x64-<config>/<Config>` (or configure the x64 preset with an explicit `W2PP_RELEASE_ROOT` and update the paths to that tree).
+Without a release root the x64 binaries stay in `build/windows-x64-<config>/<Config>`; to debug that build, point `program`/`cwd` at those directories (their `../../Common` resolves to `build/Common`).
 
 ## Behavior differences from the legacy Win32 servers
 
