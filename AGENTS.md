@@ -297,12 +297,13 @@ Rules that matter:
 - Keep behavior docs (`docs/`) and capability specs consistent. If code and a
   spec disagree, stop and ask which is authoritative.
 
-**Known repo state:** the active change is `openspec/changes/x64-port/`
-(formerly `linux-x64-port`). It adds Windows x64 and Linux x86_64 to the
-supported matrix while keeping Windows x86 and Linux i386. The implementation
-lives on `feat/x64-port` (build gate, presets, fixed-width `LearnedSkill`,
-pointer-width fixes, x64 harness runs, CI matrix and docs); treat its artifacts
-as the source of truth until it is reviewed and archived.
+**Known repo state:** no change is active. The `x64-port` change (formerly
+`linux-x64-port`) added Windows x64 and Linux x86_64 while keeping Windows x86
+and Linux i386, and is archived at
+`openspec/changes/archive/2026-12-05-x64-port/`. The four-target matrix now
+lives in `openspec/specs/build/cmake-vcpkg`, `openspec/specs/build/ci-validation`,
+`openspec/specs/host/headless-runtime` and
+`openspec/specs/platform/win32-free-code`.
 
 ## Definition of done for a change
 
