@@ -208,6 +208,16 @@ exec 3> "$CONSOLE_FIFO"
 wait_for_port 8281 20 || fail "TMSrv did not listen on 8281"
 pass "TMSrv starts from the installed run directory"
 
+# The documented port posture: the game port is public, the DB link and the
+# retired admin port are bound but must not be exposed. Both servers use the
+# loopback address from the generated settings here.
+listeners="$(ss -lntH 2>/dev/null || true)"
+for port in 8281 7514 8895; do
+	printf '%s\n' "$listeners" | grep -q ":$port " ||
+		fail "nothing listens on $port (expected the documented listener)"
+done
+pass "the documented listeners are bound: 8281, 7514, 8895"
+
 printf 'reloadmob\n' >&3
 
 reload_deadline=$((SECONDS + 15))
