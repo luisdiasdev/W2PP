@@ -42,7 +42,7 @@
 
 ## 6. Integration verification
 
-- [ ] 6.1 Verify the full flow on the WSL host: build `linux-x64-release`, package, install into a scratch root, start both units with a real PostgreSQL and a migrated fixture content root, confirm the DB link and the `8281` listener, then stop with `SIGTERM` and confirm exit `0` and rotated logs
+- [x] 6.1 Verify the full flow on the WSL host: build `linux-x64-release`, package, install into a scratch root, start both units with a real PostgreSQL and a migrated fixture content root, confirm the DB link and the `8281` listener, then stop with `SIGTERM` and confirm exit `0` and rotated logs
 - [x] 6.2 Add an integration script that unpacks the archive into a clean container (`ubuntu:24.04`) with only the documented packages, runs `--version`, `--check-settings` and `--check-content`, and verify it passes locally with Docker and is skipped (CTest skip `77`) when no container runtime is available
 - [x] 6.3 Run `ctest --preset linux-x64-debug -LE integration` and `ctest --preset linux-x64-release -LE integration`, verify `platform-dependency-check` and `legacy-surface-check` still pass, and confirm the `posix-smoke` test still passes with the packaged layout
 - [x] 6.4 Verify `windows-x64-debug` and `windows-x64-release` still configure, build and pass `ctest -LE integration` on the Windows host, documenting any host limitation instead of weakening a check
