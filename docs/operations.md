@@ -691,7 +691,10 @@ database on demand.
 Paths use the platform separator. Linux uses forward slashes and case-sensitive
 file names; Windows keeps its case-insensitive lookup. Log, day-log, chat-log
 and item-log files are created under `./Log`, `./DayLog`, `./chat_log` and
-`./item_log` on both platforms. The servers keep the current day's file open
+`./item_log` on both platforms. Those directories must already exist: the
+processes open the files without creating the directories, so a missing one
+silently discards every log line for that sink. The servers keep the current
+day's file open
 until the date changes and never reopen an older one, so a service deployment
 compresses closed files and prunes them after a retention window
 (`W2PP_LOG_RETENTION_DAYS`, 14 by default) instead of rotating the open handle;
