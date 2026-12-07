@@ -85,10 +85,15 @@ fi
 
 # --- runtime tree -----------------------------------------------------------
 
-run mkdir -p "$root/TMSRV/run" "$root/DBSRV/run" "$root/bin" "$root/share" \
-	"$root/Common"
+run mkdir -p "$root/bin" "$root/share" "$root/Common"
 
 for srv in TMSRV DBSRV; do
+	# The servers open their dated log files with a plain fopen and never
+	# create the directories, so a missing ./Log silently discards every log
+	# line. Create the legacy four here, for both servers.
+	run mkdir -p "$root/$srv/run/Log" "$root/$srv/run/DayLog" \
+		"$root/$srv/run/chat_log" "$root/$srv/run/item_log"
+
 	binary=$(printf '%s' "$srv" | tr '[:upper:]' '[:lower:]')
 	copy_previous "$root/$srv/run/$binary"
 	run install -m 0755 "$payload/$srv/run/$binary" "$root/$srv/run/$binary"

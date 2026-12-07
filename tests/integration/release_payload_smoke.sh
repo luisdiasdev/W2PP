@@ -95,6 +95,16 @@ pass "install.sh populated the runtime root"
 [ -x "$RUNTIME/TMSRV/run/tmsrv" ] || fail "tmsrv is missing from the runtime root"
 [ -x "$RUNTIME/bin/log-retention.sh" ] || fail "log-retention.sh is missing"
 
+# The servers never create their log directories, so a missing ./Log would
+# silently discard every log line. install.sh must provide them.
+for server in DBSRV TMSRV; do
+	for dir in Log DayLog chat_log item_log; do
+		[ -d "$RUNTIME/$server/run/$dir" ] ||
+			fail "$server/run/$dir is missing; the servers would drop every log line"
+	done
+done
+pass "log directories exist for both servers"
+
 for unit in dbsrv.service tmsrv@.service; do
 	[ -f "$ROOT/units/$unit" ] || fail "unit $unit was not installed"
 	grep -q "@W2PP_ROOT@" "$ROOT/units/$unit" && fail "unit $unit still has @W2PP_ROOT@"
@@ -217,6 +227,18 @@ for port in 8281 7514 8895; do
 		fail "nothing listens on $port (expected the documented listener)"
 done
 pass "the documented listeners are bound: 8281, 7514, 8895"
+
+# Each server must actually write a dated log file, which is the observable
+# proof that the log directory exists and is writable under the unit sandbox.
+for server in DBSRV TMSRV; do
+	log_deadline=$((SECONDS + 10))
+	until compgen -G "$RUNTIME/$server/run/Log/*.txt" > /dev/null; do
+		[ "$SECONDS" -lt "$log_deadline" ] ||
+			fail "$server wrote no Log/*.txt file"
+		sleep 0.2
+	done
+done
+pass "both servers write a dated log file into their run directory"
 
 printf 'reloadmob\n' >&3
 

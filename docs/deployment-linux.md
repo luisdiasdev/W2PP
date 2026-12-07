@@ -93,6 +93,12 @@ above it. The documented default root is `/opt/w2pp`:
 account; `Common/` stays read-only to the servers (`ProtectSystem=strict` and
 `ReadWritePaths` in the units enforce this).
 
+The four log directories are a deployment prerequisite: the servers open their
+dated files with a plain `fopen` and never create the directories, so a missing
+`Log/` (or `DayLog/`, `chat_log/`, `item_log/`) silently discards every log line
+while the process keeps running. `install.sh` creates all four for both
+servers; create them by hand if you assemble a tree yourself.
+
 ## 3. Service account
 
 ```bash
@@ -237,14 +243,21 @@ process: check `[server_list]`, `tmsrv.local_ip` and the firewall.
 
 ## Network posture
 
-| Port | Owner | Exposure |
-| --- | --- | --- |
-| `8281/tcp` | TMSrv | Public: game clients connect here |
-| `7514/tcp` | DBSrv | Local or explicitly trusted game servers only |
-| `8895/tcp` | DBSrv admin | Never exposed; the NP tool is being retired, keep `admin_ips = []` |
+| Port | Owner | Bind address | Exposure |
+| --- | --- | --- | --- |
+| `8281/tcp` | TMSrv | `tmsrv.local_ip` | Public: game clients connect here |
+| `7514/tcp` | DBSrv | `0.0.0.0` (all interfaces) | Local or explicitly trusted game servers only |
+| `8895/tcp` | DBSrv admin | `0.0.0.0` (all interfaces) | Never exposed; the NP tool is being retired, keep `admin_ips = []` |
 
-The DB link and the admin listener cannot be moved (they are compile-time
-constants), so restrict them with the firewall instead:
+TMSrv binds the address from `settings.toml`, but DBSrv always binds every
+interface: its DB link and admin port are compile-time constants with a fixed
+`0.0.0.0` bind, and no setting narrows them. The firewall is therefore
+mandatory, not optional: without it both DB ports are reachable from the
+network. `admin_ips` only decides which addresses the admin protocol answers,
+and an empty list admits none.
+
+Because the DB link and the admin listener cannot be moved, restrict them with
+the firewall instead:
 
 ```bash
 # nftables example
@@ -362,5 +375,6 @@ server-list mismatch and exits non-zero.
 | Unit fails with a content diagnostic | Missing `Common/content/manifest.toml`, unreadable pack or a failed hash check; re-run `content-pack` (and `--check-content`). |
 | `err,db link: ...` in the TMSrv log | DBSrv is not listening yet or `7514` is blocked. Start `dbsrv.service` first; the server keeps the connection after the retry ladder gives up only until restart. |
 | DBSrv exits with a schema contract or import error | Run `dbimport` against the same database and settings; a newer binary may require a newer contract. |
+| No files under `run/Log` | The log directories were missing when the service started; `install.sh` creates them, otherwise `mkdir -p Log DayLog chat_log item_log` in the run directory and restart. |
 | Client sees "connecting" and no `sys,accept` | Firewall, `tmsrv.local_ip` set to `127.0.0.1`, or the client address missing from `game_servers`. |
 | `dbsrv` cannot connect | `/etc/w2pp/dbsrv.env` missing, wrong mode (must be readable by systemd before privileges drop) or wrong password; test with `W2PP_PG_PASSWORD=... dbsrv --check-settings` is not enough — start it once in the foreground. |
