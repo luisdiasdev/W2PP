@@ -28,7 +28,7 @@
 ## 4. Release publishing from CI
 
 - [x] 4.1 Add a tag-gated release job to `.github/workflows/ci.yml` (`if: startsWith(github.ref, 'refs/tags/v')`, self-contained so a documentation-only tag still publishes) that configures, builds, runs `ctest -LE integration` and packages the Linux x86_64 Release configuration, with the vcpkg resolution moved to a composite action shared with the matrix; verify by inspection that no validation job's permissions change and that the job requests `contents: write` only on that job
-- [ ] 4.2 Publish the archive and a generated checksum file to the GitHub Release for the tag through the REST API with the job token (no `gh` CLI, no third-party action, re-runs replace an asset of the same name), and verify a dry run on a throwaway tag attaches both assets
+- [x] 4.2 Publish the archive and a generated checksum file to the GitHub Release for the tag through the REST API with the job token (no `gh` CLI, no third-party action, re-runs replace an asset of the same name), and verify a dry run on a throwaway tag attaches both assets
 - [x] 4.3 Add a guard that fails the release job when the tag (`v<version>`) and the configured project version differ, and verify the job fails on a deliberately mismatched tag without publishing
 - [x] 4.4 Gate the artifact on the dynamic dependency check (`readelf -d` shows only `libstdc++`, `libm`, `libgcc_s` and `libc`, and no RPATH/RUNPATH), and verify the job fails when a known library is added to the observed dependencies
 
