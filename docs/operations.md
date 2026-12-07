@@ -30,6 +30,25 @@ byte-exact and log directories are created with forward slashes, so a dated
 `Log/` and `DayLog/` entry is a real file rather than a name containing a
 backslash.
 
+### Version and deploy archive
+
+Every binary answers `--version` (before reading settings, content or the
+database) with the project version from `CMakeLists.txt`. On Linux x86_64 the
+Release build also installs a deployable payload and packages it:
+
+```bash
+cmake --preset linux-x64-release
+cmake --build --preset linux-x64-release
+cd build/linux-x64-release && cpack   # w2pp-<version>-linux-x64.tar.gz
+```
+
+The archive carries the servers, the operator CLIs, `settings.sample.toml`, the
+systemd units and the log-retention assets, and never carries `settings.toml`,
+`runtime.toml`, logs, content, database dumps or credentials. Installing it as
+services, the runtime tree it expects, the firewall posture, log retention, the
+console FIFO, upgrades and rollback are covered in
+[deployment-linux.md](deployment-linux.md).
+
 ## Settings document
 
 Both servers read deployment and gameplay settings from one operator-owned
@@ -672,7 +691,14 @@ database on demand.
 Paths use the platform separator. Linux uses forward slashes and case-sensitive
 file names; Windows keeps its case-insensitive lookup. Log, day-log, chat-log
 and item-log files are created under `./Log`, `./DayLog`, `./chat_log` and
-`./item_log` on both platforms.
+`./item_log` on both platforms. Those directories must already exist: the
+processes open the files without creating the directories, so a missing one
+silently discards every log line for that sink. The servers keep the current
+day's file open
+until the date changes and never reopen an older one, so a service deployment
+compresses closed files and prunes them after a retention window
+(`W2PP_LOG_RETENTION_DAYS`, 14 by default) instead of rotating the open handle;
+see [deployment-linux.md](deployment-linux.md#logs-and-retention).
 
 A missing `base_mobs` pack or `settings.toml` is fatal: the server writes a
 diagnostic and exits non-zero. A missing `runtime.toml` is normal; it is created
@@ -695,6 +721,9 @@ Set-Location <exe dir>
 cd <exe dir>
 ./dbsrv
 ```
+
+`dbsrv --version` prints the installed version without reading `settings.toml`,
+loading content or connecting to the database.
 
 The process runs until a shutdown command or signal. Startup diagnostics and
 warnings go to the log and to standard error.
@@ -858,6 +887,9 @@ order. A row of four zeroes is skipped, so the sample entry blocks nothing.
 Set-Location <exe dir>
 .\tmsrv.exe
 ```
+
+`tmsrv --version` prints the installed version without reading configuration,
+content or connecting to the database.
 
 ```bash
 cd <exe dir>

@@ -2,6 +2,18 @@ cmake_minimum_required(VERSION 3.25)
 
 project(w2pp VERSION 1.0.0 LANGUAGES C CXX)
 
+# One version source for the binaries, the release archive name and the
+# packaged version file. The generated header lives in the build tree so the
+# source tree stays free of generated files.
+set(W2PP_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/Code/Version.h.in
+  ${W2PP_GENERATED_INCLUDE_DIR}/Version.h
+  @ONLY)
+
+add_library(w2pp_version INTERFACE)
+target_include_directories(w2pp_version INTERFACE ${W2PP_GENERATED_INCLUDE_DIR})
+
 # Supported targets: Windows x64 and Linux x86_64. The on-disk and on-wire
 # layouts are pinned to the historical Win32 x86 ABI, so the compiler target is
 # verified rather than the pointer width alone: an ARM or ARM64 toolchain would
@@ -281,7 +293,7 @@ target_include_directories(w2pp_config PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/Code
 )
 
-target_link_libraries(w2pp_config PUBLIC w2pp_toml)
+target_link_libraries(w2pp_config PUBLIC w2pp_toml w2pp_version)
 
 # One-time conversion of a legacy runtime tree into settings.toml/runtime.toml.
 add_executable(settings-migrate
@@ -563,6 +575,66 @@ endfunction()
 w2pp_copy_to_release(tmsrv TMSRV)
 w2pp_copy_to_release(dbsrv DBSRV)
 
+# ---------------------------------------------------------------------------
+# Install layout and release archive
+#
+# The install rules are the single description of a deployable payload: the
+# servers land under <prefix>/<SRV>/run so the executable-relative ../../Common
+# content root keeps working, the operator CLIs land in bin/, and the sample
+# settings document and the service definitions land in share/ and their own
+# directories. Nothing operator-owned is installed: no settings.toml,
+# runtime.toml, log, content pack or credential.
+#
+# The archive is Linux-only because it is the Linux x86_64 Release artifact
+# published on version tags. The rules themselves are harmless on Windows and
+# stay inert without an install or package step.
+# ---------------------------------------------------------------------------
+
+set(W2PP_INSTALL_SERVER_DIR_TMSRV "TMSRV/run")
+set(W2PP_INSTALL_SERVER_DIR_DBSRV "DBSRV/run")
+
+install(TARGETS tmsrv RUNTIME DESTINATION ${W2PP_INSTALL_SERVER_DIR_TMSRV})
+install(TARGETS dbsrv RUNTIME DESTINATION ${W2PP_INSTALL_SERVER_DIR_DBSRV})
+install(TARGETS content-pack dbimport settings-migrate RUNTIME DESTINATION bin)
+
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/settings.sample.toml
+        DESTINATION share)
+
+# One generated version file next to the sample settings, written from the same
+# project version the binaries report.
+file(WRITE "${W2PP_GENERATED_INCLUDE_DIR}/w2pp-version.txt"
+     "${PROJECT_NAME} ${PROJECT_VERSION}\n")
+install(FILES "${W2PP_GENERATED_INCLUDE_DIR}/w2pp-version.txt"
+        DESTINATION share)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Service and retention assets are packaged from their repository location,
+  # which stays the source of truth.
+  install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/environments/linux/systemd/
+          DESTINATION systemd
+          FILES_MATCHING PATTERN "*.service" PATTERN "*.timer" PATTERN "*.example")
+  install(PROGRAMS
+          ${CMAKE_CURRENT_SOURCE_DIR}/environments/linux/scripts/log-retention.sh
+          DESTINATION bin)
+  install(PROGRAMS
+          ${CMAKE_CURRENT_SOURCE_DIR}/environments/linux/install.sh
+          DESTINATION .)
+
+  set(CPACK_GENERATOR "TGZ")
+  set(CPACK_PACKAGE_NAME "w2pp")
+  set(CPACK_PACKAGE_VENDOR "W2PP")
+  set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+      "W2PP headless game and DB servers for Linux x86_64")
+  set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+  set(CPACK_PACKAGE_FILE_NAME
+      "w2pp-${PROJECT_VERSION}-${W2PP_TARGET_ARCH}")
+  # One top-level directory keeps unpacking from scattering files into the
+  # current directory and makes the unpacked tree a valid runtime root.
+  set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
+  set(CPACK_SOURCE_GENERATOR "")
+  include(CPack)
+endif()
+
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -739,6 +811,18 @@ if(BUILD_TESTING)
       message(FATAL_ERROR "bash is required for the POSIX smoke test")
     endif()
 
+    # The packaged servers must need only system libraries: a new shared
+    # dependency or a build-tree RPATH would break a clean host.
+    add_test(
+      NAME release-dependency-closure
+      COMMAND ${W2PP_BASH} "${CMAKE_SOURCE_DIR}/tests/tools/check_release_dependencies.sh"
+              $<TARGET_FILE:dbsrv> $<TARGET_FILE:tmsrv>
+    )
+    set_tests_properties(release-dependency-closure PROPERTIES
+      LABELS static
+      TIMEOUT 60
+    )
+
     add_test(
       NAME posix-smoke
       COMMAND ${W2PP_BASH} "${CMAKE_SOURCE_DIR}/tests/integration/posix_smoke.sh"
@@ -750,7 +834,54 @@ if(BUILD_TESTING)
       TIMEOUT 120
       SKIP_RETURN_CODE 77
     )
+
+    # Release payload: unpacks the packaged archive, installs it with install.sh
+    # and runs both servers from the installed tree. The archive is produced by
+    # `cpack`, so the test skips when it has not been built.
+    add_test(
+      NAME release-payload-smoke
+      COMMAND ${W2PP_BASH} "${CMAKE_SOURCE_DIR}/tests/integration/release_payload_smoke.sh"
+              --archive "${CMAKE_BINARY_DIR}/w2pp-${PROJECT_VERSION}-${W2PP_TARGET_ARCH}.tar.gz"
+              --source-dir "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(release-payload-smoke PROPERTIES
+      LABELS integration
+      TIMEOUT 300
+      SKIP_RETURN_CODE 77
+    )
+
+    # Container smoke: the same archive, run on a stock ubuntu:24.04 with nothing
+    # installed, which proves the runtime dependency closure in a clean image.
+    add_test(
+      NAME release-container-smoke
+      COMMAND ${W2PP_BASH} "${CMAKE_SOURCE_DIR}/tests/integration/release_container_smoke.sh"
+              --archive "${CMAKE_BINARY_DIR}/w2pp-${PROJECT_VERSION}-${W2PP_TARGET_ARCH}.tar.gz"
+              --source-dir "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(release-container-smoke PROPERTIES
+      LABELS integration
+      TIMEOUT 300
+      SKIP_RETURN_CODE 77
+    )
   endif()
+
+  # Every binary reports the same version the release archive and the packaged
+  # version file carry. The dots are escaped so "1.0.0" cannot match a looser
+  # string, and the program name is part of the pattern so a binary that prints
+  # the wrong name also fails.
+  string(REPLACE "." "\\." W2PP_VERSION_PATTERN "${CMAKE_PROJECT_VERSION}")
+  foreach(w2pp_version_target
+      tmsrv dbsrv content-pack dbimport settings-migrate)
+    add_test(
+      NAME version-${w2pp_version_target}
+      COMMAND $<TARGET_FILE:${w2pp_version_target}> --version
+    )
+    set_tests_properties(version-${w2pp_version_target} PROPERTIES
+      LABELS static
+      TIMEOUT 60
+      PASS_REGULAR_EXPRESSION "^${w2pp_version_target} ${W2PP_VERSION_PATTERN}"
+    )
+  endforeach()
 
   # Portable static guard: server sources must not reintroduce the legacy
   # loaders, dormant NPC export state or production debug dumps.

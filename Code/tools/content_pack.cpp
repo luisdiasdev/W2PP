@@ -7,6 +7,7 @@
 #include "content/Convert.h"
 #include "content/Loader.h"
 #include "content/Manifest.h"
+#include "Version.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -267,6 +268,9 @@ int Lint(const Arguments &arguments)
 
 int main(int argc, char **argv)
 {
+	if (w2pp::PrintVersionIfRequested(argc, argv, "content-pack"))
+		return EXIT_SUCCESS;
+
 	Arguments arguments;
 
 	if (!ParseArguments(argc, argv, &arguments) || arguments.help)

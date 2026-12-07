@@ -1,0 +1,55 @@
+# W2PP DB server (DBSrv) service unit.
+#
+# environments/linux/install.sh renders @W2PP_ROOT@ with the configured runtime
+# root and installs the result to /etc/systemd/system. See
+# docs/deployment-linux.md for the full procedure.
+
+[Unit]
+Description=W2PP DB server
+After=network-online.target
+Wants=network-online.target
+# A misconfiguration fails the preflight below; stop retrying instead of
+# restarting forever.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=w2pp
+Group=w2pp
+# The server changes into its executable's directory, so the run directory is
+# both the working directory and the place its logs and runtime.toml live.
+WorkingDirectory=@W2PP_ROOT@/DBSRV/run
+# The PostgreSQL password comes from this file (mode 0600 root:w2pp) and never
+# from settings.toml. The leading '-' keeps a missing file non-fatal so the
+# server reports the connection diagnostic itself.
+EnvironmentFile=-/etc/w2pp/dbsrv.env
+# Validate before binding a listener: a bad document, a missing content
+# manifest or an unreadable pack fails the unit with the server's own
+# diagnostic.
+ExecStartPre=@W2PP_ROOT@/DBSRV/run/dbsrv --check-settings
+ExecStartPre=@W2PP_ROOT@/DBSRV/run/dbsrv --check-content
+ExecStart=@W2PP_ROOT@/DBSRV/run/dbsrv
+Restart=on-failure
+RestartSec=5
+# Graceful shutdown: the same path as `quit`, which retries pending guild
+# writes and the daily logs before exiting.
+KillSignal=SIGTERM
+TimeoutStopSec=120
+# No terminal, so the console reader stays off and no unit waits for input.
+StandardInput=null
+StandardError=journal
+# Hardening: the content root stays read-only, logs and runtime.toml are the
+# only writable paths under the runtime root.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# Created files (logs, runtime.toml) stay group-readable only, not world-readable.
+UMask=0027
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=@W2PP_ROOT@/DBSRV/run
+
+[Install]
+WantedBy=multi-user.target

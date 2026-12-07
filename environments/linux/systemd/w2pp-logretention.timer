@@ -1,0 +1,15 @@
+# Runs the log retention script once a day.
+#
+# environments/linux/install.sh renders @W2PP_ROOT@ and installs this timer next
+# to its service.
+
+[Unit]
+Description=Daily W2PP log retention
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

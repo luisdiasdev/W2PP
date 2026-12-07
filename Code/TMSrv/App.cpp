@@ -24,6 +24,7 @@
 #include "../net/Session.h"
 #include "../platform/Diagnostics.h"
 #include "../platform/Path.h"
+#include "Version.h"
 #include "../config/Settings.h"
 #include "../content/ContentRuntime.h"
 #include "ContentApply.h"
@@ -710,6 +711,9 @@ void RequestServerShutdown()
 int main(int argc, char **argv)
 {
 	platform::SetWorkingDirectoryToExecutable();
+
+	if (w2pp::PrintVersionIfRequested(argc, argv, "tmsrv"))
+		return EXIT_SUCCESS;
 
 	if (HasFlag(argc, argv, "--check-settings"))
 		return CheckSettings();
