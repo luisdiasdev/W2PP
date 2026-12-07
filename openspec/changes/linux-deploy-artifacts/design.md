@@ -184,6 +184,22 @@ both servers and all four directories.
 - Alternative — `logrotate` without `copytruncate`: leaves the running process
   writing into a renamed file and creates an empty replacement per day.
 
+### Publishing: one tag-gated job, pre-release suffixes allowed
+
+Validation workflows stay read-only and artifact-free. A separate self-contained
+job runs only for `v<version>` tags, repeats configure/build/test/package, checks
+the tag against the generated version, gates the dependency closure and publishes
+through the REST API with the job token. A tag suffix (`v1.0.0-rc1`) compares
+against the same project version and is published as a GitHub pre-release, which
+is what makes a throwaway end-to-end validation possible without claiming a
+stable version.
+
+- Alternative — publish from the validation matrix: the matrix is skipped for
+  documentation-only changes and must stay read-only, so a tag could silently
+  publish nothing.
+- Alternative — a pinned third-party release action: more supply-chain surface
+  than the few REST calls needed, and re-runs already replace assets by name.
+
 ### No external runtime library; the closure is gated in CI
 
 The vcpkg `x64-linux` triplet resolves `libpq` (and its OpenSSL dependency) as

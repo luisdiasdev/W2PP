@@ -5,6 +5,9 @@
 # version from the same project version; the tag is the remaining input, so it
 # is checked here before anything is published.
 #
+# A pre-release suffix is allowed: `v1.2.3-rc1` compares against project version
+# 1.2.3 and is published as a GitHub pre-release.
+#
 # usage: check_release_tag.sh <tag> <generated Version.h>
 
 set -eu
@@ -29,7 +32,13 @@ if [ -z "$version" ]; then
 	exit 2
 fi
 
-if [ "${tag#v}" != "$version" ]; then
+base=${tag#v}
+case "$base" in
+	*-*) base_version=${base%%-*} ;;
+	*) base_version=$base ;;
+esac
+
+if [ "$base_version" != "$version" ]; then
 	echo "tag $tag does not match the project version $version" >&2
 	echo "bump project(VERSION ...) in CMakeLists.txt or retag; nothing was published" >&2
 	exit 1

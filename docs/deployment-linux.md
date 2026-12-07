@@ -33,6 +33,11 @@ w2pp-<version>-linux-x64/
   systemd/dbsrv.env.example
 ```
 
+Tags with a pre-release suffix (`v1.0.0-rc1`) publish the same archive as a
+GitHub pre-release, which is useful for validating the pipeline without claiming
+a stable version. The version inside the archive always matches the tag's base
+version.
+
 The archive never contains `settings.toml`, `runtime.toml`, logs, content packs,
 database dumps or credentials. The servers link PostgreSQL and OpenSSL
 statically, so no database client package is required; only the C++ runtime and

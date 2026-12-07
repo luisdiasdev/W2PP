@@ -223,8 +223,18 @@ jobs:
       - name: Check the tag matches the packaged version
         shell: bash
         run: |
+          set -euo pipefail
+
           sh tests/tools/check_release_tag.sh \
             "$GITHUB_REF_NAME" build/linux-x64-release/generated/Version.h
+
+          # A suffix such as -rc1 keeps the tag usable for a throwaway or
+          # pre-release run while still pinning the project version, and it is
+          # published as a GitHub pre-release.
+          case "$GITHUB_REF_NAME" in
+            *-*) echo "W2PP_PRERELEASE=true" >> "$GITHUB_ENV" ;;
+            *) echo "W2PP_PRERELEASE=false" >> "$GITHUB_ENV" ;;
+          esac
 
       - name: Verify the runtime dependency closure
         shell: bash
@@ -270,7 +280,9 @@ jobs:
               -H 'Accept: application/vnd.github+json' \
               "$api/releases" \
               -d "$(jq -n --arg tag "$GITHUB_REF_NAME" \
-                    '{tag_name: $tag, name: $tag, generate_release_notes: true}')")"
+                    --argjson prerelease "$W2PP_PRERELEASE" \
+                    '{tag_name: $tag, name: $tag,
+                      generate_release_notes: true, prerelease: $prerelease}')")"
           fi
 
           release_id="$(printf '%s' "$release" | jq -r '.id')"

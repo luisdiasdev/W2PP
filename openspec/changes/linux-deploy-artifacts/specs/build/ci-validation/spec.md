@@ -41,7 +41,9 @@ artifact and deploy to no host.
 A push of a version tag SHALL build the packaged Release configuration for Linux
 x86_64 with the same configure and build commands the validation jobs use, run
 the test suite, and publish the release archive and its checksum to a GitHub
-Release for that tag.
+Release for that tag. A tag carrying a pre-release suffix (`v<version>-rc1`)
+SHALL be validated against the same project version and published as a GitHub
+pre-release.
 
 #### Scenario: Version tag is pushed
 
@@ -57,6 +59,11 @@ Release for that tag.
 
 - **WHEN** the workflow files are inspected
 - **THEN** only the tag-triggered release job requests write access to release assets, and every validation job keeps read-only permissions
+
+#### Scenario: Pre-release tag
+
+- **WHEN** a tag with a pre-release suffix such as `v1.0.0-rc1` is pushed and its base version matches the project version
+- **THEN** the archive and checksum are attached to a GitHub pre-release for that tag
 
 #### Scenario: Checksum published
 
