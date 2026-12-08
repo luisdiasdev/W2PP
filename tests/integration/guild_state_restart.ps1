@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     Guild-state persistence and startup-sync integration test.
@@ -13,17 +13,22 @@
       5. verifies no legacy Guild_*/Chall_*/GuildInfo/Trans.txt file appears.
 #>
 param(
-    [string]$ExeDir = "",
-    [string]$CommonDir = ""
+    [string]$BinDir = "",
+    [string]$Root = ""
 )
 
 $ErrorActionPreference = "Stop"
 
-if ($ExeDir -eq "") { $ExeDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
-if ($CommonDir -eq "") { $CommonDir = Join-Path $PSScriptRoot "..\..\build\Common" }
+if ($BinDir -eq "") { $BinDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
 
-$ExeDir = (Resolve-Path $ExeDir).Path
-$CommonDir = [System.IO.Path]::GetFullPath($CommonDir)
+$BinDir = (Resolve-Path $BinDir).Path
+if ($Root -eq "") { $Root = Join-Path $PSScriptRoot "..\..\build\testroot" }
+if (-not (Test-Path $Root)) { New-Item -ItemType Directory -Path $Root -Force | Out-Null }
+$Root = [System.IO.Path]::GetFullPath($Root)
+$DataDir = Join-Path $Root "data"
+$LogDir = Join-Path $Root "logs"
+New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
 if (-not $env:W2PP_PG_HOST) {
     Write-Host "skip: PostgreSQL is not configured (run through tests/db/run_db_tests.ps1)"
@@ -46,10 +51,10 @@ function Wait-ForPort([int]$Port, [int]$TimeoutMs = 20000) {
 
 function Wait-ForDbLog([string]$Pattern, [int]$TimeoutMs = 20000, [DateTime]$Since = [DateTime]::MinValue) {
     $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
-    $logDir = Join-Path $ExeDir "Log"
+    $logDir = $LogDir
 
     while ([DateTime]::UtcNow -lt $deadline) {
-        $log = Get-ChildItem $logDir -Filter "DB_*.txt" -ErrorAction SilentlyContinue |
+        $log = Get-ChildItem $logDir -Filter "dbsrv-*.log" -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -ge $Since } |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
 
@@ -71,7 +76,7 @@ function Stop-Server($process) {
     }
 }
 
-$packRoot = Join-Path $CommonDir "content"
+$packRoot = $DataDir
 $manifest = Join-Path $packRoot "manifest.toml"
 
 # The game server requires the maps pack, so a cached manifest that predates it
@@ -90,7 +95,7 @@ if ($needsMigrate) {
     try {
         $preparer = Join-Path $PSScriptRoot "..\fixtures\content\prepare_legacy_source.ps1"
         & $preparer -Destination $migrateSource | Out-Null
-        $packer = Join-Path $ExeDir "content-pack.exe"
+        $packer = Join-Path $BinDir "content-pack.exe"
         & $packer migrate --source $migrateSource --output $packRoot | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
     }
@@ -99,8 +104,8 @@ if ($needsMigrate) {
     }
 }
 
-& (Join-Path $ExeDir "content-pack.exe") build --client `
-    --content $packRoot --output (Join-Path $CommonDir "client") | Out-Null
+& (Join-Path $BinDir "content-pack.exe") build --client `
+    --content $packRoot --output (Join-Path $DataDir "client") | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "content-pack build --client failed" }
 
 $pgPort = if ($env:W2PP_PG_PORT) { $env:W2PP_PG_PORT } else { "5432" }
@@ -126,31 +131,27 @@ sslmode = "$pgSslMode"
 local_ip = "127.0.0.1"
 "@
 
-$settingsPath = Join-Path $ExeDir "settings.toml"
+$settingsPath = Join-Path $Root "settings.toml"
 Set-Content -Path $settingsPath -Value $settings -Encoding ascii
 
-New-Item -ItemType Directory -Force -Path `
-    (Join-Path $ExeDir "Log"), `
-    (Join-Path $CommonDir "Settings") | Out-Null
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
-[System.IO.File]::WriteAllBytes((Join-Path $ExeDir "heightmap.dat"), (New-Object byte[] 16))
-[System.IO.File]::WriteAllBytes((Join-Path $ExeDir "AttributeMap.dat"), (New-Object byte[] (1024 * 1024)))
 
 # Legacy guild files must not be created by either server.
 $legacyFiles = @(
-    (Join-Path $CommonDir "Guild_00_00.txt"),
-    (Join-Path $CommonDir "Chall_00_00.txt"),
-    (Join-Path $CommonDir "GuildInfo"),
-    (Join-Path $CommonDir "Trans.txt")
+    (Join-Path $DataDir "Guild_00_00.txt"),
+    (Join-Path $DataDir "Chall_00_00.txt"),
+    (Join-Path $DataDir "GuildInfo"),
+    (Join-Path $DataDir "Trans.txt")
 )
 
 foreach ($file in $legacyFiles) {
     if (Test-Path $file) { Remove-Item $file -Force }
 }
 
-$dbimport = Start-Process -FilePath (Join-Path $ExeDir "dbimport.exe") `
+$dbimport = Start-Process -FilePath (Join-Path $BinDir "dbimport.exe") `
     -ArgumentList @("--empty", "--settings", $settingsPath) `
-    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden -Wait
+    -WorkingDirectory $Root -PassThru -WindowStyle Hidden -Wait
 if ($dbimport.ExitCode -ne 0) { throw "dbimport --empty failed" }
 
 $guildFixture = Join-Path $env:TEMP "w2pp_guild_fixture_$PID"
@@ -163,10 +164,10 @@ Set-Content -Path (Join-Path $guildFixture "Chall_00_00.txt") `
     -Value "0 0 0 0 0" -Encoding ascii
 
 $dryReport = Join-Path $guildFixture "dry.txt"
-$dry = Start-Process -FilePath (Join-Path $ExeDir "dbimport.exe") `
+$dry = Start-Process -FilePath (Join-Path $BinDir "dbimport.exe") `
     -ArgumentList @("--guild-state", $guildFixture, "--settings", $settingsPath,
         "--dry-run", "--report", $dryReport) `
-    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden -Wait
+    -WorkingDirectory $Root -PassThru -WindowStyle Hidden -Wait
 if ($dry.ExitCode -ne 0) {
     if (Test-Path $dryReport) { Get-Content $dryReport | ForEach-Object { Write-Host "guild import: $_" } }
     throw "dbimport --guild-state --dry-run failed"
@@ -180,29 +181,29 @@ $dbsrv = $null
 $tmsrv = $null
 
 try {
-    $dbsrv = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
-        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
+    $dbsrv = Start-Process -FilePath (Join-Path $BinDir "dbsrv.exe") `
+        -ArgumentList @("--root", $Root) -WorkingDirectory $Root -PassThru -WindowStyle Hidden
 
     if (-not (Wait-ForDbLog "db server listening")) { throw "DBSrv did not start" }
 
-    & (Join-Path $ExeDir "guild_probe.exe") set 127.0.0.1 7514 0 42 1234 7
+    & (Join-Path $BinDir "guild_probe.exe") set 127.0.0.1 7514 0 42 1234 7
     if ($LASTEXITCODE -ne 0) { throw "guild_probe set failed with $LASTEXITCODE" }
 
     Stop-Server $dbsrv
     Start-Sleep -Milliseconds 500
     $restartTime = Get-Date
-    $dbsrv = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
-        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
+    $dbsrv = Start-Process -FilePath (Join-Path $BinDir "dbsrv.exe") `
+        -ArgumentList @("--root", $Root) -WorkingDirectory $Root -PassThru -WindowStyle Hidden
 
     if (-not (Wait-ForDbLog "db server listening" 20000 $restartTime)) {
         throw "DBSrv did not start after restart"
     }
 
-    & (Join-Path $ExeDir "guild_probe.exe") get 127.0.0.1 7514 0 42 1234 7
+    & (Join-Path $BinDir "guild_probe.exe") get 127.0.0.1 7514 0 42 1234 7
     if ($LASTEXITCODE -ne 0) { throw "guild_probe get failed with $LASTEXITCODE" }
 
-    $tmsrv = Start-Process -FilePath (Join-Path $ExeDir "tmsrv.exe") `
-        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
+    $tmsrv = Start-Process -FilePath (Join-Path $BinDir "tmsrv.exe") `
+        -ArgumentList @("--root", $Root) -WorkingDirectory $Root -PassThru -WindowStyle Hidden
 
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     $applied = $false
@@ -210,7 +211,7 @@ try {
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($tmsrv.HasExited) { throw "tmsrv exited with code $($tmsrv.ExitCode)" }
 
-        foreach ($log in Get-ChildItem (Join-Path $ExeDir "Log") -Filter "TM_*.txt" -ErrorAction SilentlyContinue) {
+        foreach ($log in Get-ChildItem ($LogDir) -Filter "tmsrv-*.log" -ErrorAction SilentlyContinue) {
             if (Select-String -Path $log.FullName -Pattern "guild state applied group 0 server 0" -Quiet) {
                 $applied = $true
                 break

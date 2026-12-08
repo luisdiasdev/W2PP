@@ -1,6 +1,6 @@
-param(
-    [string]$ExeDir = "",
-    [string]$CommonDir = ""
+﻿param(
+    [string]$BinDir = "",
+    [string]$Root = ""
 )
 
 # Headless TMSrv smoke test.
@@ -14,29 +14,30 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if ($ExeDir -eq "") { $ExeDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
-if ($CommonDir -eq "") { $CommonDir = Join-Path $PSScriptRoot "..\..\build\Common" }
+if ($BinDir -eq "") { $BinDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
 
-$ExeDir = (Resolve-Path $ExeDir).Path
-$CommonDir = [System.IO.Path]::GetFullPath($CommonDir)
+$BinDir = (Resolve-Path $BinDir).Path
+if ($Root -eq "") { $Root = Join-Path $PSScriptRoot "..\..\build\testroot" }
+if (-not (Test-Path $Root)) { New-Item -ItemType Directory -Path $Root -Force | Out-Null }
+$Root = [System.IO.Path]::GetFullPath($Root)
+$DataDir = Join-Path $Root "data"
+$LogDir = Join-Path $Root "logs"
+New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
-$exe = Join-Path $ExeDir "tmsrv.exe"
+$exe = Join-Path $BinDir "tmsrv.exe"
 if (-not (Test-Path $exe)) { throw "tmsrv.exe not found at $exe" }
 
-$settingsPath = Join-Path $ExeDir "settings.toml"
+$settingsPath = Join-Path $Root "settings.toml"
 $results = @()
 
 function New-FixtureTree {
-    New-Item -ItemType Directory -Force -Path `
-        (Join-Path $ExeDir "Log"), `
-        (Join-Path $CommonDir "Settings") | Out-Null
+    New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
-    [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "heightmap.dat"), (New-Object byte[] 16))
-    [System.IO.File]::WriteAllBytes((Join-Path $ExeDir "AttributeMap.dat"), (New-Object byte[] (1024 * 1024)))
-
+        
     # Generate the content pack from the shared fixture. The legacy files the
     # pack replaces are deliberately absent from the runtime tree.
-    $packRoot = Join-Path $CommonDir "content"
+    $packRoot = $DataDir
     Remove-Item $packRoot -Recurse -Force -ErrorAction SilentlyContinue
     # content-pack migrate needs the legacy map sidecars to emit the maps pack
     # the game server requires. The repository does not keep the 16 MiB and
@@ -46,7 +47,7 @@ function New-FixtureTree {
     try {
         $preparer = Join-Path $PSScriptRoot "..\fixtures\content\prepare_legacy_source.ps1"
         & $preparer -Destination $migrateSource | Out-Null
-        $packer = Join-Path $ExeDir "content-pack.exe"
+        $packer = Join-Path $BinDir "content-pack.exe"
         & $packer migrate --source $migrateSource --output $packRoot | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
     }
@@ -54,8 +55,8 @@ function New-FixtureTree {
         Remove-Item $migrateSource -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    & (Join-Path $ExeDir "content-pack.exe") build --client `
-        --content $packRoot --output (Join-Path $CommonDir "client") | Out-Null
+    & (Join-Path $BinDir "content-pack.exe") build --client `
+        --content $packRoot --output (Join-Path $DataDir "client") | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "content-pack build --client failed" }
 }
 
@@ -84,8 +85,12 @@ potion_delay = 500
 }
 
 function Start-Captured($arguments, $stdout, $stderr) {
-    return Start-Process -FilePath $exe -ArgumentList $arguments `
-        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden `
+    # Every server start resolves the same runtime root the checks above used.
+    $effective = @("--root", $Root)
+    if ($null -ne $arguments) { $effective += $arguments }
+
+    return Start-Process -FilePath $exe -ArgumentList $effective `
+        -WorkingDirectory $Root -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 }
 
@@ -118,14 +123,14 @@ function Wait-ForPort([int]$Port, [int]$TimeoutMs = 10000) {
 }
 
 New-FixtureTree
-Remove-Item (Join-Path $ExeDir "runtime.toml") -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $Root "tmsrv.runtime.toml") -Force -ErrorAction SilentlyContinue
 Write-Settings
 
 # --- 1. Missing / invalid configuration fails the boot ---------------------
 
 Remove-Item $settingsPath -Force
-$missingOut = Join-Path $ExeDir "missing.out"
-$missingErr = Join-Path $ExeDir "missing.err"
+$missingOut = Join-Path $BinDir "missing.out"
+$missingErr = Join-Path $BinDir "missing.err"
 $process = Start-Captured $null $missingOut $missingErr
 $process.WaitForExit(15000) | Out-Null
 if (-not $process.HasExited) { $process.Kill() }
@@ -150,32 +155,32 @@ $ok = ($process.ExitCode -ne 0) -and ($text -match "server_list")
 $results += [pscustomobject]@{ Test = "unmatched local address fails boot"; Passed = $ok; Detail = "exit=$($process.ExitCode)" }
 
 Write-Settings
-$check = Start-Process -FilePath $exe -ArgumentList "--check-settings" `
-    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden -Wait
+$check = Start-Process -FilePath $exe -ArgumentList @("--root", $Root, "--check-settings") `
+    -WorkingDirectory $Root -PassThru -WindowStyle Hidden -Wait
 $results += [pscustomobject]@{ Test = "check-settings"; Passed = ($check.ExitCode -eq 0);
     Detail = "exit=$($check.ExitCode)" }
 
-$checkContent = Start-Process -FilePath $exe -ArgumentList "--check-content" `
-    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden -Wait
+$checkContent = Start-Process -FilePath $exe -ArgumentList @("--root", $Root, "--check-content") `
+    -WorkingDirectory $Root -PassThru -WindowStyle Hidden -Wait
 $results += [pscustomobject]@{ Test = "check-content"; Passed = ($checkContent.ExitCode -eq 0);
     Detail = "exit=$($checkContent.ExitCode)" }
 
-$manifest = Join-Path $CommonDir "content\manifest.toml"
+$manifest = Join-Path $DataDir "manifest.toml"
 $hiddenManifest = "$manifest.hidden"
 Move-Item $manifest $hiddenManifest -Force
-$invalidOut = Join-Path $ExeDir "content-invalid.out"
-$invalidErr = Join-Path $ExeDir "content-invalid.err"
-$invalid = Start-Process -FilePath $exe -ArgumentList "--check-content" `
-    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden `
+$invalidOut = Join-Path $BinDir "content-invalid.out"
+$invalidErr = Join-Path $BinDir "content-invalid.err"
+$invalid = Start-Process -FilePath $exe -ArgumentList @("--root", $Root, "--check-content") `
+    -WorkingDirectory $Root -PassThru -WindowStyle Hidden `
     -RedirectStandardOutput $invalidOut -RedirectStandardError $invalidErr -Wait
 $invalidText = if (Test-Path $invalidErr) { Get-Content $invalidErr -Raw } else { "" }
 $invalidOk = ($invalid.ExitCode -ne 0) -and ($invalidText -match "manifest")
 $results += [pscustomobject]@{ Test = "check-content rejects a missing manifest"; Passed = $invalidOk;
     Detail = "exit=$($invalid.ExitCode)" }
 Move-Item $hiddenManifest $manifest -Force
-$noRuntime = -not (Test-Path (Join-Path $ExeDir "runtime.toml"))
+$noRuntime = -not (Test-Path (Join-Path $Root "tmsrv.runtime.toml"))
 $results += [pscustomobject]@{ Test = "check-content writes no runtime file"; Passed = $noRuntime;
-    Detail = "runtime.toml absent=$noRuntime" }
+    Detail = "tmsrv.runtime.toml absent=$noRuntime" }
 
 # --- 2. Headless run with a stub DB link ----------------------------------
 
@@ -199,8 +204,8 @@ if ($dbListener -eq $null) {
 $dbAccept = $null
 if ($dbListener -ne $null) { $dbAccept = $dbListener.AcceptTcpClientAsync() }
 
-$runOut = Join-Path $ExeDir "smoke.out"
-$runErr = Join-Path $ExeDir "smoke.err"
+$runOut = Join-Path $BinDir "smoke.out"
+$runErr = Join-Path $BinDir "smoke.err"
 $server = Start-Captured $null $runOut $runErr
 
 try {
@@ -267,7 +272,8 @@ try {
 
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = $exe
-    $psi.WorkingDirectory = $ExeDir
+    $psi.Arguments = "--root `"$Root`""
+    $psi.WorkingDirectory = $Root
     $psi.UseShellExecute = $false
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
@@ -359,21 +365,21 @@ address = $MacAddress
 
 function Test-MacLogin([string]$MacAddress, [int]$A, [int]$B, [int]$C, [int]$D, [string]$Expect) {
     Write-SettingsWithMac $MacAddress
-    Remove-Item (Join-Path $ExeDir "runtime.toml") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $Root "tmsrv.runtime.toml") -Force -ErrorAction SilentlyContinue
 
-    $probeOut = Join-Path $ExeDir "mac-$Expect.out"
-    $probeErr = Join-Path $ExeDir "mac-$Expect.err"
+    $probeOut = Join-Path $BinDir "mac-$Expect.out"
+    $probeErr = Join-Path $BinDir "mac-$Expect.err"
 
     # The probe owns the DB stub, so it must bind port 7514 before TMSrv boots.
-    $probe = Start-Process -FilePath (Join-Path $ExeDir "mac_block_probe.exe") `
+    $probe = Start-Process -FilePath (Join-Path $BinDir "mac_block_probe.exe") `
         -ArgumentList @("$A", "$B", "$C", "$D", "PROBE", $Expect) `
-        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden `
+        -WorkingDirectory $Root -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $probeOut -RedirectStandardError $probeErr
 
     Start-Sleep -Milliseconds 400
 
-    $serverOut = Join-Path $ExeDir "mac-server-$Expect.out"
-    $serverErr = Join-Path $ExeDir "mac-server-$Expect.err"
+    $serverOut = Join-Path $BinDir "mac-server-$Expect.out"
+    $serverErr = Join-Path $BinDir "mac-server-$Expect.err"
     $server = Start-Captured $null $serverOut $serverErr
 
     if (-not (Wait-ProcessExit $probe 30000)) { $probe.Kill(); $probe.WaitForExit() }
@@ -421,23 +427,24 @@ $security
     Set-Content -Path $settingsPath -Value $text -Encoding ascii
 }
 
-$readyPath = Join-Path $ExeDir "mac-ready.flag"
-$triggerPath = Join-Path $ExeDir "mac-trigger.flag"
+$readyPath = Join-Path $BinDir "mac-ready.flag"
+$triggerPath = Join-Path $BinDir "mac-trigger.flag"
 Remove-Item $readyPath, $triggerPath -Force -ErrorAction SilentlyContinue
 
 Write-ReloadSettings "" 100
-Remove-Item (Join-Path $ExeDir "runtime.toml") -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $Root "tmsrv.runtime.toml") -Force -ErrorAction SilentlyContinue
 
-$probeOut = Join-Path $ExeDir "mac-reload.out"
-$probeErr = Join-Path $ExeDir "mac-reload.err"
-$probe = Start-Process -FilePath (Join-Path $ExeDir "mac_block_probe.exe") `
+$probeOut = Join-Path $BinDir "mac-reload.out"
+$probeErr = Join-Path $BinDir "mac-reload.err"
+$probe = Start-Process -FilePath (Join-Path $BinDir "mac_block_probe.exe") `
     -ArgumentList @("8", "8", "8", "8", "PROBE", "reload-blocked", $readyPath, $triggerPath) `
-    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden `
+    -WorkingDirectory $Root -PassThru -WindowStyle Hidden `
     -RedirectStandardOutput $probeOut -RedirectStandardError $probeErr
 
 $reloadPsi = [System.Diagnostics.ProcessStartInfo]::new()
 $reloadPsi.FileName = $exe
-$reloadPsi.WorkingDirectory = $ExeDir
+$reloadPsi.Arguments = "--root `"$Root`""
+$reloadPsi.WorkingDirectory = $Root
 $reloadPsi.UseShellExecute = $false
 $reloadPsi.RedirectStandardInput = $true
 $reloadPsi.RedirectStandardOutput = $true

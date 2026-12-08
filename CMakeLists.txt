@@ -541,62 +541,22 @@ target_include_directories(dbsrv PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Code/DBSrv)
 target_link_libraries(dbsrv PRIVATE w2pp_core w2pp_storage)
 
 # ---------------------------------------------------------------------------
-# Optional release tree
-#
-# The old MSBuild projects wrote into ..\release\<Project>\run. No preset does
-# that any more: the build tree is the normal run location, and a build copies
-# the servers next to an existing runtime tree only when the operator passes an
-# explicit -DW2PP_RELEASE_ROOT=<path>.
-# ---------------------------------------------------------------------------
-
-set(W2PP_RELEASE_ROOT "" CACHE PATH
-    "Optional release tree that receives the built server executables")
-
-function(w2pp_copy_to_release target folder)
-  if(W2PP_RELEASE_ROOT)
-    set(release_dir "${W2PP_RELEASE_ROOT}/${folder}/run")
-    # Copy the PDB next to the executable when the configuration produces one
-    # (Debug does, Release does not), so a debugger attached to the release
-    # tree always resolves symbols for the exact binary it is running.
-    if(CMAKE_GENERATOR MATCHES "Visual Studio")
-      set(pdb_arg "-DPDB_FILE=$<TARGET_PDB_FILE:${target}>")
-    else()
-      set(pdb_arg "-DPDB_FILE=")
-    endif()
-    add_custom_command(TARGET ${target} POST_BUILD
-      COMMAND ${CMAKE_COMMAND}
-              "-DEXE_FILE=$<TARGET_FILE:${target}>"
-              "${pdb_arg}"
-              "-DDEST_DIR=${release_dir}"
-              -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_to_release.cmake"
-      COMMENT "Copying ${target} to ${release_dir}"
-      VERBATIM)
-  endif()
-endfunction()
-
-w2pp_copy_to_release(tmsrv TMSRV)
-w2pp_copy_to_release(dbsrv DBSRV)
-
-# ---------------------------------------------------------------------------
 # Install layout and release archive
 #
-# The install rules are the single description of a deployable payload: the
-# servers land under <prefix>/<SRV>/run so the executable-relative ../../Common
-# content root keeps working, the operator CLIs land in bin/, and the sample
-# settings document and the service definitions land in share/ and their own
-# directories. Nothing operator-owned is installed: no settings.toml,
-# runtime.toml, log, content pack or credential.
+# The install rules are the single description of a deployable payload: every
+# executable lands in <prefix>/bin, so a server resolves <prefix> as the parent
+# of its own directory and finds settings.toml, data/ and logs/ there. The
+# sample settings document and the version file land in share/ and the service
+# definitions in their own directory. Nothing operator-owned is installed: no
+# settings.toml, runtime overrides document, log, content pack or credential,
+# and no release tree is written at build time.
 #
 # The archive is Linux-only because it is the Linux x86_64 Release artifact
 # published on version tags. The rules themselves are harmless on Windows and
 # stay inert without an install or package step.
 # ---------------------------------------------------------------------------
 
-set(W2PP_INSTALL_SERVER_DIR_TMSRV "TMSRV/run")
-set(W2PP_INSTALL_SERVER_DIR_DBSRV "DBSRV/run")
-
-install(TARGETS tmsrv RUNTIME DESTINATION ${W2PP_INSTALL_SERVER_DIR_TMSRV})
-install(TARGETS dbsrv RUNTIME DESTINATION ${W2PP_INSTALL_SERVER_DIR_DBSRV})
+install(TARGETS tmsrv dbsrv RUNTIME DESTINATION bin)
 install(TARGETS content-pack dbimport settings-migrate RUNTIME DESTINATION bin)
 
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/settings.sample.toml
@@ -725,8 +685,8 @@ if(BUILD_TESTING)
       NAME dbsrv-loopback
       COMMAND ${W2PP_PWSH} -NoProfile -ExecutionPolicy Bypass
               -File "${CMAKE_SOURCE_DIR}/tests/integration/dbsrv_loopback.ps1"
-              -ExeDir "$<TARGET_FILE_DIR:dbsrv>"
-              -CommonDir "$<TARGET_FILE_DIR:dbsrv>/../../Common"
+              -Root "${CMAKE_BINARY_DIR}/testroot/$<CONFIG>/dbsrv-loopback"
+              -BinDir "$<TARGET_FILE_DIR:dbsrv>"
     )
     set_tests_properties(dbsrv-loopback PROPERTIES
       LABELS integration
@@ -738,8 +698,8 @@ if(BUILD_TESTING)
       NAME tmsrv-smoke
       COMMAND ${W2PP_PWSH} -NoProfile -ExecutionPolicy Bypass
               -File "${CMAKE_SOURCE_DIR}/tests/integration/tmsrv_smoke.ps1"
-              -ExeDir "$<TARGET_FILE_DIR:tmsrv>"
-              -CommonDir "$<TARGET_FILE_DIR:tmsrv>/../../Common"
+              -Root "${CMAKE_BINARY_DIR}/testroot/$<CONFIG>/tmsrv-smoke"
+              -BinDir "$<TARGET_FILE_DIR:tmsrv>"
     )
     set_tests_properties(tmsrv-smoke PROPERTIES
       LABELS integration
@@ -750,8 +710,8 @@ if(BUILD_TESTING)
       NAME dbsrv-db-smoke
       COMMAND ${W2PP_PWSH} -NoProfile -ExecutionPolicy Bypass
               -File "${CMAKE_SOURCE_DIR}/tests/integration/dbsrv_db_smoke.ps1"
-              -ExeDir "$<TARGET_FILE_DIR:dbsrv>"
-              -CommonDir "$<TARGET_FILE_DIR:dbsrv>/../../Common"
+              -Root "${CMAKE_BINARY_DIR}/testroot/$<CONFIG>/dbsrv-db-smoke"
+              -BinDir "$<TARGET_FILE_DIR:dbsrv>"
     )
     set_tests_properties(dbsrv-db-smoke PROPERTIES
       LABELS integration
@@ -763,8 +723,8 @@ if(BUILD_TESTING)
       NAME dbsrv-db-paths
       COMMAND ${W2PP_PWSH} -NoProfile -ExecutionPolicy Bypass
               -File "${CMAKE_SOURCE_DIR}/tests/integration/dbsrv_db_paths.ps1"
-              -ExeDir "$<TARGET_FILE_DIR:dbsrv>"
-              -CommonDir "$<TARGET_FILE_DIR:dbsrv>/../../Common"
+              -Root "${CMAKE_BINARY_DIR}/testroot/$<CONFIG>/dbsrv-db-paths"
+              -BinDir "$<TARGET_FILE_DIR:dbsrv>"
     )
     set_tests_properties(dbsrv-db-paths PROPERTIES
       LABELS integration
@@ -776,7 +736,8 @@ if(BUILD_TESTING)
       NAME dbsrv-operator-sql
       COMMAND ${W2PP_PWSH} -NoProfile -ExecutionPolicy Bypass
               -File "${CMAKE_SOURCE_DIR}/tests/integration/dbsrv_operator_sql.ps1"
-              -ExeDir "$<TARGET_FILE_DIR:dbsrv>"
+              -Root "${CMAKE_BINARY_DIR}/testroot/$<CONFIG>/dbsrv-operator-sql"
+              -BinDir "$<TARGET_FILE_DIR:dbsrv>"
     )
     set_tests_properties(dbsrv-operator-sql PROPERTIES
       LABELS integration
@@ -788,7 +749,7 @@ if(BUILD_TESTING)
       NAME guild-state-restart
       COMMAND ${W2PP_PWSH} -NoProfile -ExecutionPolicy Bypass
               -File "${CMAKE_SOURCE_DIR}/tests/db/run_db_tests.ps1"
-              -Command "& '${CMAKE_SOURCE_DIR}/tests/integration/guild_state_restart.ps1' -ExeDir '$<TARGET_FILE_DIR:dbsrv>' -CommonDir '$<TARGET_FILE_DIR:dbsrv>/../../Common'"
+              -Command "& '${CMAKE_SOURCE_DIR}/tests/integration/guild_state_restart.ps1' -Root '${CMAKE_BINARY_DIR}/testroot/$<CONFIG>/guild-state-restart' -BinDir '$<TARGET_FILE_DIR:dbsrv>'"
     )
     set_tests_properties(guild-state-restart PROPERTIES
       LABELS "integration;db"
@@ -828,6 +789,7 @@ if(BUILD_TESTING)
       NAME posix-smoke
       COMMAND ${W2PP_BASH} "${CMAKE_SOURCE_DIR}/tests/integration/posix_smoke.sh"
               --exe-dir "$<TARGET_FILE_DIR:tmsrv>"
+              --root "${CMAKE_BINARY_DIR}/testroot/posix-smoke"
               --source-dir "${CMAKE_SOURCE_DIR}"
     )
     set_tests_properties(posix-smoke PROPERTIES

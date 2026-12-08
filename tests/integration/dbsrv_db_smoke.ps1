@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     Live DBSrv + PostgreSQL login smoke test.
@@ -15,19 +15,24 @@
     Exit 0 when the admitted/wrong/missing signals are the expected ones.
 #>
 param(
-    [string]$ExeDir = "",
-    [string]$CommonDir = ""
+    [string]$BinDir = "",
+    [string]$Root = ""
 )
 
 $ErrorActionPreference = "Stop"
 
-if ($ExeDir -eq "") { $ExeDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
-if ($CommonDir -eq "") { $CommonDir = Join-Path $PSScriptRoot "..\..\build\Common" }
+if ($BinDir -eq "") { $BinDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
 
-$ExeDir = (Resolve-Path $ExeDir).Path
-$CommonDir = [System.IO.Path]::GetFullPath($CommonDir)
+$BinDir = (Resolve-Path $BinDir).Path
+if ($Root -eq "") { $Root = Join-Path $PSScriptRoot "..\..\build\testroot" }
+if (-not (Test-Path $Root)) { New-Item -ItemType Directory -Path $Root -Force | Out-Null }
+$Root = [System.IO.Path]::GetFullPath($Root)
+$DataDir = Join-Path $Root "data"
+$LogDir = Join-Path $Root "logs"
+New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
-$packRoot = Join-Path $CommonDir "content"
+$packRoot = $DataDir
 $manifest = Join-Path $packRoot "manifest.toml"
 
 # The game server requires the maps pack, so a cached manifest that predates it
@@ -46,7 +51,7 @@ if ($needsMigrate) {
     try {
         $preparer = Join-Path $PSScriptRoot "..\fixtures\content\prepare_legacy_source.ps1"
         & $preparer -Destination $migrateSource | Out-Null
-        $packer = Join-Path $ExeDir "content-pack.exe"
+        $packer = Join-Path $BinDir "content-pack.exe"
         & $packer migrate --source $migrateSource --output $packRoot | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
     }
@@ -66,7 +71,7 @@ $fixtureRoot = Join-Path $env:TEMP "w2pp_e2e_fixture_$PID"
 function Count-ListenLines {
     $count = 0
 
-    $logs = @(Get-ChildItem (Join-Path $ExeDir "Log") -Filter "*.txt" -File -ErrorAction SilentlyContinue)
+    $logs = @(Get-ChildItem ($LogDir) -Filter "*.log" -File -ErrorAction SilentlyContinue)
 
     foreach ($log in $logs) {
         $text = Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue
@@ -79,8 +84,8 @@ function Count-ListenLines {
 function Start-DbServer {
     $before = Count-ListenLines
 
-    $script:server = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
-        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
+    $script:server = Start-Process -FilePath (Join-Path $BinDir "dbsrv.exe") `
+        -ArgumentList @("--root", $Root) -WorkingDirectory $Root -PassThru -WindowStyle Hidden
 
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
 
@@ -117,39 +122,39 @@ sslmode = "$pgSslMode"
 local_ip = "127.0.0.1"
 "@
 
-    $settingsPath = Join-Path $ExeDir "settings.toml"
+    $settingsPath = Join-Path $Root "settings.toml"
     Set-Content -Path $settingsPath -Value $settings -Encoding ascii
 
-    $check = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
-        -ArgumentList "--check-settings" -WorkingDirectory $ExeDir `
+    $check = Start-Process -FilePath (Join-Path $BinDir "dbsrv.exe") `
+        -ArgumentList @("--root", $Root, "--check-settings") -WorkingDirectory $Root `
         -PassThru -WindowStyle Hidden -Wait
     if ($check.ExitCode -ne 0) { throw "dbsrv --check-settings failed" }
 
     if (Test-Path $fixtureRoot) { Remove-Item $fixtureRoot -Recurse -Force }
 
-    & (Join-Path $ExeDir "legacy_fixture.exe") $fixtureRoot E2E hunter2 E2ECHAR | Out-Null
+    & (Join-Path $BinDir "legacy_fixture.exe") $fixtureRoot E2E hunter2 E2ECHAR | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "legacy_fixture failed" }
 
-    & (Join-Path $ExeDir "dbimport.exe") --source $fixtureRoot --settings $settingsPath --report (Join-Path $fixtureRoot "import.txt") | Out-Null
+    & (Join-Path $BinDir "dbimport.exe") --source $fixtureRoot --settings $settingsPath --report (Join-Path $fixtureRoot "import.txt") | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "dbimport failed" }
     Get-Content (Join-Path $fixtureRoot "import.txt") | ForEach-Object { Write-Host "import: $_" }
 
     Start-DbServer
 
-    & (Join-Path $ExeDir "db_login_probe.exe") 127.0.0.1 7514 MISSING hunter2
+    & (Join-Path $BinDir "db_login_probe.exe") 127.0.0.1 7514 MISSING hunter2
     $missing = $LASTEXITCODE
 
-    & (Join-Path $ExeDir "db_login_probe.exe") 127.0.0.1 7514 E2E wrong
+    & (Join-Path $BinDir "db_login_probe.exe") 127.0.0.1 7514 E2E wrong
     $wrong = $LASTEXITCODE
 
-    & (Join-Path $ExeDir "db_login_probe.exe") 127.0.0.1 7514 E2E hunter2
+    & (Join-Path $BinDir "db_login_probe.exe") 127.0.0.1 7514 E2E hunter2
     $admitted = $LASTEXITCODE
 
     Write-Host "probe results: admitted=$admitted wrong=$wrong missing=$missing"
 
     if ($admitted -ne 0) {
-        if (Test-Path (Join-Path $ExeDir "Log")) {
-            Get-ChildItem (Join-Path $ExeDir "Log") -File | ForEach-Object {
+        if (Test-Path ($LogDir)) {
+            Get-ChildItem ($LogDir) -File | ForEach-Object {
                 Write-Host "log $($_.Name):"
                 Get-Content $_.FullName -Tail 20 | ForEach-Object { Write-Host "  $_" }
             }

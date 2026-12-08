@@ -6,10 +6,11 @@
 #    units carry that root (no @W2PP_ROOT@ placeholder left).
 # 3. Checks the packaged version file against `--version`.
 # 4. Migrates the fixture content and marks the database as an empty store.
-# 5. Starts both servers from the installed run directories with the database
+# 5. Starts both servers from the installed bin/ directory with the database
 #    password taken from an environment file only, and shuts them down with
 #    SIGTERM, which must exit 0.
-# 6. Runs the packaged log retention script and checks compression and pruning.
+# 6. Checks that the servers wrote their own dated log files and that the
+#    payload ships no log-rotation script.
 #
 # The archive is produced with `cpack` in the build directory, so this test is
 # skipped (CTest 77) when it has not been built or when no database is
@@ -68,7 +69,7 @@ trap cleanup EXIT INT TERM
 
 fail() {
 	echo "FAIL: $*" >&2
-	for log in "$ROOT"/*.log "$RUNTIME"/DBSRV/run/Log/*.txt "$RUNTIME"/TMSRV/run/Log/*.txt; do
+	for log in "$ROOT"/*.log "$RUNTIME"/logs/*.log; do
 		[ -f "$log" ] || continue
 		echo "--- $log ---" >&2
 		tail -n 30 "$log" >&2 || true
@@ -91,19 +92,11 @@ sh "$PAYLOAD/install.sh" --root "$RUNTIME" --user "$(id -un)" \
 	fail "install.sh failed (see $ROOT/install.log)"
 pass "install.sh populated the runtime root"
 
-[ -x "$RUNTIME/DBSRV/run/dbsrv" ] || fail "dbsrv is missing from the runtime root"
-[ -x "$RUNTIME/TMSRV/run/tmsrv" ] || fail "tmsrv is missing from the runtime root"
-[ -x "$RUNTIME/bin/log-retention.sh" ] || fail "log-retention.sh is missing"
-
-# The servers never create their log directories, so a missing ./Log would
-# silently discard every log line. install.sh must provide them.
-for server in DBSRV TMSRV; do
-	for dir in Log DayLog chat_log item_log; do
-		[ -d "$RUNTIME/$server/run/$dir" ] ||
-			fail "$server/run/$dir is missing; the servers would drop every log line"
-	done
-done
-pass "log directories exist for both servers"
+[ -x "$RUNTIME/bin/dbsrv" ] || fail "dbsrv is missing from the runtime root"
+[ -x "$RUNTIME/bin/tmsrv" ] || fail "tmsrv is missing from the runtime root"
+[ -d "$RUNTIME/logs" ] || fail "the runtime root has no logs directory"
+[ -d "$RUNTIME/data" ] || fail "the runtime root has no data directory"
+pass "binaries and the log and data directories exist in the runtime root"
 
 for unit in dbsrv.service tmsrv@.service; do
 	[ -f "$ROOT/units/$unit" ] || fail "unit $unit was not installed"
@@ -114,7 +107,7 @@ pass "units are rendered for the runtime root"
 
 # --- version ----------------------------------------------------------------
 
-version_line="$("$RUNTIME/DBSRV/run/dbsrv" --version)" || fail "dbsrv --version failed"
+version_line="$("$RUNTIME/bin/dbsrv" --version)" || fail "dbsrv --version failed"
 version_file="$(cat "$RUNTIME/share/w2pp-version.txt")"
 server_version="${version_line#dbsrv }"
 [ "$server_version" = "${version_file#w2pp }" ] ||
@@ -127,21 +120,19 @@ bash "$SOURCE_DIR/tests/fixtures/content/prepare_legacy_source.sh" "$ROOT/legacy
 	fail "tests/fixtures/content/prepare_legacy_source.sh failed"
 
 "$RUNTIME/bin/content-pack" migrate --source "$ROOT/legacy" \
-	--output "$RUNTIME/Common/content" > "$ROOT/content-migrate.log" 2>&1 ||
+	--output "$RUNTIME/data" > "$ROOT/content-migrate.log" 2>&1 ||
 	fail "content-pack migrate failed (see $ROOT/content-migrate.log)"
 
-for server in DBSRV TMSRV; do
-	printf 'config_version = 1\n\n[[server_list.groups]]\naddress = "127.0.0.1"\ngame_servers = ["127.0.0.1"]\n\n[dbsrv]\nhost = "%s"\nport = %s\ndatabase = "%s"\nuser = "%s"\nsslmode = "%s"\nadmin_ips = []\n\n[tmsrv]\nlocal_ip = "127.0.0.1"\n' \
-		"$W2PP_PG_HOST" "${W2PP_PG_PORT:-5432}" "${W2PP_PG_DATABASE:-w2pp}" \
-		"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" \
-		> "$RUNTIME/$server/run/settings.toml"
-done
+printf 'config_version = 1\n\n[[server_list.groups]]\naddress = "127.0.0.1"\ngame_servers = ["127.0.0.1"]\n\n[dbsrv]\nhost = "%s"\nport = %s\ndatabase = "%s"\nuser = "%s"\nsslmode = "%s"\nadmin_ips = []\n\n[tmsrv]\nlocal_ip = "127.0.0.1"\n' \
+	"$W2PP_PG_HOST" "${W2PP_PG_PORT:-5432}" "${W2PP_PG_DATABASE:-w2pp}" \
+	"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" \
+	> "$RUNTIME/settings.toml"
 
-"$RUNTIME/DBSRV/run/dbsrv" --check-settings > "$ROOT/dbsrv-check-settings.log" 2>&1 ||
+"$RUNTIME/bin/dbsrv" --check-settings > "$ROOT/dbsrv-check-settings.log" 2>&1 ||
 	fail "dbsrv --check-settings failed"
-"$RUNTIME/TMSRV/run/tmsrv" --check-settings > "$ROOT/tmsrv-check-settings.log" 2>&1 ||
+"$RUNTIME/bin/tmsrv" --check-settings > "$ROOT/tmsrv-check-settings.log" 2>&1 ||
 	fail "tmsrv --check-settings failed"
-"$RUNTIME/TMSRV/run/tmsrv" --check-content > "$ROOT/tmsrv-check-content.log" 2>&1 ||
+"$RUNTIME/bin/tmsrv" --check-content > "$ROOT/tmsrv-check-content.log" 2>&1 ||
 	fail "tmsrv --check-content failed"
 pass "installed payload passes both preflight check modes"
 
@@ -159,7 +150,7 @@ db_env() {
 	set +a
 }
 
-(cd "$RUNTIME/DBSRV/run" && db_env && "$RUNTIME/bin/dbimport" --empty) \
+(cd "$RUNTIME" && db_env && "$RUNTIME/bin/dbimport" --empty) \
 	> "$ROOT/dbimport.log" 2>&1 || fail "dbimport --empty failed (see $ROOT/dbimport.log)"
 pass "database marked as an empty store through the environment file"
 
@@ -197,7 +188,7 @@ wait_for_exit() {
 
 # --- servers ----------------------------------------------------------------
 
-(cd "$RUNTIME/DBSRV/run" && db_env && exec "$RUNTIME/DBSRV/run/dbsrv") \
+(cd "$RUNTIME" && db_env && exec "$RUNTIME/bin/dbsrv") \
 	> "$ROOT/dbsrv.log" 2>&1 &
 DBSRV_PID=$!
 wait_for_port 7514 20 || fail "DBSrv did not listen on 7514"
@@ -208,7 +199,7 @@ pass "DBSrv starts from the installed run directory with the environment file"
 CONSOLE_FIFO="$ROOT/tmsrv.fifo"
 mkfifo "$CONSOLE_FIFO" || fail "mkfifo"
 
-(cd "$RUNTIME/TMSRV/run" && W2PP_FORCE_CONSOLE=1 exec "$RUNTIME/TMSRV/run/tmsrv") \
+(cd "$RUNTIME" && W2PP_FORCE_CONSOLE=1 exec "$RUNTIME/bin/tmsrv") \
 	< "$CONSOLE_FIFO" > "$ROOT/tmsrv-console.log" 2>&1 &
 TMSRV_PID=$!
 
@@ -229,16 +220,16 @@ done
 pass "the documented listeners are bound: 8281, 7514, 8895"
 
 # Each server must actually write a dated log file, which is the observable
-# proof that the log directory exists and is writable under the unit sandbox.
-for server in DBSRV TMSRV; do
+# proof that the shared log directory exists and is writable by both units.
+for server in dbsrv tmsrv; do
 	log_deadline=$((SECONDS + 10))
-	until compgen -G "$RUNTIME/$server/run/Log/*.txt" > /dev/null; do
+	until compgen -G "$RUNTIME/logs/$server-server-*.log" > /dev/null; do
 		[ "$SECONDS" -lt "$log_deadline" ] ||
-			fail "$server wrote no Log/*.txt file"
+			fail "$server wrote no dated log file under <root>/logs"
 		sleep 0.2
 	done
 done
-pass "both servers write a dated log file into their run directory"
+pass "both servers write a dated log file into the shared log directory"
 
 printf 'reloadmob\n' >&3
 
@@ -261,7 +252,7 @@ pass "TMSrv exits 0 after the console quit command"
 
 # Second run: SIGTERM must take the same graceful path as quit, which is what
 # systemd sends on `systemctl stop`.
-(cd "$RUNTIME/TMSRV/run" && exec "$RUNTIME/TMSRV/run/tmsrv") > "$ROOT/tmsrv.log" 2>&1 &
+(cd "$RUNTIME" && exec "$RUNTIME/bin/tmsrv") > "$ROOT/tmsrv.log" 2>&1 &
 TMSRV_PID=$!
 wait_for_port 8281 20 || fail "TMSrv did not listen on 8281 for the SIGTERM run"
 
@@ -287,7 +278,7 @@ pass "DBSrv exits 0 on SIGTERM"
 
 active_logs=0
 
-for pattern in "$RUNTIME"/*/run/Log/*.log "$RUNTIME"/*/run/*.log; do
+for pattern in "$RUNTIME"/logs/*.log; do
 	[ -f "$pattern" ] || continue
 	active_logs=$((active_logs + 1))
 done

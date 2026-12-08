@@ -2,7 +2,7 @@
 # Container smoke test: proves the packaged payload runs on a clean host.
 #
 # The archive is unpacked on the host into a scratch runtime root, migrated
-# fixture content is placed at <root>/Common, and a stock ubuntu:24.04 container
+# fixture content is placed at <root>/data, and a stock ubuntu:24.04 container
 # then runs the version query and both preflight check modes from the mounted
 # tree. Nothing is installed inside the container, so a new shared dependency or
 # a missing system library fails here instead of at the operator.
@@ -57,17 +57,17 @@ tar xzf "$ARCHIVE" -C "$ROOT/unpack" || fail "cannot unpack $ARCHIVE"
 PAYLOAD="$(find "$ROOT/unpack" -maxdepth 1 -mindepth 1 -type d | head -n1)"
 [ -n "$PAYLOAD" ] || fail "the archive has no top-level directory"
 
-for server in TMSRV DBSRV; do
-	mkdir -p "$ROOT/root/$server/run"
-	cp "$PAYLOAD/$server/run/$(echo "$server" | tr 'A-Z' 'a-z')" \
-		"$ROOT/root/$server/run/"
-	chmod 0755 "$ROOT/root/$server/run/$(echo "$server" | tr 'A-Z' 'a-z')"
+# The container mounts one runtime root: <root>/bin for the binaries, data/ for
+# the packs and logs/ for the servers' own log files.
+mkdir -p "$ROOT/root/bin" "$ROOT/root/data" "$ROOT/root/logs"
+for binary in tmsrv dbsrv; do
+	cp "$PAYLOAD/bin/$binary" "$ROOT/root/bin/"
+	chmod 0755 "$ROOT/root/bin/$binary"
 done
 
 # --- settings and content ---------------------------------------------------
 
-for server in TMSRV DBSRV; do
-	cat > "$ROOT/root/$server/run/settings.toml" <<'TOML'
+cat > "$ROOT/root/settings.toml" <<'TOML'
 config_version = 1
 
 [[server_list.groups]]
@@ -80,7 +80,6 @@ admin_ips = []
 [tmsrv]
 local_ip = "127.0.0.1"
 TOML
-done
 
 if ! bash "$SOURCE_DIR/tests/fixtures/content/prepare_legacy_source.sh" "$ROOT/legacy" > /dev/null 2>&1; then
 	echo "skip: the content fixtures are not available" >&2
@@ -88,7 +87,7 @@ if ! bash "$SOURCE_DIR/tests/fixtures/content/prepare_legacy_source.sh" "$ROOT/l
 fi
 
 if ! "$PAYLOAD/bin/content-pack" migrate --source "$ROOT/legacy" \
-	--output "$ROOT/root/Common/content" > "$ROOT/migrate.log" 2>&1; then
+	--output "$ROOT/root/data" > "$ROOT/migrate.log" 2>&1; then
 	echo "skip: content migration failed (see $ROOT/migrate.log)" >&2
 	exit 77
 fi
@@ -99,25 +98,25 @@ run_in_container() {
 	docker run --rm -v "$ROOT/root:/w2pp:ro" ubuntu:24.04 sh -c "$1"
 }
 
-version="$(run_in_container '/w2pp/TMSRV/run/tmsrv --version')" ||
+version="$(run_in_container '/w2pp/bin/tmsrv --version')" ||
 	fail "tmsrv --version failed in ubuntu:24.04"
 [ "$version" = "tmsrv $(cat "$PAYLOAD/share/w2pp-version.txt" | sed 's/^w2pp //')" ] ||
 	fail "unexpected version output: $version"
 pass "ubuntu:24.04 runs the packaged tmsrv ($version)"
 
-run_in_container '/w2pp/DBSRV/run/dbsrv --version' > /dev/null ||
+run_in_container '/w2pp/bin/dbsrv --version' > /dev/null ||
 	fail "dbsrv --version failed in ubuntu:24.04"
 pass "ubuntu:24.04 runs the packaged dbsrv"
 
-run_in_container 'cd /w2pp/TMSRV/run && /w2pp/TMSRV/run/tmsrv --check-settings' > /dev/null ||
+run_in_container 'cd /w2pp && /w2pp/bin/tmsrv --check-settings' > /dev/null ||
 	fail "tmsrv --check-settings failed in ubuntu:24.04"
-run_in_container 'cd /w2pp/DBSRV/run && /w2pp/DBSRV/run/dbsrv --check-settings' > /dev/null ||
+run_in_container 'cd /w2pp && /w2pp/bin/dbsrv --check-settings' > /dev/null ||
 	fail "dbsrv --check-settings failed in ubuntu:24.04"
 pass "both preflight settings checks pass on a clean image"
 
-run_in_container 'cd /w2pp/TMSRV/run && /w2pp/TMSRV/run/tmsrv --check-content' > /dev/null ||
+run_in_container 'cd /w2pp && /w2pp/bin/tmsrv --check-content' > /dev/null ||
 	fail "tmsrv --check-content failed in ubuntu:24.04"
-run_in_container 'cd /w2pp/DBSRV/run && /w2pp/DBSRV/run/dbsrv --check-content' > /dev/null ||
+run_in_container 'cd /w2pp && /w2pp/bin/dbsrv --check-content' > /dev/null ||
 	fail "dbsrv --check-content failed in ubuntu:24.04"
 pass "both preflight content checks pass on a clean image"
 

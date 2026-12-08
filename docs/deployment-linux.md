@@ -18,18 +18,15 @@ built from the Linux x86_64 Release configuration:
 ```
 w2pp-<version>-linux-x64/
   install.sh                        # installs this payload into a runtime root
-  TMSRV/run/tmsrv                   # game server
-  DBSRV/run/dbsrv                   # DB server
+  bin/tmsrv                         # game server
+  bin/dbsrv                         # DB server
   bin/content-pack                  # legacy content converter
   bin/dbimport                      # legacy account/char import
   bin/settings-migrate              # legacy settings conversion
-  bin/log-retention.sh              # log compression/retention
   share/settings.sample.toml        # documented settings template
   share/w2pp-version.txt            # payload version
   systemd/dbsrv.service
   systemd/tmsrv@.service
-  systemd/w2pp-logretention.service
-  systemd/w2pp-logretention.timer
   systemd/dbsrv.env.example
 ```
 
@@ -38,8 +35,9 @@ GitHub pre-release, which is useful for validating the pipeline without claiming
 a stable version. The version inside the archive always matches the tag's base
 version.
 
-The archive never contains `settings.toml`, `runtime.toml`, logs, content packs,
-database dumps or credentials. The servers link PostgreSQL and OpenSSL
+The archive never contains `settings.toml`, a runtime overrides document, logs,
+content packs, database dumps or credentials. There is no log-rotation script or
+timer: the servers rotate and prune their own files. The servers link PostgreSQL and OpenSSL
 statically, so no database client package is required; only the C++ runtime and
 glibc are used from the host.
 
@@ -71,33 +69,30 @@ as the archive name (`share/w2pp-version.txt` carries it too).
 
 ## 2. Runtime tree
 
-The servers change into their executable's directory, so the binary and its
-operator files share one directory, and the content root is exactly two levels
-above it. The documented default root is `/opt/w2pp`:
+Each server resolves the runtime root as the parent of its own directory, so
+the binaries live in `<root>/bin` and everything they read or write sits beside
+it. The documented default root is `/opt/w2pp`:
 
 ```
 /opt/w2pp/
-  TMSRV/run/
-    tmsrv            settings.toml    runtime.toml
-    Log/             DayLog/          chat_log/      item_log/
-  DBSRV/run/
-    dbsrv            settings.toml    runtime.toml
-    Log/             DayLog/          chat_log/      item_log/
-  Common/
-    content/manifest.toml   effects.toml items.toml ...  maps/
-  bin/             share/
-  .staged/<version>/        # unpacked payloads kept for rollback (optional)
+  bin/
+    tmsrv   dbsrv   content-pack   dbimport   settings-migrate
+  settings.toml          # operator-owned; created from share/settings.sample.toml
+  dbsrv.runtime.toml     # server-owned overrides (written by DBSrv)
+  tmsrv.runtime.toml     # server-owned overrides (written by TMSrv)
+  data/
+    manifest.toml   effects.toml items.toml ...  maps/   client/
+  logs/
+    dbsrv-server-YYYYMMDD.log   tmsrv-server-YYYYMMDD.log   ...
+  share/
+  .staged/<version>/     # unpacked payloads kept for rollback (optional)
 ```
 
-`TMSRV/run` and `DBSRV/run` are the only writable locations for the service
-account; `Common/` stays read-only to the servers (`ProtectSystem=strict` and
-`ReadWritePaths` in the units enforce this).
-
-The four log directories are a deployment prerequisite: the servers open their
-dated files with a plain `fopen` and never create the directories, so a missing
-`Log/` (or `DayLog/`, `chat_log/`, `item_log/`) silently discards every log line
-while the process keeps running. `install.sh` creates all four for both
-servers; create them by hand if you assemble a tree yourself.
+`logs/` and the two runtime overrides files are the only writable paths for the
+service account; `data/` and `settings.toml` stay read-only to the servers
+(`ProtectSystem=strict` and `ReadWritePaths` in the units enforce this).
+`install.sh` creates `bin/`, `data/` and `logs/`; the servers also create
+`logs/` when it is missing.
 
 ## 3. Service account
 
@@ -111,21 +106,21 @@ access rather than widening the root's permissions.
 ## 4. Content
 
 The servers read a versioned pack from `[content] root`, which defaults to
-`../../Common` (that is `/opt/w2pp/Common`). Legacy files are never read at
-runtime; convert them once:
+`data` relative to the runtime root (that is `/opt/w2pp/data`). Legacy files are
+never read at runtime; convert them once:
 
 ```bash
 # from a copy of the legacy tree
 sudo -u w2pp /opt/w2pp/bin/content-pack migrate \
-  --source /srv/legacy/w2 --output /opt/w2pp/Common --dry-run
+  --source /srv/legacy/w2 --output /opt/w2pp/data --dry-run
 sudo -u w2pp /opt/w2pp/bin/content-pack migrate \
-  --source /srv/legacy/w2 --output /opt/w2pp/Common
+  --source /srv/legacy/w2 --output /opt/w2pp/data
 sudo -u w2pp /opt/w2pp/bin/content-pack verify \
-  --source /srv/legacy/w2 --content /opt/w2pp/Common
-sudo -u w2pp /opt/w2pp/bin/content-pack lint --content /opt/w2pp/Common
+  --source /srv/legacy/w2 --content /opt/w2pp/data
+sudo -u w2pp /opt/w2pp/bin/content-pack lint --content /opt/w2pp/data
 ```
 
-Content ownership is up to you; `/opt/w2pp/Common` must be readable by `w2pp`.
+Content ownership is up to you; `/opt/w2pp/data` must be readable by `w2pp`.
 See [operations.md](operations.md#content-packs) for the pack set, reload
 behavior and the map sidecars.
 
@@ -142,8 +137,8 @@ export W2PP_PG_PASSWORD='<password>'
 sudo -E /opt/w2pp/bin/dbimport --empty
 
 # or from a legacy account/char/capsule tree
-sudo -E /opt/w2pp/bin/dbimport --source /srv/legacy/w2/DBSRV/run \
-  --settings /opt/w2pp/DBSRV/run/settings.toml --report /tmp/import-report.txt
+sudo -E /opt/w2pp/bin/dbimport --root /opt/w2pp \
+  --source /srv/legacy/w2/DBSRV/run --report /tmp/import-report.txt
 ```
 
 `dbimport` connects, applies migrations, verifies the schema contract and then
@@ -152,12 +147,11 @@ Guild files are imported separately with `--guild-state <dir>`.
 
 ## 6. Settings
 
-Both servers read `settings.toml` from their own directory. Start from the
-sample and edit it; the same document serves both processes:
+Both servers read one `<root>/settings.toml`, so one document configures the
+pair. Start from the sample and edit it:
 
 ```bash
-sudo -u w2pp cp /opt/w2pp/share/settings.sample.toml /opt/w2pp/DBSRV/run/settings.toml
-sudo -u w2pp cp /opt/w2pp/share/settings.sample.toml /opt/w2pp/TMSRV/run/settings.toml
+sudo -u w2pp cp /opt/w2pp/share/settings.sample.toml /opt/w2pp/settings.toml
 ```
 
 For a public host, the values that matter are:
@@ -178,18 +172,22 @@ local_ip = "203.0.113.10"
 admin_ips = []
 
 [content]
-root = "../../Common"
-manifest = "content/manifest.toml"
+root = "data"
+manifest = "manifest.toml"
+
+[logs]
+keep_days = 14
+max_file_mb = 64
 ```
 
 Leave the PostgreSQL password out: it belongs in the service environment (next
 step). Validate before starting a listener:
 
 ```bash
-/opt/w2pp/DBSRV/run/dbsrv --check-settings
-/opt/w2pp/TMSRV/run/tmsrv --check-settings
-/opt/w2pp/DBSRV/run/dbsrv --check-content
-/opt/w2pp/TMSRV/run/tmsrv --check-content
+/opt/w2pp/bin/dbsrv --check-settings
+/opt/w2pp/bin/tmsrv --check-settings
+/opt/w2pp/bin/dbsrv --check-content
+/opt/w2pp/bin/tmsrv --check-content
 ```
 
 ## 7. Install the payload
@@ -198,11 +196,11 @@ step). Validate before starting a listener:
 sudo sh ./install.sh --root /opt/w2pp --user w2pp
 ```
 
-The script copies the binaries into the run directories (keeping the previous
-pair as `tmsrv.prev`/`dbsrv.prev`), installs the CLIs into `bin/`, renders
-`@W2PP_ROOT@` in the units for the chosen root, installs them into
+The script copies the binaries and CLIs into `<root>/bin` (keeping the previous
+pair as `tmsrv.prev`/`dbsrv.prev`), creates `<root>/data` and `<root>/logs`,
+renders `@W2PP_ROOT@` in the units for the chosen root, installs them into
 `/etc/systemd/system`, installs the example environment file and reloads
-systemd. It never touches `settings.toml`, `runtime.toml`, logs, content or the
+systemd. It never touches `settings.toml`, the runtime overrides files, logs, content or the
 database. Useful options: `--payload <dir>`, `--unit-dir <dir>`,
 `--env-dir <dir>`, `--dry-run`.
 
@@ -229,11 +227,11 @@ listener.
 ## 9. Verify
 
 ```bash
-/opt/w2pp/DBSRV/run/dbsrv --version          # must match the archive name
+/opt/w2pp/bin/dbsrv --version          # must match the archive name
 systemctl status dbsrv.service tmsrv@0-0.service
 journalctl -u dbsrv.service -n 20 --no-pager
 ss -lntp | grep -E '8281|7514|8895'
-tail -n 20 /opt/w2pp/TMSRV/run/Log/*.txt
+tail -n 20 /opt/w2pp/logs/tmsrv-server-*.log
 ```
 
 A healthy start logs the listener line (`sys,game listener <ip>:8281 db
@@ -324,13 +322,13 @@ systemd tracks the exit.
 
 ```bash
 cd "w2pp-<new-version>-linux-x64"
-/opt/w2pp/DBSRV/run/dbsrv --version      # confirm what is installed now
+/opt/w2pp/bin/dbsrv --version            # confirm what is installed now
 sudo systemctl stop tmsrv@0-0.service
 sudo systemctl stop dbsrv.service
 sudo sh ./install.sh --root /opt/w2pp --user w2pp
 sudo systemctl start dbsrv.service
 sudo systemctl start tmsrv@0-0.service
-/opt/w2pp/DBSRV/run/dbsrv --version      # must match the new archive name
+/opt/w2pp/bin/dbsrv --version            # must match the new archive name
 ```
 
 Only the binaries, CLIs and units change; settings, logs, content and the
@@ -344,11 +342,11 @@ signal.
 ```bash
 sudo systemctl stop tmsrv@0-0.service
 sudo systemctl stop dbsrv.service
-sudo install -m 0755 /opt/w2pp/DBSRV/run/dbsrv.prev /opt/w2pp/DBSRV/run/dbsrv
-sudo install -m 0755 /opt/w2pp/TMSRV/run/tmsrv.prev /opt/w2pp/TMSRV/run/tmsrv
+sudo install -m 0755 /opt/w2pp/bin/dbsrv.prev /opt/w2pp/bin/dbsrv
+sudo install -m 0755 /opt/w2pp/bin/tmsrv.prev /opt/w2pp/bin/tmsrv
 sudo systemctl start dbsrv.service
 sudo systemctl start tmsrv@0-0.service
-/opt/w2pp/DBSRV/run/dbsrv --version
+/opt/w2pp/bin/dbsrv --version
 ```
 
 A binary-only rollback needs no database or content step unless the release
@@ -360,7 +358,8 @@ want to replay its units and CLIs too.
 Instance identity lives in configuration, not in the payload:
 
 1. Give the new instance its own runtime root, for example `/opt/w2pp-2`, with
-   `Common/` shared or replicated so `../../Common` resolves.
+   its own `settings.toml` (a different `tmsrv.local_ip`), `data/` and `logs/`.
+   Share or replicate `data/` so the pack set is identical.
 2. Add its LAN address to the group's `game_servers` in **both** hosts'
    `[server_list]`.
 3. Add a drop-in for the instance that overrides the paths:
@@ -368,12 +367,17 @@ Instance identity lives in configuration, not in the payload:
 ```bash
 sudo systemctl edit tmsrv@0-1.service
 # [Service]
-# WorkingDirectory=/opt/w2pp-2/TMSRV/run
-# ExecStartPre=/opt/w2pp-2/TMSRV/run/tmsrv --check-settings
-# ExecStartPre=/opt/w2pp-2/TMSRV/run/tmsrv --check-content
-# ExecStart=/opt/w2pp-2/TMSRV/run/tmsrv
-# ReadWritePaths=/opt/w2pp-2/TMSRV/run
+# WorkingDirectory=/opt/w2pp-2
+# ExecStartPre=/opt/w2pp-2/bin/tmsrv --check-settings
+# ExecStartPre=/opt/w2pp-2/bin/tmsrv --check-content
+# ExecStart=/opt/w2pp-2/bin/tmsrv
+# ReadWritePaths=/opt/w2pp-2/logs /opt/w2pp-2/tmsrv.runtime.toml
 ```
+
+Two instances cannot share one runtime root: `[tmsrv] local_ip` selects the
+server group by matching the host's local addresses, so both would select the
+same slot, and they would share one overrides document and one set of log file
+names.
 
 Two instances that resolve to the same group slot are detected by the startup
 check of the slot's address: the server that does not own the address logs the
@@ -384,9 +388,9 @@ server-list mismatch and exits non-zero.
 | Symptom | Cause and fix |
 | --- | --- |
 | Unit fails immediately, journal shows a settings diagnostic | `--check-settings` rejected the document; the message names the file, key and accepted range. |
-| Unit fails with a content diagnostic | Missing `Common/content/manifest.toml`, unreadable pack or a failed hash check; re-run `content-pack` (and `--check-content`). |
+| Unit fails with a content diagnostic | Missing `data/manifest.toml`, unreadable pack or a failed hash check; re-run `content-pack` (and `--check-content`). |
 | `err,db link: ...` in the TMSrv log | DBSrv is not listening yet or `7514` is blocked. Start `dbsrv.service` first; the server keeps the connection after the retry ladder gives up only until restart. |
 | DBSrv exits with a schema contract or import error | Run `dbimport` against the same database and settings; a newer binary may require a newer contract. |
-| No files under `run/Log` | The log directories were missing when the service started; `install.sh` creates them, otherwise `mkdir -p Log DayLog chat_log item_log` in the run directory and restart. |
+| No files under `logs/` | The log directory was missing or unwritable; `install.sh` creates `<root>/logs`, otherwise create it and restart. The servers report an unwritable directory instead of dropping lines. |
 | Client sees "connecting" and no `sys,accept` | Firewall, `tmsrv.local_ip` set to `127.0.0.1`, or the client address missing from `game_servers`. |
 | `dbsrv` cannot connect | `/etc/w2pp/dbsrv.env` missing, wrong mode (must be readable by systemd before privileges drop) or wrong password; test with `W2PP_PG_PASSWORD=... dbsrv --check-settings` is not enough — start it once in the foreground. |
