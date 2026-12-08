@@ -102,6 +102,9 @@ std::vector<std::string> DocumentedKeys()
 		"content.root",
 		"content.manifest",
 		"content.verify_hashes",
+		"logs",
+		"logs.keep_days",
+		"logs.max_file_mb",
 		"dbsrv",
 		"dbsrv.host",
 		"dbsrv.port",
@@ -963,4 +966,78 @@ TEST_CASE("saving one runtime section keeps the other", "[settings][runtime]")
 	REQUIRE(loaded.overrides.game.party_bonus == 130);
 
 	fs::remove_all(directory, code);
+}
+
+TEST_CASE("settings defaults the log policy", "[settings][logs]")
+{
+	const config::LoadResult result = LoadAs(kValidDocument,
+		config::ProcessKind::GameServer);
+
+	REQUIRE(result.ok);
+	REQUIRE(result.settings.logs.keep_days == 14);
+	REQUIRE(result.settings.logs.max_file_mb == 64);
+}
+
+TEST_CASE("settings rejects an out-of-range log policy", "[settings][logs]")
+{
+	{
+		std::string text = kValidDocument;
+		text += "\n[logs]\nkeep_days = 0\n";
+
+		const config::LoadResult result = LoadAs(text,
+			config::ProcessKind::GameServer);
+
+		REQUIRE_FALSE(result.ok);
+		INFO(result.error);
+		REQUIRE(result.error.find("logs.keep_days") != std::string::npos);
+		REQUIRE(result.error.find("1-3650") != std::string::npos);
+	}
+
+	{
+		std::string text = kValidDocument;
+		text += "\n[logs]\nmax_file_mb = 2048\n";
+
+		const config::LoadResult result = LoadAs(text,
+			config::ProcessKind::GameServer);
+
+		REQUIRE_FALSE(result.ok);
+		INFO(result.error);
+		REQUIRE(result.error.find("logs.max_file_mb") != std::string::npos);
+		REQUIRE(result.error.find("1-1024") != std::string::npos);
+	}
+}
+
+TEST_CASE("settings rejects an unknown key inside the log policy",
+	"[settings][logs]")
+{
+	std::string text = kValidDocument;
+	text += "\n[logs]\nretain_months = 3\n";
+
+	const config::LoadResult result = LoadAs(text,
+		config::ProcessKind::GameServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("logs.retain_months") != std::string::npos);
+}
+
+TEST_CASE("the shipped sample document loads for both processes",
+	"[settings][sample]")
+{
+	const std::string path =
+		std::string(W2PP_SOURCE_DIR) + "/settings.sample.toml";
+
+	const config::LoadResult db = config::Load(path, config::Environment(),
+		config::ProcessKind::DbServer);
+	INFO(db.error);
+	REQUIRE(db.ok);
+
+	const config::LoadResult game = config::Load(path, config::Environment(),
+		config::ProcessKind::GameServer);
+	INFO(game.error);
+	REQUIRE(game.ok);
+
+	REQUIRE(db.settings.logs.keep_days == 14);
+	REQUIRE(db.settings.content.root == "data");
+	REQUIRE(db.settings.content.manifest == "manifest.toml");
 }

@@ -54,12 +54,12 @@ console FIFO, upgrades and rollback are covered in
 ## Settings document
 
 Both servers read deployment and gameplay settings from one operator-owned
-TOML document, `settings.toml`, in the executable directory. A documented
-template lives at `settings.sample.toml` in the repository root; copy it to
-the executable directory as `settings.toml`. The document has five sections:
-`config_version`, `[server_list]`, `[content]`, `[dbsrv]` and `[tmsrv]`. Each
+TOML document, `settings.toml`, at the runtime root. A documented template
+lives at `settings.sample.toml` in the repository root; copy it to
+`<root>/settings.toml`. The document has six sections: `config_version`,
+`[server_list]`, `[content]`, `[logs]`, `[dbsrv]` and `[tmsrv]`. Each
 process reads the whole document and validates its own required sections; the
-shared server list is parsed by both.
+shared server list and the log policy are parsed by both.
 
 Resolution order is:
 
@@ -101,6 +101,7 @@ key, position and accepted range:
 - `[tmsrv.game.treasure]` entries accept exactly five item and rate values;
 - `[tmsrv.security.mac_block]` accepts at most 200 entries and each `address`
   has exactly four octets in 0-255;
+- `[logs] keep_days` accepts 1-3650 and `[logs] max_file_mb` accepts 1-1024;
 - `[dbsrv] admin_ips` accepts at most 10 entries; each entry must be a
   dotted-quad IPv4 address, and malformed, out-of-range or duplicate entries
   fail startup with the entry index;
@@ -109,6 +110,11 @@ key, position and accepted range:
 Values the servers change at runtime are stored in a server-owned
 `runtime.toml` (written with a temp-file-and-rename) and overlaid on
 `settings.toml` at boot. `settings.toml` is never rewritten by a server.
+
+The loader rejects unknown keys and out-of-range values, so a typo in a
+log or content path fails startup instead of being silently ignored. When the
+`[logs]` section is omitted the servers use `keep_days = 14` and
+`max_file_mb = 64`.
 
 Validate a document without starting a listener or connecting to a database:
 
@@ -128,13 +134,14 @@ relative to that root and whether integrity hashes are verified:
 
 ```toml
 [content]
-root = "../../Common"
-manifest = "content/manifest.toml"
+root = "data"
+manifest = "manifest.toml"
 verify_hashes = false
 ```
 
-Paths resolve relative to the executable directory. The defaults above are used
-when the section is absent. A manifest at the resolved path is mandatory: a
+Paths resolve relative to the runtime root, so the defaults above read
+`<root>/data/manifest.toml`. The defaults are used when the section is absent.
+A manifest at the resolved path is mandatory: a
 missing manifest, a missing required pack or an unreadable pack is a startup
 failure with the resolved path in the diagnostic. There is no fallback to the
 legacy files.

@@ -9,9 +9,9 @@
 
 ## 2. Settings schema and content defaults
 
-- [ ] 2.1 Change the `content.root` default to `data` and `content.manifest` to `manifest.toml` in `Code/config/Settings.{h,cpp}`, update the key-table help text for `content.root`, and update `settings.sample.toml`; verify `tests/content/ContentTests.cpp` asserts the new defaults and a document with no `[content]` section resolves `<root>/data/manifest.toml`.
-- [ ] 2.2 Add the `[logs]` section to the settings model and key table with `keep_days` (default 14) and `max_file_mb` (default 64) plus their accepted ranges and serialization; verify `tests/config/SettingsTests.cpp` covers the defaults, both range rejections, an unknown key inside `[logs]`, and that `settings.sample.toml` round-trips through the loader.
-- [ ] 2.3 Document `[logs]` in the settings key table of `docs/operations.md` and in `settings.sample.toml` comments; verify every documented key exists in the key table by loading the sample under `--check-settings`.
+- [x] 2.1 Change the `content.root` default to `data` and `content.manifest` to `manifest.toml` in `Code/config/Settings.{h,cpp}`, update the key-table help text for `content.root`, and update `settings.sample.toml`; verify `tests/content/ContentTests.cpp` asserts the new defaults and a document with no `[content]` section resolves `<root>/data/manifest.toml`.
+- [x] 2.2 Add the `[logs]` section to the settings model and key table with `keep_days` (default 14) and `max_file_mb` (default 64) plus their accepted ranges and serialization; verify `tests/config/SettingsTests.cpp` covers the defaults, both range rejections, an unknown key inside `[logs]`, and that `settings.sample.toml` round-trips through the loader.
+- [x] 2.3 Document `[logs]` in the settings key table of `docs/operations.md` and in `settings.sample.toml` comments; verify every documented key exists in the key table by loading the sample under `--check-settings`.
 
 ## 3. Per-process runtime overrides and operator CLIs
 

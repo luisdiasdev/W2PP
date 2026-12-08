@@ -40,12 +40,18 @@ const KeySpec kKeys[] =
 		0, kMaxGameServersPerGroup, nullptr, "0-10 IPv4 addresses" },
 
 	{ "content", ValueKind::Table, false, "", 0, 0, 0, 0, nullptr, "" },
-	{ "content.root", ValueKind::String, false, "../../Common", 0, 0, 0, 0,
-		nullptr, "a directory path" },
-	{ "content.manifest", ValueKind::String, false, "content/manifest.toml",
+	{ "content.root", ValueKind::String, false, "data", 0, 0, 0, 0,
+		nullptr, "a directory path below the runtime root, or an absolute path" },
+	{ "content.manifest", ValueKind::String, false, "manifest.toml",
 		0, 0, 0, 0, nullptr, "a manifest path below the content root" },
 	{ "content.verify_hashes", ValueKind::Boolean, false, "false", 0, 0, 0, 0,
 		nullptr, "true or false" },
+
+	{ "logs", ValueKind::Table, false, "", 0, 0, 0, 0, nullptr, "" },
+	{ "logs.keep_days", ValueKind::Integer, false, "14", 1, 3650, 0, 0,
+		nullptr, "1-3650 days" },
+	{ "logs.max_file_mb", ValueKind::Integer, false, "64", 1, 1024, 0, 0,
+		nullptr, "1-1024 megabytes" },
 
 	{ "dbsrv", ValueKind::Table, true, "", 0, 0, 0, 0, nullptr, "" },
 	{ "dbsrv.host", ValueKind::String, false, "127.0.0.1", 0, 0, 0, 0, nullptr, "a host name or address" },
@@ -896,6 +902,14 @@ void Populate(const toml::table &root, Settings *settings)
 			settings->content.manifest);
 		settings->content.verify_hashes = BoolOr(*content, "verify_hashes",
 			settings->content.verify_hashes);
+	}
+
+	if (const toml::table *logs = SubTable(root, "logs"))
+	{
+		settings->logs.keep_days = IntOr(*logs, "keep_days",
+			settings->logs.keep_days);
+		settings->logs.max_file_mb = IntOr(*logs, "max_file_mb",
+			settings->logs.max_file_mb);
 	}
 
 	if (const toml::table *db = SubTable(root, "dbsrv"))
@@ -1749,6 +1763,10 @@ std::string Serialize(const Settings &settings)
 	out << "manifest = " << Quote(settings.content.manifest) << "\n";
 	out << "verify_hashes = "
 		<< (settings.content.verify_hashes ? "true" : "false") << "\n\n";
+
+	out << "[logs]\n";
+	out << "keep_days = " << settings.logs.keep_days << "\n";
+	out << "max_file_mb = " << settings.logs.max_file_mb << "\n\n";
 
 	const TmsrvSettings &tm = settings.tmsrv;
 	const GameSettings &game = tm.game;
