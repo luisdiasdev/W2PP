@@ -49,9 +49,9 @@
 
 ## 8. Integration verification
 
-- [ ] 8.1 Run the Windows x64 Debug and Release suites (`ctest --preset windows-x64-debug` and `windows-x64-release`, `-LE integration` first, then the full set) and confirm `platform-dependency-check`, `legacy-surface-check` and `release-payload-smoke` pass.
-- [ ] 8.2 Run the Linux x86_64 Debug and Release suites in the WSL2 clone, including the `db` label, and confirm the packaged binary closure check still passes with the new `bin/` layout.
-- [ ] 8.3 Confirm `Code/AbiGuards.h`, the wire protocol and `StorageConfig::kSchemaContract` are untouched and that `openspec validate --specs` passes with the change applied.
+- [x] 8.1 Run the Windows x64 Debug and Release suites (`ctest --preset windows-x64-debug` and `windows-x64-release`, `-LE integration` first, then the full set) and confirm `platform-dependency-check`, `legacy-surface-check` and `release-payload-smoke` pass.
+- [x] 8.2 Run the Linux x86_64 Debug and Release suites in the WSL2 clone, including the `db` label, and confirm the packaged binary closure check still passes with the new `bin/` layout.
+- [x] 8.3 Confirm `Code/AbiGuards.h`, the wire protocol and `StorageConfig::kSchemaContract` are untouched and that `openspec validate --specs` passes with the change applied.
 
 ## Workflow follow-up
 
