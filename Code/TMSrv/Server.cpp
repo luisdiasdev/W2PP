@@ -35,6 +35,7 @@
 #include "GuildState.h"
 #include "CWarTower.h"
 #include "../config/RuntimeSettings.h"
+#include "../host/LogSink.h"
 #include "../config/Settings.h"
 #include "../platform/Path.h"
 #include "../content/ContentRuntime.h"
@@ -255,9 +256,16 @@ int	   BillServerPort = 0;
 
 std::string g_statusText;
 
-FILE *fLogFile = NULL;
-FILE *fChatLogFile = NULL;
-FILE *fItemLogFile = NULL;
+// The server owns its log handles, so rotation and retention happen here
+// instead of in an external job. The policy comes from [logs] once settings
+// are loaded; until then the documented defaults apply.
+namespace
+{
+host::LogSink g_serverLog;
+host::LogSink g_chatLog;
+host::LogSink g_itemLog;
+config::LogSettings g_logPolicy;
+}
 
 net::Connection DBServerSocket;
 
@@ -285,9 +293,6 @@ int BillCounter = 0;
 int	g_Week = 0;
 int	g_Hour = 0;
 
-int LastLogDay = 0;
-int LastChatLogDay = 0;
-int LastItemLogDay = 0;
 
 int ConfigReady = 0;
 
@@ -753,8 +758,9 @@ bool LoadServerSettings()
 		return false;
 	}
 
-	config::RuntimeLoadResult runtime =
-		config::LoadRuntime(platform::RootPath("runtime.toml"));
+	config::RuntimeLoadResult runtime = config::LoadRuntime(
+		platform::RootPath(config::RuntimeFileName(
+			config::ProcessKind::GameServer)));
 
 	if (!runtime.ok)
 	{
@@ -939,8 +945,10 @@ void SaveRuntimeGameSettings()
 
 	std::string error;
 
-	if (!config::SaveRuntimeGame(platform::RootPath("runtime.toml"), game,
-			&error))
+	if (!config::SaveRuntimeGame(
+			platform::RootPath(config::RuntimeFileName(
+				config::ProcessKind::GameServer)),
+			game, &error))
 		Log(const_cast<char *>(error.c_str()), "-system", 0);
 }
 
@@ -5643,21 +5651,46 @@ void GuildProcess()
 	CWarTower::GuildProcess(timeinfo);
 }
 
+namespace
+{
+
+// Opens one sink with the active policy. A failure is reported through the
+// platform diagnostic sink instead of silently dropping every line.
+void OpenLogSink(host::LogSink *sink, host::LogSinkKind kind)
+{
+	host::LogSinkOptions options;
+	options.instance = "tmsrv";
+	options.kind = kind;
+	options.keep_days = g_logPolicy.keep_days;
+	options.max_file_mb = g_logPolicy.max_file_mb;
+
+	std::string error;
+
+	if (!sink->Open(options, &error))
+		platform::ReportWarning(error.c_str(), "LOG ERROR");
+}
+
+} // namespace
+
 void StartLog()
 {
-	if (fLogFile != NULL)
-		fclose(fLogFile);
+	OpenLogSink(&g_serverLog, host::LogSinkKind::Server);
+}
 
-	struct tm when;
-	time_t now;
-	time(&now);
-	when = *localtime(&now);
+void ApplyLogSettings(const config::LogSettings &policy)
+{
+	g_logPolicy = policy;
 
-	sprintf(temp, "./Log/TM_%02d_%02d_%04d_%02d_%02d_%02d.txt", when.tm_mday, when.tm_mon + 1, when.tm_year + 1900, when.tm_hour, when.tm_min, when.tm_sec);
+	OpenLogSink(&g_serverLog, host::LogSinkKind::Server);
+	OpenLogSink(&g_chatLog, host::LogSinkKind::Chat);
+	OpenLogSink(&g_itemLog, host::LogSinkKind::Item);
+}
 
-	fLogFile = fopen(temp, "wt");
-
-	LastLogDay = when.tm_mday;
+void CloseLogs()
+{
+	g_serverLog.Close();
+	g_chatLog.Close();
+	g_itemLog.Close();
 }
 
 void CrackLog(int conn, char *str)
@@ -5711,14 +5744,7 @@ void Log(char *str1, char *str2, unsigned int ip)
 	
 	sprintf(LogTemp, "%s %s %s \n", LogTemp, str2, str1);
 
-	if (fLogFile)
-	{
-		fprintf(fLogFile, LogTemp);
-
-		// Headless operators read the log while the process runs; do not wait
-		// for the stdio buffer to fill or for the process to exit.
-		fflush(fLogFile);
-	}
+	g_serverLog.Write(LogTemp);
 
 	platform::PublishStatus(LogTemp);
 	
@@ -8106,19 +8132,7 @@ void MobAttack(int attacker, MSG_Attack sm)
 
 void StartChatLog()
 {
-	if (fChatLogFile != NULL)
-		fclose(fChatLogFile);
-
-	struct tm when;
-	time_t now;
-	time(&now);
-	when = *localtime(&now);
-
-	sprintf(temp, "./chat_log/TM_%02d_%02d_%04d_%02d_%02d_%02d.txt", when.tm_mday, when.tm_mon + 1, when.tm_year + 1900, when.tm_hour, when.tm_min, when.tm_sec);
-
-	fChatLogFile = fopen(temp, "wt");
-
-	LastChatLogDay = when.tm_mday;
+	OpenLogSink(&g_chatLog, host::LogSinkKind::Chat);
 }
 
 void ChatLog(char *str1, char *str2, unsigned int ip)
@@ -8139,25 +8153,12 @@ void ChatLog(char *str1, char *str2, unsigned int ip)
 	
 	sprintf(LogTemp, "%s %s %s \n", LogTemp, str2, str1);
 
-	if (fChatLogFile)
-		fprintf(fChatLogFile, LogTemp);
+	g_chatLog.Write(LogTemp);
 }
 
 void StartItemLog()
 {
-	if (fItemLogFile != NULL)
-		fclose(fItemLogFile);
-
-	struct tm when;
-	time_t now;
-	time(&now);
-	when = *localtime(&now);
-
-	sprintf(temp, "./item_log/TM_%02d_%02d_%04d_%02d_%02d_%02d.txt", when.tm_mday, when.tm_mon + 1, when.tm_year + 1900, when.tm_hour, when.tm_min, when.tm_sec);
-
-	fItemLogFile = fopen(temp, "wt");
-
-	LastItemLogDay = when.tm_mday;
+	OpenLogSink(&g_itemLog, host::LogSinkKind::Item);
 }
 
 void ItemLog(char *str1, char *str2, unsigned int ip)
@@ -8178,8 +8179,7 @@ void ItemLog(char *str1, char *str2, unsigned int ip)
 	
 	sprintf(LogTemp, "%s %s %s \n", LogTemp, str2, str1);
 
-	if (fItemLogFile)
-		fprintf(fItemLogFile, LogTemp);
+	g_itemLog.Write(LogTemp);
 }
 
 void DeleteGenerateMob(int generate)

@@ -273,15 +273,27 @@ already limits it to the listed addresses.
 
 ## Logs and retention
 
-The servers write dated files under `Log/`, `DayLog/`, `chat_log/` and
-`item_log/` and keep the current handle open. `w2pp-logretention.timer` runs
-`bin/log-retention.sh` daily: files older than a day are gzipped, files older
-than `W2PP_LOG_RETENTION_DAYS` (14 by default) are deleted, and the active file
-is never touched. Override the window in the unit environment:
+Each server writes its own dated files under `<root>/logs/` as
+`<instance>-<sink>-YYYYMMDD.log`, where the instance is `dbsrv` or `tmsrv` and
+the sink is `server`, `day`, `chat` or `item`. The file is appended for the
+whole day and rolls over on the date change or into a `.N` continuation file
+when it reaches `[logs] max_file_mb`. The servers create `logs/` when it is
+missing.
 
-```bash
-sudo systemctl edit w2pp-logretention.service   # Environment=W2PP_LOG_RETENTION_DAYS=30
+Retention runs inside the server that owns the handle: closed files older than
+`[logs] keep_days` are deleted when the day changes. Nothing compresses the
+history, and the deployment ships no rotation script, unit or timer. Set the
+window in `settings.toml`:
+
+```toml
+[logs]
+keep_days = 30
+max_file_mb = 64
 ```
+
+`ReadWritePaths` in the units is limited to `<root>/logs` and the process's own
+`<root>/<server>.runtime.toml`, so a mistyped log directory fails the unit
+instead of silently discarding lines.
 
 ## Console commands while the service runs
 

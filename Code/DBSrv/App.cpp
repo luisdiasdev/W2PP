@@ -597,11 +597,7 @@ void Shutdown()
 	DayLog_ExpLog();
 	DayLog_ItemLog();
 
-	if (fLogFile != NULL)
-	{
-		fclose(fLogFile);
-		fLogFile = NULL;
-	}
+	CloseLogs();
 }
 
 } // namespace
@@ -641,7 +637,7 @@ int main(int argc, char **argv)
 
 	BASE_InitializeBaseDef();
 
-	StartLog("A");
+	StartLog();
 	platform::SetDiagnosticSink(PlatformDiagnosticSink);
 	platform::SetStatusSink(PlatformStatusSink);
 	Log("start log", "-system", 0);
@@ -662,6 +658,10 @@ int main(int argc, char **argv)
 
 		g_settings = std::move(loaded.settings);
 	}
+
+	// The log policy comes from the document, so the sinks opened at boot are
+	// reopened with the configured window and size cap.
+	ApplyLogSettings(g_settings.logs);
 
 	ApplyAdminSettings(g_settings.dbsrv);
 
@@ -684,8 +684,9 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 
 	{
-		config::RuntimeLoadResult runtime =
-			config::LoadRuntime(platform::RootPath("runtime.toml"));
+		config::RuntimeLoadResult runtime = config::LoadRuntime(
+			platform::RootPath(config::RuntimeFileName(
+				config::ProcessKind::DbServer)));
 
 		if (!runtime.ok)
 		{

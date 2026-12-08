@@ -1,12 +1,14 @@
 /*
- * settings-migrate: converts a legacy runtime tree into settings.toml and
- * runtime.toml. Legacy files are read, never modified or deleted.
+ * settings-migrate: converts a legacy runtime tree into settings.toml plus one
+ * runtime overrides document per process. Legacy files are read, never modified
+ * or deleted.
  *
  * usage:
  *   settings-migrate --source <legacy tree> [--output <dir>] [--dry-run]
  */
 
 #include "../config/LegacyMigration.h"
+#include "../config/RuntimeSettings.h"
 #include "Version.h"
 
 #include <cstdio>
@@ -24,7 +26,8 @@ void PrintUsage()
 		"                   localip.txt, biserver.txt, redirect.txt,\n"
 		"                   gameconfig.txt)\n"
 		"  --output <dir>   destination directory (default: the source tree)\n"
-		"  --dry-run        report without writing settings.toml/runtime.toml\n"
+		"  --dry-run        report without writing settings.toml and the two\n"
+		"                   runtime overrides documents\n"
 		"  --help           show this text\n"
 		"\n"
 		"The redirect client password is never copied: set\n"
@@ -86,13 +89,17 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	if (result.wrote_settings || result.wrote_runtime)
+	if (result.wrote_settings || result.wrote_db_runtime
+		|| result.wrote_tm_runtime)
 	{
 		const std::string output = options.output.empty()
 			? options.source : options.output;
 
-		std::printf("wrote %s/settings.toml and %s/runtime.toml\n",
-			output.c_str(), output.c_str());
+		std::printf("wrote %s/settings.toml, %s/%s and %s/%s\n",
+			output.c_str(), output.c_str(),
+			config::RuntimeFileName(config::ProcessKind::DbServer),
+			output.c_str(),
+			config::RuntimeFileName(config::ProcessKind::GameServer));
 	}
 
 	return 0;

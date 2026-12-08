@@ -32,6 +32,7 @@
 #include "../storage/AccountRepository.h"
 #include "../net/LocalAddress.h"
 #include "../platform/FileSystem.h"
+#include "../host/LogSink.h"
 #include "../config/Settings.h"
 #include "../content/ContentRuntime.h"
 #include "CUser.h"
@@ -61,10 +62,18 @@ extern char g_pServerList[MAX_SERVERGROUP][MAX_SERVERNUMBER][64];
 char adminclientid[256];
 char adminclientpass[256];
 
-FILE *fLogFile;
-FILE *fDayLogFile;
+// The server owns its log handles, so rotation and retention happen here
+// instead of in an external job. The policy comes from [logs] once settings are
+// loaded; until then the documented defaults apply.
+namespace
+{
+host::LogSink g_serverLog;
+host::LogSink g_dayLog;
+config::LogSettings g_logPolicy;
+}
 
-int LastLogDay = -1;
+// The daily aggregation (DayLog_ExpLog / DayLog_ItemLog) runs once per day on
+// the second tick, so it still needs the last day it ran for.
 int LastDayLogDay = -1;
 
 CUser pUser[MAX_SERVER];
@@ -1094,9 +1103,6 @@ void ProcessSecTimer()
 	time(&now);
 	when = *localtime(&now);
 
-	if (when.tm_mday != LastLogDay)
-		StartLog("A");
-
 	if (when.tm_mday != LastDayLogDay)
 	{
 		DayLog_ItemLog();
@@ -1133,28 +1139,44 @@ void ProcessMinTimer()
 
 }
 
-void StartLog(char *cccc)
+namespace
 {
-	 char Temp[256];
 
-     if(fLogFile != NULL)
-	 {  
-		 int ret = fclose(fLogFile);
+// Opens one sink with the active policy. A failure is reported through the
+// platform diagnostic sink instead of silently dropping every line.
+void OpenLogSink(host::LogSink *sink, host::LogSinkKind kind)
+{
+	host::LogSinkOptions options;
+	options.instance = "dbsrv";
+	options.kind = kind;
+	options.keep_days = g_logPolicy.keep_days;
+	options.max_file_mb = g_logPolicy.max_file_mb;
 
-		 if(ret)
-			 Log("Logfile close fail!!", "-system", 0);
-	 }
+	std::string error;
 
-	 struct tm when;
-	 time_t now;
-	 time(&now); 
-	 when = *localtime(&now);
+	if (!sink->Open(options, &error))
+		platform::ReportWarning(error.c_str(), "LOG ERROR");
+}
 
-	 sprintf(Temp, "./Log/DB_%02d_%02d_%04d_%02d_%02d_%02d_%s.txt", when.tm_mday, when.tm_mon + 1, when.tm_year + 1900, when.tm_hour, when.tm_min, when.tm_sec, cccc);
+} // namespace
 
-   	 fLogFile = fopen(Temp, "a+");
+void StartLog()
+{
+	OpenLogSink(&g_serverLog, host::LogSinkKind::Server);
+}
 
-	 LastLogDay = when.tm_mday;
+void ApplyLogSettings(const config::LogSettings &policy)
+{
+	g_logPolicy = policy;
+
+	OpenLogSink(&g_serverLog, host::LogSinkKind::Server);
+	OpenLogSink(&g_dayLog, host::LogSinkKind::Day);
+}
+
+void CloseLogs()
+{
+	g_serverLog.Close();
+	g_dayLog.Close();
 }
 
 void Log(const char *str1, const char *str2, unsigned int ip)
@@ -1177,42 +1199,14 @@ void Log(const char *str1, const char *str2, unsigned int ip)
 		sprintf(LogTemp, "[%02d/%02d/%04d][%02d:%02d:%02d] ", when.tm_mday, when.tm_mon + 1, when.tm_year + 1900, when.tm_hour, when.tm_min, when.tm_sec);
 	sprintf(LogTemp, "%s %s %s \n", LogTemp, str2, str1);
 
-	if (fLogFile)
-	{
-		fprintf(fLogFile, LogTemp);
-
-		// Headless operators read the log while the process runs.
-		fflush(fLogFile);
-	}
+	g_serverLog.Write(LogTemp);
 
 	platform::PublishStatus(LogTemp);
 }
 
 void DayLog_ExpLog()
 {
-	FILE *fp = NULL;
-
-	char Temp[1024];
-	// char Temp2[1024];
-
-	struct tm when;
-	time_t now;
-	time(&now);
-	when = *localtime(&now);
-
-	sprintf(Temp, "./DayLog/EXP_DB_%02d_%02d_%04d_%02d_%02d_%02d.txt", when.tm_mday, when.tm_mon + 1, when.tm_year + 1900, when.tm_hour, when.tm_min, when.tm_sec);
-
-	fp = fopen(Temp, "a+");
-
-	if (fp == NULL)
-	{
-		Log("err,daylog item open fail!!", "-system", 0);
-		return;
-	}
-
-	DayLog_ReadAccountInDir(fp);
-
-	fclose(fp);
+	DayLog_ReadAccountInDir();
 }
 
 
@@ -1228,9 +1222,9 @@ int GetEmptyUser()
 	return -1;
 }
 
-void DayLog_ReadAccountInDir(FILE *log)
+void DayLog_ReadAccountInDir()
 {
-	if (log == nullptr || cFileDB.Repository() == nullptr)
+	if (!g_dayLog.IsOpen() || cFileDB.Repository() == nullptr)
 		return;
 
 	struct tm when;
@@ -1265,48 +1259,43 @@ void DayLog_ReadAccountInDir(FILE *log)
 		if (characterLength > 0)
 			memcpy(character, entry.character.data(), characterLength);
 
-		fprintf(log, "[%02d/%02d/%04d][%02d:%02d:%02d] %s Char:%s recebeu %llu exp hoje.\n",
+		char line[512];
+
+		snprintf(line, sizeof(line),
+			"[%02d/%02d/%04d][%02d:%02d:%02d] %s Char:%s recebeu %llu exp hoje.",
 			when.tm_mday, when.tm_mon + 1, when.tm_year + 1900, when.tm_hour,
 			when.tm_min, when.tm_sec, account, character,
 			static_cast<unsigned long long>(entry.exp));
+
+		g_dayLog.Write(line);
 	}
 }
 
 void DayLog_ItemLog()
 {
-	FILE *fp = NULL;
-
-	char Temp[1024];
+	if (!g_dayLog.IsOpen())
+		return;
 
 	struct tm when;
 	time_t now;
 	time(&now);
 	when = *localtime(&now);
 
-	sprintf(Temp, "./DayLog/ITEM_DB_%02d_%02d_%04d_%02d_%02d_%02d.txt", when.tm_mday, when.tm_mon + 1, when.tm_year + 1900, when.tm_hour, when.tm_min, when.tm_sec);
-
-	fp = fopen(Temp, "a+");
-
-	if (fp == NULL)
-	{
-		Log("err,daylog item open fail!!", "-system", 0);
-		return;
-	}
+	char Temp[1024];
 
 	for (int i = 0; i < MAX_ITEMLIST; i++)
 	{
 		if (ItemDayLog[i].Num == 0)
 			continue;
 
-		sprintf(Temp, "[%02d/%02d/%04d][%02d:%02d:%02d] ", when.tm_mday, when.tm_mon + 1, when.tm_year + 1900, when.tm_hour, when.tm_min, when.tm_sec);
+		snprintf(Temp, sizeof(Temp),
+			"[%02d/%02d/%04d][%02d:%02d:%02d]  ItemID:%d ItemName:%s ItemNum:%d ",
+			when.tm_mday, when.tm_mon + 1, when.tm_year + 1900, when.tm_hour,
+			when.tm_min, when.tm_sec, i, g_pItemList[i].Name,
+			ItemDayLog[i].Num);
 
-		sprintf(Temp, "%s ItemID:%d ItemName:%s ItemNum:%d \n", Temp, i, g_pItemList[i].Name, ItemDayLog[i].Num);
-
-		if (fp)
-			fprintf(fp, Temp);
+		g_dayLog.Write(Temp);
 
 		ItemDayLog[i].Num = 0;
 	}
-
-	fclose(fp);
 }

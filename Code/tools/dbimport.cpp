@@ -3,13 +3,14 @@
  * trees into PostgreSQL.
  *
  * usage:
- *   dbimport --source <legacy root> [--settings <settings.toml>]
+ *   dbimport --source <legacy root> [--root <runtime root> | --settings <settings.toml>]
  *            [--dsn "host=... port=... dbname=... user=... password=...
  *            sslmode=..."] [--dry-run] [--replace] [--report <file>]
  *            [--legacy-export <dir>] [--empty]
  */
 
 #include "../config/Settings.h"
+#include "../platform/Path.h"
 #include "../storage/AccountRepository.h"
 #include "../storage/Database.h"
 #include "../storage/GuildRepository.h"
@@ -36,7 +37,9 @@ void PrintUsage()
 		"\n"
 		"  --source <dir>         directory containing account/, char/, capsule/\n"
 		"  --guild-state <dir>    import GuildInfo/Guild_*/Chall_*/Trans.txt from dir\n"
-		"  --settings <file>      settings document (default ./settings.toml)\n"
+		"  --root <dir>           runtime root holding settings.toml (default: the\n"
+		"                         parent of the executable's directory)\n"
+		"  --settings <file>      settings document, overriding --root\n"
 		"  --dsn <key=value ...>  libpq keyword/value overrides (host, port, dbname,\n"
 		"                         user, password, sslmode)\n"
 		"  --dry-run              validate and report without writing\n"
@@ -104,7 +107,8 @@ int main(int argc, char **argv)
 
 	storage::ImportOptions options;
 	std::string dsn;
-	std::string settingsPath = "settings.toml";
+	std::string rootOption;
+	std::string settingsPath;
 
 	for (int i = 1; i < argc; ++i)
 	{
@@ -121,6 +125,8 @@ int main(int argc, char **argv)
 			options.guild_state = argv[++i];
 		else if (argument == "--settings" && i + 1 < argc)
 			settingsPath = argv[++i];
+		else if (argument == "--root" && i + 1 < argc)
+			rootOption = argv[++i];
 		else if (argument == "--dsn" && i + 1 < argc)
 			dsn = argv[++i];
 		else if (argument == "--dry-run")
@@ -149,6 +155,32 @@ int main(int argc, char **argv)
 
 	config::Settings settings;
 	const config::Environment environment = config::ProcessEnvironment();
+
+	// The importer operates on a runtime tree: an explicit document wins,
+	// otherwise the document is <root>/settings.toml. A root the caller named
+	// explicitly must contain that document, while an unspecified root keeps the
+	// environment-only import that needs no tree at all.
+	if (settingsPath.empty())
+	{
+		const platform::RootResult root = platform::ResolveRoot(rootOption);
+
+		if (root.root.empty())
+		{
+			std::fprintf(stderr, "dbimport: %s\n", root.error.c_str());
+			return 1;
+		}
+
+		settingsPath = (std::filesystem::path(root.root) / "settings.toml").string();
+
+		if (!rootOption.empty()
+			&& !std::filesystem::exists(std::filesystem::path(settingsPath)))
+		{
+			std::fprintf(stderr,
+				"dbimport: settings document not found: %s\n",
+				settingsPath.c_str());
+			return 1;
+		}
+	}
 
 	if (std::filesystem::exists(std::filesystem::path(settingsPath)))
 	{

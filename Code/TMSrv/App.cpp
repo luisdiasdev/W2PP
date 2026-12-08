@@ -492,23 +492,7 @@ void Shutdown()
 
 	guildstate::Reset();
 
-	if (fLogFile != NULL)
-	{
-		fclose(fLogFile);
-		fLogFile = NULL;
-	}
-
-	if (fChatLogFile != NULL)
-	{
-		fclose(fChatLogFile);
-		fChatLogFile = NULL;
-	}
-
-	if (fItemLogFile != NULL)
-	{
-		fclose(fItemLogFile);
-		fItemLogFile = NULL;
-	}
+	CloseLogs();
 }
 
 void ConsoleCommand(const std::string &command)
@@ -767,6 +751,10 @@ int main(int argc, char **argv)
 
 	if (!LoadServerSettings())
 		return EXIT_FAILURE;
+
+	// The log policy comes from the document, so the sinks opened at boot are
+	// reopened with the configured window and size cap.
+	ApplyLogSettings(ServerSettings().logs);
 
 	BASE_ApplyServerList(ServerSettings().server_list);
 	ApplyGameSettings(ServerSettings().tmsrv.game);

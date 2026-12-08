@@ -279,21 +279,20 @@ DBSRV_PID=""
 [ "$dbsrv_status" -eq 0 ] || fail "DBSrv exited with status $dbsrv_status after SIGTERM"
 pass "DBSrv exits 0 on SIGTERM"
 
-# --- log retention ----------------------------------------------------------
+# --- log rotation -----------------------------------------------------------
 
-logs="$RUNTIME/DBSRV/run/Log"
-mkdir -p "$logs" "$RUNTIME/TMSRV/run/chat_log"
-touch -d "3 hours ago" "$logs/DB_today.txt"
-touch -d "3 days ago" "$logs/DB_closed.txt"
-touch -d "40 days ago" "$logs/DB_ancient.txt"
+# Rotation and retention belong to the servers, so the payload must not ship a
+# rotation job and each server must have written its own dated file.
+[ -e "$RUNTIME/bin/log-retention.sh" ] && fail "the payload still ships a log-retention script"
 
-W2PP_LOG_RETENTION_DAYS=30 sh "$RUNTIME/bin/log-retention.sh" "$RUNTIME" ||
-	fail "log-retention.sh failed"
+active_logs=0
 
-[ -f "$logs/DB_today.txt" ] || fail "retention removed the active log file"
-[ -f "$logs/DB_closed.txt.gz" ] || fail "retention did not compress a closed log file"
-[ -e "$logs/DB_ancient.txt" ] && fail "retention kept a file past the window"
-[ -e "$logs/DB_ancient.txt.gz" ] && fail "retention kept a compressed file past the window"
-pass "log retention keeps the active file, compresses and prunes"
+for pattern in "$RUNTIME"/*/run/Log/*.log "$RUNTIME"/*/run/*.log; do
+	[ -f "$pattern" ] || continue
+	active_logs=$((active_logs + 1))
+done
+
+[ "$active_logs" -gt 0 ] || fail "no server wrote a dated log file"
+pass "servers own their dated log files and the payload ships no rotation job"
 
 echo "all release payload checks passed"

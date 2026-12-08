@@ -8,11 +8,13 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "config/RuntimeSettings.h"
 #include "config/Settings.h"
+#include "platform/Path.h"
 
 namespace
 {
@@ -28,6 +30,14 @@ host = "127.0.0.1"
 [tmsrv]
 local_ip = "127.0.0.1"
 )";
+
+std::string ReadFile(const std::filesystem::path &path)
+{
+	std::ifstream stream(path, std::ios::binary);
+	std::ostringstream buffer;
+	buffer << stream.rdbuf();
+	return buffer.str();
+}
 
 config::LoadResult LoadAs(const std::string &text, config::ProcessKind kind,
 	const config::Environment &env = config::Environment())
@@ -1040,4 +1050,62 @@ TEST_CASE("the shipped sample document loads for both processes",
 	REQUIRE(db.settings.logs.keep_days == 14);
 	REQUIRE(db.settings.content.root == "data");
 	REQUIRE(db.settings.content.manifest == "manifest.toml");
+}
+
+TEST_CASE("each process writes only its own runtime overrides file",
+	"[settings][runtime]")
+{
+	namespace fs = std::filesystem;
+
+	const fs::path directory = fs::temp_directory_path()
+		/ "w2pp_runtime_split";
+	std::error_code code;
+	fs::remove_all(directory, code);
+	fs::create_directories(directory, code);
+
+	const fs::path settingsPath = directory / "settings.toml";
+	{
+		std::ofstream stream(settingsPath, std::ios::binary);
+		stream << kValidDocument;
+	}
+
+	const std::string settingsBefore = ReadFile(settingsPath);
+
+	platform::SetCurrentRoot(directory.string());
+
+	std::string error;
+	config::GameSettings game;
+	game.party_bonus = 130;
+
+	REQUIRE(config::SaveRuntimeGame(platform::RootPath(
+		config::RuntimeFileName(config::ProcessKind::GameServer)), game,
+		&error));
+	REQUIRE(config::SaveRuntimeSapphire(platform::RootPath(
+		config::RuntimeFileName(config::ProcessKind::DbServer)), 32, &error));
+
+	const fs::path dbPath = directory
+		/ config::RuntimeFileName(config::ProcessKind::DbServer);
+	const fs::path tmPath = directory
+		/ config::RuntimeFileName(config::ProcessKind::GameServer);
+
+	REQUIRE(fs::exists(dbPath));
+	REQUIRE(fs::exists(tmPath));
+	REQUIRE_FALSE(fs::exists(directory / "runtime.toml"));
+
+	const config::RuntimeLoadResult db = config::LoadRuntime(dbPath.string());
+	REQUIRE(db.ok);
+	REQUIRE(db.overrides.has_sapphire);
+	REQUIRE(db.overrides.sapphire == 32);
+	REQUIRE_FALSE(db.overrides.has_game);
+
+	const config::RuntimeLoadResult tm = config::LoadRuntime(tmPath.string());
+	REQUIRE(tm.ok);
+	REQUIRE(tm.overrides.has_game);
+	REQUIRE(tm.overrides.game.party_bonus == 130);
+	REQUIRE_FALSE(tm.overrides.has_sapphire);
+
+	REQUIRE(ReadFile(settingsPath) == settingsBefore);
+
+	platform::SetCurrentRoot("");
+	fs::remove_all(directory, code);
 }

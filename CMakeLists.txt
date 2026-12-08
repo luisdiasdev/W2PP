@@ -377,6 +377,8 @@ add_library(w2pp_core STATIC
   Code/net/RetryLadder.h
   Code/net/LocalAddress.cpp
   Code/net/LocalAddress.h
+  Code/host/LogSink.cpp
+  Code/host/LogSink.h
   Code/host/Runtime.cpp
   Code/host/Runtime.h
   Code/platform/Clock.cpp
@@ -608,14 +610,12 @@ install(FILES "${W2PP_GENERATED_INCLUDE_DIR}/w2pp-version.txt"
         DESTINATION share)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  # Service and retention assets are packaged from their repository location,
-  # which stays the source of truth.
+  # Service assets are packaged from their repository location, which stays the
+  # source of truth. Log retention needs no job: the servers rotate and prune
+  # their own files.
   install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/environments/linux/systemd/
           DESTINATION systemd
-          FILES_MATCHING PATTERN "*.service" PATTERN "*.timer" PATTERN "*.example")
-  install(PROGRAMS
-          ${CMAKE_CURRENT_SOURCE_DIR}/environments/linux/scripts/log-retention.sh
-          DESTINATION bin)
+          FILES_MATCHING PATTERN "*.service" PATTERN "*.example")
   install(PROGRAMS
           ${CMAKE_CURRENT_SOURCE_DIR}/environments/linux/install.sh
           DESTINATION .)
@@ -670,6 +670,7 @@ if(BUILD_TESTING)
     tests/net/RetryLadderTests.cpp
     tests/net/BillingTests.cpp
     tests/net/ClientLinkTests.cpp
+    tests/host/LogSinkTests.cpp
     tests/host/RuntimeTests.cpp
     tests/storage/RecordCodecTests.cpp
     tests/storage/GuildStateLegacyTests.cpp

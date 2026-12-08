@@ -36,6 +36,7 @@
 #include "../storage/StorageConfig.h"
 #include "../security/CredentialBytes.h"
 #include "../config/RuntimeSettings.h"
+#include "../platform/Path.h"
 
 #include <algorithm>
 #include <string>
@@ -350,8 +351,10 @@ int CFileDB::ProcessMessage(char *Msg, int conn)
 			{
 				std::string runtimeError;
 
-				if (!config::SaveRuntimeSapphire("runtime.toml", Sapphire,
-						&runtimeError))
+				if (!config::SaveRuntimeSapphire(
+						platform::RootPath(config::RuntimeFileName(
+							config::ProcessKind::DbServer)),
+						Sapphire, &runtimeError))
 				{
 					Log(runtimeError, "-system", 0);
 				}

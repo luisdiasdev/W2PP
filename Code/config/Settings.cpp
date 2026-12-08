@@ -1809,7 +1809,6 @@ const KeySpec kRuntimeDbTable =
 {
 	"dbsrv", ValueKind::Table, false, "", 0, 0, 0, 0, nullptr, ""
 };
-
 const KeySpec kRuntimeTmsrvTable =
 {
 	"tmsrv", ValueKind::Table, false, "", 0, 0, 0, 0, nullptr, ""
@@ -1862,6 +1861,21 @@ std::string SerializeRuntime(const RuntimeOverrides &overrides)
 	}
 
 	return out.str();
+}
+
+const char *RuntimeFileName(ProcessKind kind)
+{
+	switch (kind)
+	{
+	case ProcessKind::DbServer:
+		return "dbsrv.runtime.toml";
+	case ProcessKind::GameServer:
+		return "tmsrv.runtime.toml";
+	case ProcessKind::Importer:
+		break;
+	}
+
+	return "dbsrv.runtime.toml";
 }
 
 RuntimeLoadResult LoadRuntime(const std::string &path)
