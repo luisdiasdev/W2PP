@@ -36,6 +36,7 @@
 #include "CWarTower.h"
 #include "../config/RuntimeSettings.h"
 #include "../config/Settings.h"
+#include "../platform/Path.h"
 #include "../content/ContentRuntime.h"
 #include "../content/LegacyApply.h"
 #include "../content/Packs.h"
@@ -742,8 +743,9 @@ const config::Settings &ServerSettings()
 
 bool LoadServerSettings()
 {
-	config::LoadResult loaded = config::Load("settings.toml",
-		config::ProcessEnvironment(), config::ProcessKind::GameServer);
+	config::LoadResult loaded = config::Load(
+		platform::RootPath("settings.toml"), config::ProcessEnvironment(),
+		config::ProcessKind::GameServer);
 
 	if (!loaded.ok)
 	{
@@ -751,7 +753,8 @@ bool LoadServerSettings()
 		return false;
 	}
 
-	config::RuntimeLoadResult runtime = config::LoadRuntime("runtime.toml");
+	config::RuntimeLoadResult runtime =
+		config::LoadRuntime(platform::RootPath("runtime.toml"));
 
 	if (!runtime.ok)
 	{
@@ -855,8 +858,9 @@ void ApplySecuritySettings(const config::SecuritySettings &security)
 
 bool ReloadSecuritySettings()
 {
-	config::LoadResult loaded = config::Load("settings.toml",
-		config::ProcessEnvironment(), config::ProcessKind::GameServer);
+	config::LoadResult loaded = config::Load(
+		platform::RootPath("settings.toml"), config::ProcessEnvironment(),
+		config::ProcessKind::GameServer);
 
 	if (!loaded.ok)
 	{
@@ -935,14 +939,16 @@ void SaveRuntimeGameSettings()
 
 	std::string error;
 
-	if (!config::SaveRuntimeGame("runtime.toml", game, &error))
+	if (!config::SaveRuntimeGame(platform::RootPath("runtime.toml"), game,
+			&error))
 		Log(const_cast<char *>(error.c_str()), "-system", 0);
 }
 
 void ReadConfig()
 {
-	config::LoadResult loaded = config::Load("settings.toml",
-		config::ProcessEnvironment(), config::ProcessKind::GameServer);
+	config::LoadResult loaded = config::Load(
+		platform::RootPath("settings.toml"), config::ProcessEnvironment(),
+		config::ProcessKind::GameServer);
 
 	if (!loaded.ok)
 	{

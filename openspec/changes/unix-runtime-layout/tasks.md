@@ -2,10 +2,10 @@
 
 ## 1. Runtime root resolution
 
-- [ ] 1.1 Add root resolution to `Code/platform/Path.{h,cpp}`: a function returning the resolved root (`--root` value, else `W2PP_ROOT`, else the parent of `ExecutableDirectory()`) and one that changes the working directory to it, returning an error string instead of a bare `bool`; verify with new cases in `tests/platform/PlatformTests.cpp` that a temporary tree resolves through each source and that precedence is option over environment.
-- [ ] 1.2 Replace the `SetWorkingDirectoryToExecutable()` call in `Code/TMSrv/App.cpp` and `Code/DBSrv/App.cpp` with the new resolution, accepting `--root <dir>` on the normal start path and on `--check-settings`/`--check-content`, and make an unusable root a fatal boot diagnostic with a non-zero exit; verify `tmsrv --root <scratch> --check-settings` reads `<scratch>/settings.toml` and a missing root exits non-zero naming the path.
-- [ ] 1.3 Add coverage in `tests/host/RuntimeTests.cpp` for the option/environment/derived precedence, an unusable root, and check mode reading the same document a boot would; verify the new cases pass under `ctest --preset windows-x64-debug -R "runtime|settings"`.
-- [ ] 1.4 Update `docs/platform-abstractions.md` and the "Runtime tree"/"Starting" sections of `docs/operations.md` to describe root resolution and `cwd == <root>`; verify no remaining mention of the executable-directory working directory in either file.
+- [x] 1.1 Add root resolution to `Code/platform/Path.{h,cpp}`: a function returning the resolved root (`--root` value, else `W2PP_ROOT`, else the parent of `ExecutableDirectory()`) and one that changes the working directory to it, returning an error string instead of a bare `bool`; verify with new cases in `tests/platform/PlatformTests.cpp` that a temporary tree resolves through each source and that precedence is option over environment.
+- [x] 1.2 Replace the `SetWorkingDirectoryToExecutable()` call in `Code/TMSrv/App.cpp` and `Code/DBSrv/App.cpp` with the new resolution, accepting `--root <dir>` on the normal start path and on `--check-settings`/`--check-content`, and make an unusable root a fatal boot diagnostic with a non-zero exit; verify `tmsrv --root <scratch> --check-settings` reads `<scratch>/settings.toml` and a missing root exits non-zero naming the path.
+- [x] 1.3 Add coverage in `tests/host/RuntimeTests.cpp` for the option/environment/derived precedence, an unusable root, and check mode reading the same document a boot would; verify the new cases pass under `ctest --preset windows-x64-debug -R "runtime|settings"`.
+- [x] 1.4 Update `docs/platform-abstractions.md` and the "Runtime tree"/"Starting" sections of `docs/operations.md` to describe root resolution and `cwd == <root>`; verify no remaining mention of the executable-directory working directory in either file.
 
 ## 2. Settings schema and content defaults
 

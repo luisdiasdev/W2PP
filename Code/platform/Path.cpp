@@ -51,6 +51,28 @@ std::string NativeExecutablePath()
 
 } // namespace
 
+namespace
+{
+
+// The runtime root resolved once at startup. Kept in this module so every
+// caller forms root-relative paths the same way instead of re-deriving it.
+std::string g_root;
+
+// Absolute, lexically normalized form of a directory string. Returns an empty
+// string when the path cannot be made absolute.
+std::string AbsoluteDirectory(const std::string &directory)
+{
+	std::error_code ec;
+	const fs::path absolute = fs::absolute(fs::path(directory), ec);
+
+	if (ec)
+		return {};
+
+	return absolute.lexically_normal().string();
+}
+
+} // namespace
+
 std::string ExecutablePath()
 {
 	const std::string programPath = NativeExecutablePath();
@@ -102,6 +124,98 @@ bool SetWorkingDirectoryToExecutable()
 	std::error_code ec;
 	fs::current_path(directory, ec);
 	return !ec;
+}
+
+RootResult ResolveRoot(const std::string &optionRoot)
+{
+	RootResult result;
+
+	if (!optionRoot.empty())
+	{
+		result.root = AbsoluteDirectory(optionRoot);
+		result.source = "option";
+	}
+	else
+	{
+		const char *environment = std::getenv(kRootEnvironmentVariable);
+
+		if (environment != nullptr && environment[0] != '\0')
+		{
+			result.root = AbsoluteDirectory(environment);
+			result.source = "environment";
+		}
+		else
+		{
+			const std::string executableDirectory = ExecutableDirectory();
+
+			if (executableDirectory.empty())
+			{
+				result.error = std::string("cannot resolve the runtime root: the ") +
+					"running executable's directory is unavailable";
+				return result;
+			}
+
+			const fs::path parent =
+				fs::path(executableDirectory).parent_path();
+
+			if (parent.empty())
+			{
+				result.error = std::string("cannot resolve the runtime root: the ") +
+					"executable has no parent directory (" +
+					executableDirectory + ")";
+				return result;
+			}
+
+			result.root = parent.lexically_normal().string();
+			result.source = "derived";
+		}
+	}
+
+	if (result.root.empty())
+	{
+		result.error = std::string("cannot resolve the runtime root from ") +
+			result.source + " '" + optionRoot + "'";
+		result.source.clear();
+	}
+
+	return result;
+}
+
+std::string SetWorkingDirectoryTo(const std::string &root)
+{
+	if (root.empty())
+		return "the runtime root is empty";
+
+	std::error_code ec;
+	fs::current_path(root, ec);
+
+	if (ec)
+		return "cannot use runtime root '" + root + "': " + ec.message();
+
+	return {};
+}
+
+void SetCurrentRoot(const std::string &root)
+{
+	g_root = root;
+}
+
+std::string CurrentRoot()
+{
+	return g_root;
+}
+
+std::string RootPath(const std::string &name)
+{
+	if (g_root.empty() || name.empty())
+		return name;
+
+	const fs::path path(name);
+
+	if (path.is_absolute())
+		return name;
+
+	return (fs::path(g_root) / path).string();
 }
 
 } // namespace platform

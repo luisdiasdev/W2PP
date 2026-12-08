@@ -16,19 +16,21 @@ identical on both targets; only the directory the binaries land in differs:
 | Windows x64 | `windows-x64-debug`, `windows-x64-release` | `build/windows-x64-<config>/<Config>/tmsrv.exe`, `dbsrv.exe` |
 | Linux x86_64 | `linux-x64-debug`, `linux-x64-release` | `build/linux-x64-<config>/tmsrv`, `dbsrv` |
 
-No preset copies into a release tree by default: the build tree is the normal
-run location. A build configured with an explicit `-DW2PP_RELEASE_ROOT=<path>`
-additionally copies `tmsrv`/`dbsrv` (and the Debug `.pdb`) into
-`<path>/TMSRV/run` and `<path>/DBSRV/run`. A prepared release tree still needs
-the `../../Common` content and the runtime data files copied or generated
-before the binaries can run.
+No preset copies into a release tree: the build tree is the normal run location,
+and `cmake --install <build-dir> --prefix <root>` is the only way to produce a
+runnable tree. The installed layout is described in
+[deployment-linux.md](deployment-linux.md).
 
-Relative paths (`../../Common`, `./Log`, `./DayLog`) and case-sensitivity are
-the platform rules described in
-[platform-abstractions.md](platform-abstractions.md): Linux file names are
-byte-exact and log directories are created with forward slashes, so a dated
-`Log/` and `DayLog/` entry is a real file rather than a name containing a
-backslash.
+Every process resolves one runtime root: `--root <dir>` when given, otherwise
+the `W2PP_ROOT` environment variable, otherwise the parent of the executable's
+directory, because the installed layout puts the binaries in `<root>/bin`. It
+then changes its working directory to that root, so `settings.toml`, `data/`,
+`logs/` and the runtime overrides files are always root-relative. An unusable
+root fails startup with a diagnostic naming the directory.
+
+Relative and case rules follow [platform-abstractions.md](platform-abstractions.md):
+Linux file names are byte-exact, so a dated `logs/` entry is a real file rather
+than a name containing a backslash.
 
 ### Version and deploy archive
 
