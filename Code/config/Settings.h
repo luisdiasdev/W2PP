@@ -65,10 +65,18 @@ struct ServerListSettings
 
 struct ContentSettings
 {
-	// Resolved relative to the executable directory, like settings.toml.
-	std::string root = "../../Common";
-	std::string manifest = "content/manifest.toml";
+	// Resolved relative to the runtime root, like settings.toml.
+	std::string root = "data";
+	std::string manifest = "manifest.toml";
 	bool verify_hashes = false;
+};
+
+// How the servers bound their own log files. Rotation and retention happen in
+// the process that owns the open handle, so these are policy, not a scheduler.
+struct LogSettings
+{
+	std::int32_t keep_days = 14;
+	std::int32_t max_file_mb = 64;
 };
 
 struct RedirectSettings
@@ -200,6 +208,7 @@ struct Settings
 	std::int32_t config_version = kConfigVersion;
 	ServerListSettings server_list;
 	ContentSettings content;
+	LogSettings logs;
 	DbSettings dbsrv;
 	TmsrvSettings tmsrv;
 };

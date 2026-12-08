@@ -58,10 +58,23 @@ bool HasFlag(int argc, char **argv, const char *flag)
 	return false;
 }
 
+// Value of `--root <dir>`, or an empty string when the option is absent.
+std::string RootOption(int argc, char **argv)
+{
+	for (int i = 1; i + 1 < argc; ++i)
+	{
+		if (strcmp(argv[i], "--root") == 0)
+			return argv[i + 1];
+	}
+
+	return {};
+}
+
 int CheckSettings()
 {
-	const config::LoadResult result = config::Load("settings.toml",
-		config::ProcessEnvironment(), config::ProcessKind::GameServer);
+	const config::LoadResult result = config::Load(
+		platform::RootPath("settings.toml"), config::ProcessEnvironment(),
+		config::ProcessKind::GameServer);
 
 	if (!result.ok)
 	{
@@ -75,8 +88,9 @@ int CheckSettings()
 
 int CheckContent()
 {
-	const config::LoadResult loaded = config::Load("settings.toml",
-		config::ProcessEnvironment(), config::ProcessKind::GameServer);
+	const config::LoadResult loaded = config::Load(
+		platform::RootPath("settings.toml"), config::ProcessEnvironment(),
+		config::ProcessKind::GameServer);
 
 	if (!loaded.ok)
 	{
@@ -478,23 +492,7 @@ void Shutdown()
 
 	guildstate::Reset();
 
-	if (fLogFile != NULL)
-	{
-		fclose(fLogFile);
-		fLogFile = NULL;
-	}
-
-	if (fChatLogFile != NULL)
-	{
-		fclose(fChatLogFile);
-		fChatLogFile = NULL;
-	}
-
-	if (fItemLogFile != NULL)
-	{
-		fclose(fItemLogFile);
-		fItemLogFile = NULL;
-	}
+	CloseLogs();
 }
 
 void ConsoleCommand(const std::string &command)
@@ -710,10 +708,30 @@ void RequestServerShutdown()
 
 int main(int argc, char **argv)
 {
-	platform::SetWorkingDirectoryToExecutable();
-
 	if (w2pp::PrintVersionIfRequested(argc, argv, "tmsrv"))
 		return EXIT_SUCCESS;
+
+	// One runtime root for the whole payload: the option wins, then the
+	// environment, then the parent of the executable's directory (the installed
+	// layout puts the binaries in <root>/bin).
+	const platform::RootResult root =
+		platform::ResolveRoot(RootOption(argc, argv));
+
+	if (root.root.empty())
+	{
+		std::fprintf(stderr, "%s\n", root.error.c_str());
+		return EXIT_FAILURE;
+	}
+
+	const std::string rootError = platform::SetWorkingDirectoryTo(root.root);
+
+	if (!rootError.empty())
+	{
+		std::fprintf(stderr, "%s\n", rootError.c_str());
+		return EXIT_FAILURE;
+	}
+
+	platform::SetCurrentRoot(root.root);
 
 	if (HasFlag(argc, argv, "--check-settings"))
 		return CheckSettings();
@@ -733,6 +751,10 @@ int main(int argc, char **argv)
 
 	if (!LoadServerSettings())
 		return EXIT_FAILURE;
+
+	// The log policy comes from the document, so the sinks opened at boot are
+	// reopened with the configured window and size cap.
+	ApplyLogSettings(ServerSettings().logs);
 
 	BASE_ApplyServerList(ServerSettings().server_list);
 	ApplyGameSettings(ServerSettings().tmsrv.game);

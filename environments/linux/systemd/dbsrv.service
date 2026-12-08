@@ -17,9 +17,10 @@ StartLimitBurst=5
 Type=simple
 User=w2pp
 Group=w2pp
-# The server changes into its executable's directory, so the run directory is
-# both the working directory and the place its logs and runtime.toml live.
-WorkingDirectory=@W2PP_ROOT@/DBSRV/run
+# The server resolves the runtime root from its own location (<root>/bin) and
+# changes into it, so the root is both the working directory and the parent of
+# settings.toml, data/ and logs/.
+WorkingDirectory=@W2PP_ROOT@
 # The PostgreSQL password comes from this file (mode 0600 root:w2pp) and never
 # from settings.toml. The leading '-' keeps a missing file non-fatal so the
 # server reports the connection diagnostic itself.
@@ -27,9 +28,9 @@ EnvironmentFile=-/etc/w2pp/dbsrv.env
 # Validate before binding a listener: a bad document, a missing content
 # manifest or an unreadable pack fails the unit with the server's own
 # diagnostic.
-ExecStartPre=@W2PP_ROOT@/DBSRV/run/dbsrv --check-settings
-ExecStartPre=@W2PP_ROOT@/DBSRV/run/dbsrv --check-content
-ExecStart=@W2PP_ROOT@/DBSRV/run/dbsrv
+ExecStartPre=@W2PP_ROOT@/bin/dbsrv --check-settings
+ExecStartPre=@W2PP_ROOT@/bin/dbsrv --check-content
+ExecStart=@W2PP_ROOT@/bin/dbsrv
 Restart=on-failure
 RestartSec=5
 # Graceful shutdown: the same path as `quit`, which retries pending guild
@@ -39,8 +40,9 @@ TimeoutStopSec=120
 # No terminal, so the console reader stays off and no unit waits for input.
 StandardInput=null
 StandardError=journal
-# Hardening: the content root stays read-only, logs and runtime.toml are the
-# only writable paths under the runtime root.
+# Hardening: the content root and settings document stay read-only; the log
+# directory and this process's own runtime overrides file are the only writable
+# paths under the runtime root.
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
@@ -49,7 +51,7 @@ ProtectHome=yes
 UMask=0027
 RestrictSUIDSGID=yes
 LockPersonality=yes
-ReadWritePaths=@W2PP_ROOT@/DBSRV/run
+ReadWritePaths=@W2PP_ROOT@/logs @W2PP_ROOT@/dbsrv.runtime.toml
 
 [Install]
 WantedBy=multi-user.target

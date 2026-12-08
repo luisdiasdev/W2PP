@@ -1,53 +1,52 @@
 {
-  // Debugs the server executables that a build copies into a release tree.
-  // W2PP_RELEASE_ROOT is empty by default, so configure the Windows preset with
-  // an explicit -DW2PP_RELEASE_ROOT=<path> (for example ../release) to populate
-  // the tree these configurations run. Without it, start the servers from
-  // build/windows-x64-<config>/<Config>. The processes set their own working
-  // directory to the folder that contains the executable, so `cwd` only matters
-  // for the very first file lookups. The console is the integrated terminal
-  // because both servers read operator commands (`status`, `quit`, ...) from
-  // stdin.
+  // Debugs a build-tree binary against a prepared runtime root. The servers
+  // resolve the root from --root (first), then W2PP_ROOT, then the parent of
+  // their own directory, and change into it, so `cwd` only matters for the very
+  // first file lookups. Prepare the root once with
+  //   cmake --install build/windows-x64-debug --config Debug --prefix <root>
+  // or point --root at any tree that has settings.toml, data/ and logs/.
+  // The console is the integrated terminal because both servers read operator
+  // commands (`status`, `quit`, ...) from stdin.
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "DBSrv (release tree)",
+      "name": "DBSrv",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/../release/DBSRV/run/dbsrv.exe",
-      "cwd": "${workspaceFolder}/../release/DBSRV/run",
+      "program": "${workspaceFolder}/build/windows-x64-debug/Debug/dbsrv.exe",
+      "args": ["--root", "${workspaceFolder}/build/windows-x64-debug/Debug/root"],
+      "cwd": "${workspaceFolder}/build/windows-x64-debug/Debug/root",
       "console": "integratedTerminal",
       "stopAtEntry": false,
-      // Symbols are looked up next to the executable first, then in the build
-      // outputs for the case where only the .exe was refreshed.
-      "symbolSearchPath": "${workspaceFolder}/../release/DBSRV/run;${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
+      "symbolSearchPath": "${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
     },
     {
-      "name": "TMSrv (release tree)",
+      "name": "TMSrv",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/../release/TMSRV/run/tmsrv.exe",
-      "cwd": "${workspaceFolder}/../release/TMSRV/run",
+      "program": "${workspaceFolder}/build/windows-x64-debug/Debug/tmsrv.exe",
+      "args": ["--root", "${workspaceFolder}/build/windows-x64-debug/Debug/root"],
+      "cwd": "${workspaceFolder}/build/windows-x64-debug/Debug/root",
       "console": "integratedTerminal",
       "stopAtEntry": false,
-      "symbolSearchPath": "${workspaceFolder}/../release/TMSRV/run;${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
+      "symbolSearchPath": "${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
     },
     {
-      // Same binaries, but started by hand (or by another tool) from the
-      // release tree. Use this when the server must keep running while the
-      // editor is restarted, or to debug a process that is already serving.
+      // Same binaries, but started by hand (or by another tool) against a root.
+      // Use this when the server must keep running while the editor is
+      // restarted, or to debug a process that is already serving.
       "name": "Attach to DBSrv",
       "type": "cppvsdbg",
       "request": "attach",
       "processName": "dbsrv.exe",
-      "symbolSearchPath": "${workspaceFolder}/../release/DBSRV/run;${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
+      "symbolSearchPath": "${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
     },
     {
       "name": "Attach to TMSrv",
       "type": "cppvsdbg",
       "request": "attach",
       "processName": "tmsrv.exe",
-      "symbolSearchPath": "${workspaceFolder}/../release/TMSRV/run;${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
+      "symbolSearchPath": "${workspaceFolder}/build/windows-x64-debug/Debug;${workspaceFolder}/build/windows-x64-release/Release"
     }
   ],
   "compounds": [
@@ -55,7 +54,7 @@
       // DBSrv is launched first: TMSrv exits during boot when its two DB
       // connect attempts (immediate and +200 ms) both fail.
       "name": "Servers: DBSrv + TMSrv",
-      "configurations": ["DBSrv (release tree)", "TMSrv (release tree)"],
+      "configurations": ["DBSrv", "TMSrv"],
       "stopAll": true
     }
   ]

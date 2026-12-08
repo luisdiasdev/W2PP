@@ -35,8 +35,15 @@ struct RuntimeLoadResult
 	std::string error;
 };
 
-// Loads `runtime.toml`. A missing file is not an error (`present = false`).
+// Loads the process-owned overrides document. A missing file is not an error
+// (`present = false`).
 RuntimeLoadResult LoadRuntime(const std::string &path);
+
+// File name of the process-owned overrides document inside the runtime root.
+// DBSrv and TMSrv each own a file, so neither process can lose the other's
+// values to a concurrent read-modify-write. The importer shares the DBSrv
+// document because it writes the same values DBSrv reads.
+const char *RuntimeFileName(ProcessKind kind);
 
 // Writes the whole overrides document atomically.
 bool SaveRuntime(const RuntimeOverrides &overrides, const std::string &path,

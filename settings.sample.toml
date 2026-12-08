@@ -63,16 +63,27 @@ client_id = ""
 # ---------------------------------------------------------------------------
 # Content pack location
 #
-# Paths resolve relative to the executable directory, like this document.
-# The manifest is required: the servers never fall back to the legacy content
-# files. Enable verify_hashes after reviewing a migration to reject accidental
-# pack edits.
+# Paths resolve relative to the runtime root, like this document. The manifest
+# is required: the servers never fall back to the legacy content files. Enable
+# verify_hashes after reviewing a migration to reject accidental pack edits.
 # ---------------------------------------------------------------------------
 
 [content]
-root = "../../Common"
-manifest = "content/manifest.toml"
+root = "data"
+manifest = "manifest.toml"
 verify_hashes = false
+
+# ---------------------------------------------------------------------------
+# Log files
+#
+# Both servers write <root>/logs/<instance>-<sink>-YYYYMMDD.log and rotate that
+# file themselves: keep_days deletes closed files older than the window and
+# max_file_mb continues in a .N file when a day's log grows past the cap.
+# ---------------------------------------------------------------------------
+
+[logs]
+keep_days = 14
+max_file_mb = 64
 
 # ---------------------------------------------------------------------------
 # TMSrv: local address, optional billing target and gameplay rules

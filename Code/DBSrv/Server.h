@@ -31,6 +31,7 @@
 namespace config
 {
 struct DbSettings;
+struct LogSettings;
 }
 
 void ConvertGuildNumber(int group, struct STRUCT_ITEM *sour); // Last updated 15/01/2013
@@ -58,7 +59,9 @@ int  ProcessAdminMessage(int conn, char *msg); // Last updated 24/01/2013
 void ProcessSecTimer(); // Last updated 15/01/2013
 void ProcessMinTimer(); // Last updated 15/01/2013
 
-void StartLog(char *cccc); // Last updated 15/01/2013
+void StartLog(); // Last updated 15/01/2013
+void ApplyLogSettings(const config::LogSettings &policy);
+void CloseLogs();
 void Log(const char *str1, const char *str2, unsigned int ip); // Last updated 15/01/2013
 
 // Convenience for repository/security messages held in std::string.
@@ -71,7 +74,7 @@ void DayLog_ExpLog(); // Last updated 22/03/2015
 
 int  GetEmptyUser(); // Last updated 15/01/2013
 
-void DayLog_ReadAccountInDir(FILE *log);
+void DayLog_ReadAccountInDir();
 void DayLog_ItemLog();
 
 extern int ServerIndex;
@@ -95,10 +98,6 @@ extern char g_pServerList[MAX_SERVERGROUP][MAX_SERVERNUMBER][64];
 extern char adminclientid[256];
 extern char adminclientpass[256];
 
-extern FILE *fLogFile;
-extern FILE *fDayLogFile;
-
-extern int		LastLogDay;
 extern int		LastDayLogDay;
 
 extern CFileDB cFileDB;

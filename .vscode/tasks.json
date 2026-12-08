@@ -1,8 +1,8 @@
 {
   // Plain CMake CLI tasks; they do not require the CMake Tools extension.
   // The Windows presets build x64 binaries into build/windows-x64-<config>/<Config>
-  // and only copy tmsrv.exe/dbsrv.exe (plus PDBs) into a release tree when they
-  // are configured with an explicit -DW2PP_RELEASE_ROOT=<path>.
+  // and write nothing else. A runnable tree comes from
+  // `cmake --install <build-dir> --config <Config> --prefix <root>`.
   "version": "2.0.0",
   "tasks": [
     {
