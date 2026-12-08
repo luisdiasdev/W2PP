@@ -31,6 +31,22 @@ if [ -z "$EXE_DIR" ] || [ -z "$SOURCE_DIR" ]; then
 	exit 2
 fi
 
+# The script changes directory into the runtime root, so make every input path
+# absolute before that happens.
+EXE_DIR="$(CDPATH='' cd -- "$EXE_DIR" && pwd)" || {
+	echo "invalid --exe-dir: $EXE_DIR" >&2
+	exit 2
+}
+SOURCE_DIR="$(CDPATH='' cd -- "$SOURCE_DIR" && pwd)" || {
+	echo "invalid --source-dir: $SOURCE_DIR" >&2
+	exit 2
+}
+
+if [ -n "$ROOT" ]; then
+	mkdir -p "$ROOT" || exit 2
+	ROOT="$(CDPATH='' cd -- "$ROOT" && pwd)" || exit 2
+fi
+
 for required in dbsrv dbimport tmsrv content-pack; do
 	if [ ! -x "$EXE_DIR/$required" ]; then
 		echo "missing executable: $EXE_DIR/$required" >&2
