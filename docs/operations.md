@@ -16,19 +16,21 @@ identical on both targets; only the directory the binaries land in differs:
 | Windows x64 | `windows-x64-debug`, `windows-x64-release` | `build/windows-x64-<config>/<Config>/tmsrv.exe`, `dbsrv.exe` |
 | Linux x86_64 | `linux-x64-debug`, `linux-x64-release` | `build/linux-x64-<config>/tmsrv`, `dbsrv` |
 
-No preset copies into a release tree by default: the build tree is the normal
-run location. A build configured with an explicit `-DW2PP_RELEASE_ROOT=<path>`
-additionally copies `tmsrv`/`dbsrv` (and the Debug `.pdb`) into
-`<path>/TMSRV/run` and `<path>/DBSRV/run`. A prepared release tree still needs
-the `../../Common` content and the runtime data files copied or generated
-before the binaries can run.
+No preset copies into a release tree: the build tree is the normal run location,
+and `cmake --install <build-dir> --prefix <root>` is the only way to produce a
+runnable tree. The installed layout is described in
+[deployment-linux.md](deployment-linux.md).
 
-Relative paths (`../../Common`, `./Log`, `./DayLog`) and case-sensitivity are
-the platform rules described in
-[platform-abstractions.md](platform-abstractions.md): Linux file names are
-byte-exact and log directories are created with forward slashes, so a dated
-`Log/` and `DayLog/` entry is a real file rather than a name containing a
-backslash.
+Every process resolves one runtime root: `--root <dir>` when given, otherwise
+the `W2PP_ROOT` environment variable, otherwise the parent of the executable's
+directory, because the installed layout puts the binaries in `<root>/bin`. It
+then changes its working directory to that root, so `settings.toml`, `data/`,
+`logs/` and the runtime overrides files are always root-relative. An unusable
+root fails startup with a diagnostic naming the directory.
+
+Relative and case rules follow [platform-abstractions.md](platform-abstractions.md):
+Linux file names are byte-exact, so a dated `logs/` entry is a real file rather
+than a name containing a backslash.
 
 ### Version and deploy archive
 
@@ -42,9 +44,9 @@ cmake --build --preset linux-x64-release
 cd build/linux-x64-release && cpack   # w2pp-<version>-linux-x64.tar.gz
 ```
 
-The archive carries the servers, the operator CLIs, `settings.sample.toml`, the
-systemd units and the log-retention assets, and never carries `settings.toml`,
-`runtime.toml`, logs, content, database dumps or credentials. Installing it as
+The archive carries the servers, the operator CLIs, `settings.sample.toml` and
+the systemd units, and never carries `settings.toml`, a runtime overrides
+document, logs, content, database dumps or credentials. Installing it as
 services, the runtime tree it expects, the firewall posture, log retention, the
 console FIFO, upgrades and rollback are covered in
 [deployment-linux.md](deployment-linux.md).
@@ -52,12 +54,12 @@ console FIFO, upgrades and rollback are covered in
 ## Settings document
 
 Both servers read deployment and gameplay settings from one operator-owned
-TOML document, `settings.toml`, in the executable directory. A documented
-template lives at `settings.sample.toml` in the repository root; copy it to
-the executable directory as `settings.toml`. The document has five sections:
-`config_version`, `[server_list]`, `[content]`, `[dbsrv]` and `[tmsrv]`. Each
+TOML document, `settings.toml`, at the runtime root. A documented template
+lives at `settings.sample.toml` in the repository root; copy it to
+`<root>/settings.toml`. The document has six sections: `config_version`,
+`[server_list]`, `[content]`, `[logs]`, `[dbsrv]` and `[tmsrv]`. Each
 process reads the whole document and validates its own required sections; the
-shared server list is parsed by both.
+shared server list and the log policy are parsed by both.
 
 Resolution order is:
 
@@ -99,14 +101,23 @@ key, position and accepted range:
 - `[tmsrv.game.treasure]` entries accept exactly five item and rate values;
 - `[tmsrv.security.mac_block]` accepts at most 200 entries and each `address`
   has exactly four octets in 0-255;
+- `[logs] keep_days` accepts 1-3650 and `[logs] max_file_mb` accepts 1-1024;
 - `[dbsrv] admin_ips` accepts at most 10 entries; each entry must be a
   dotted-quad IPv4 address, and malformed, out-of-range or duplicate entries
   fail startup with the entry index;
 - the PostgreSQL and redirect passwords are not accepted from the document.
 
-Values the servers change at runtime are stored in a server-owned
-`runtime.toml` (written with a temp-file-and-rename) and overlaid on
-`settings.toml` at boot. `settings.toml` is never rewritten by a server.
+Values the servers change at runtime are stored in one process-owned document
+each, `dbsrv.runtime.toml` and `tmsrv.runtime.toml` at the runtime root (written
+with a temp-file-and-rename), and overlaid on `settings.toml` at boot. Each
+process reads and writes only its own file, so the two servers can share a root
+without either losing the other's values. `settings.toml` is never rewritten by
+a server.
+
+The loader rejects unknown keys and out-of-range values, so a typo in a
+log or content path fails startup instead of being silently ignored. When the
+`[logs]` section is omitted the servers use `keep_days = 14` and
+`max_file_mb = 64`.
 
 Validate a document without starting a listener or connecting to a database:
 
@@ -126,13 +137,14 @@ relative to that root and whether integrity hashes are verified:
 
 ```toml
 [content]
-root = "../../Common"
-manifest = "content/manifest.toml"
+root = "data"
+manifest = "manifest.toml"
 verify_hashes = false
 ```
 
-Paths resolve relative to the executable directory. The defaults above are used
-when the section is absent. A manifest at the resolved path is mandatory: a
+Paths resolve relative to the runtime root, so the defaults above read
+`<root>/data/manifest.toml`. The defaults are used when the section is absent.
+A manifest at the resolved path is mandatory: a
 missing manifest, a missing required pack or an unreadable pack is a startup
 failure with the resolved path in the diagnostic. There is no fallback to the
 legacy files.
@@ -599,8 +611,10 @@ binary swap remains a valid rollback.
 2. If the tree has `redirect.txt`, set `W2PP_REDIRECT_PASSWORD` for the
    migration. The legacy password cannot be represented in the document.
 3. Dry-run and review the per-key report:
-   `settings-migrate --source <tree> --dry-run`
-   then write it: `settings-migrate --source <tree>`.
+   `settings-migrate --source <tree> --output <root> --dry-run`
+   then write it: `settings-migrate --source <tree> --output <root>`.
+   The command writes `<root>/settings.toml`, `<root>/dbsrv.runtime.toml` and
+   `<root>/tmsrv.runtime.toml`.
    Every key is reported as `mapped`, `defaulted` or `rejected`. Any
    `rejected` entry (an out-of-range legacy value, a missing server list or an
    unset redirect password) makes the command exit non-zero and no files are
@@ -610,14 +624,15 @@ binary swap remains a valid rollback.
    password in `W2PP_PG_PASSWORD`. The generated `settings.toml` carries the
    converted connection keys; environment overrides still apply.
 5. Validate both documents before starting anything:
-   `dbsrv --check-settings` and `tmsrv --check-settings` (run from the tree).
+   `dbsrv --root <root> --check-settings` and `tmsrv --root <root> --check-settings`.
 6. Import the legacy player trees with the settings source:
-   `dbimport --source <legacy root> --settings <tree>/settings.toml --dry-run --report import-dry.txt`
-   then `dbimport --source <legacy root> --settings <tree>/settings.toml --report import.txt`.
+   `dbimport --root <root> --source <legacy root> --dry-run --report import-dry.txt`
+   then `dbimport --root <root> --source <legacy root> --report import.txt`.
+   `--root` reads `<root>/settings.toml`; `--settings <file>` overrides it.
    A successful run reports `result=complete`, sets `import_state = complete`
    and seeds the capsule sequence above the imported maximum.
 7. Import the legacy guild files from the legacy `Common` directory:
-   `dbimport --guild-state <legacy root>/Common --settings <tree>/settings.toml --dry-run --report guild-import-dry.txt`
+   `dbimport --root <root> --guild-state <legacy root>/Common --dry-run --report guild-import-dry.txt`
    then without `--dry-run`. The run maps `Guild_<group>_<server>.txt`,
    `Chall_<group>_<server>.txt`, `GuildInfo` and `Trans.txt`; a missing optional
    file is reported as `defaulted`, a malformed or out-of-range record is
@@ -631,8 +646,9 @@ binary swap remains a valid rollback.
    `db_login_probe 127.0.0.1 7514 <account> <password>` (exit 0 admitted,
    2 credential/state refusal, 3 connect failure), then check save, capsule
    put-in/take-out and the ranking report.
-9. Cut over: the new binaries are the only writers. `settings.toml` stays
-   operator-owned; the servers only write `runtime.toml`. Archive the legacy
+9. Cut over: the new binaries are the only writers. `settings.toml` and the two
+   runtime overrides documents are operator-owned; the servers only write their
+   own overrides file. Archive the legacy
    tree after the observation window. Keep the legacy guild files for rollback;
    they are never rewritten.
 
@@ -649,26 +665,25 @@ Rollback:
 
 ## Runtime tree
 
-The process sets its working directory to the executable's directory. The
-existing layout is preserved:
+Both servers share one runtime root. The process resolves it (`--root`, then
+`W2PP_ROOT`, then the parent of the executable's directory) and changes its
+working directory there, so every path below is root-relative:
 
 ```
-<exe dir>/
-  dbsrv.exe            # dbsrv on Linux
-  settings.toml         # operator-owned (template: settings.sample.toml)
-  runtime.toml         # server-owned overrides; created on first change
-  Log/                 # log files
-  DayLog/              # daily logs
-../../Common/          # relative to <exe dir>
-  content/
-    manifest.toml     # generated by content-pack migrate
+<root>/
+  bin/dbsrv            # dbsrv.exe on Windows
+  settings.toml        # operator-owned (template: settings.sample.toml)
+  dbsrv.runtime.toml   # server-owned overrides; created on first change
+  logs/                # dbsrv-server-YYYYMMDD.log, dbsrv-day-YYYYMMDD.log
+  data/                # content root
+    manifest.toml      # generated by content-pack migrate
     effects.toml
     guilds.toml
     init_items.toml
     items.toml
     skills.toml
-    base_mobs.toml    # classes 0-3
-    client.toml       # client artifact salts
+    base_mobs.toml     # classes 0-3
+    client.toml        # client artifact salts
 ```
 
 The retired `Import/Item`, `Import/User` and `Import/Donate` drop
@@ -689,20 +704,21 @@ automatically. Use the DBSrv console command
 database on demand.
 
 Paths use the platform separator. Linux uses forward slashes and case-sensitive
-file names; Windows keeps its case-insensitive lookup. Log, day-log, chat-log
-and item-log files are created under `./Log`, `./DayLog`, `./chat_log` and
-`./item_log` on both platforms. Those directories must already exist: the
-processes open the files without creating the directories, so a missing one
-silently discards every log line for that sink. The servers keep the current
-day's file open
-until the date changes and never reopen an older one, so a service deployment
-compresses closed files and prunes them after a retention window
-(`W2PP_LOG_RETENTION_DAYS`, 14 by default) instead of rotating the open handle;
-see [deployment-linux.md](deployment-linux.md#logs-and-retention).
+file names; Windows keeps its case-insensitive lookup.
+
+The servers own their log files. Each sink writes
+`logs/<instance>-<sink>-YYYYMMDD.log` (`instance` is `dbsrv` or `tmsrv`; `sink`
+is `server`, `day`, `chat` or `item`), appends for the whole day, and rolls to
+the next day's file when the date changes or into a `.1`, `.2` … continuation
+file when the day's file reaches `[logs] max_file_mb`. The `logs/` directory is
+created when it is missing. Closed files older than `[logs] keep_days` are
+deleted in-process, so the deployment ships no rotation script or timer and
+never compresses history; see
+[deployment-linux.md](deployment-linux.md#logs-and-retention).
 
 A missing `base_mobs` pack or `settings.toml` is fatal: the server writes a
-diagnostic and exits non-zero. A missing `runtime.toml` is normal; it is created
-on the first runtime change.
+diagnostic and exits non-zero. A missing `dbsrv.runtime.toml` is normal; it is
+created on the first runtime change.
 
 `[server_list]` describes the groups. Each group's `address` is matched against
 the machine's local IPv4 addresses; `game_servers` entries are the game-server
@@ -751,7 +767,7 @@ close the game/admin/redirect links, retry any pending guild writes and the
 daily logs, flush and close the log file, then exit with status `0`. A boot failure (missing base
 set, missing/invalid `settings.toml`, server-list mismatch, listener bind
 failure) logs a diagnostic and exits non-zero. Runtime changes (`Sapphire`) are
-persisted to `runtime.toml` as they happen, never on shutdown. Signals are
+persisted to `dbsrv.runtime.toml` as they happen, never on shutdown. Signals are
 handled through
 asio; no window or desktop session is involved.
 
@@ -793,17 +809,17 @@ the DB link connects to `7514` and the optional billing link uses
 
 ## Runtime tree
 
-The process sets its working directory to the executable's directory, so the
-existing layout is preserved:
+TMSrv uses the same runtime root as DBSrv: it resolves it (`--root`, then
+`W2PP_ROOT`, then the parent of the executable's directory) and changes its
+working directory there.
 
 ```
-<exe dir>/
-  tmsrv.exe             # tmsrv on Linux
+<root>/
+  bin/tmsrv             # tmsrv.exe on Windows
   settings.toml         # operator-owned (template: settings.sample.toml)
-  runtime.toml          # server-owned overrides; created on first change
-  Log/
-../../Common/           # relative to <exe dir>
-  content/
+  tmsrv.runtime.toml    # server-owned overrides; created on first change
+  logs/                 # tmsrv-server|chat|item-YYYYMMDD.log
+  data/                 # content root
     manifest.toml       # generated by content-pack migrate
     maps.toml           # heightmap and attribute sidecar hashes
     maps/
@@ -863,7 +879,7 @@ attempted.
 | `tmsrv.billing.enabled` / `host` / `port` | Optional billing target. |
 | `tmsrv.game.*` | Every gameplay rule formerly read from `gameconfig.txt`, with the legacy defaults (template: `settings.sample.toml`). |
 | `tmsrv.security.mac_block` | Optional MAC block list. Each entry has exactly four decimal octets in `0..255` (`address = [1, 2, 3, 4]`); at most 200 entries. A matching client is rejected after the account check. An invalid entry or an over-limit list fails startup with a diagnostic. |
-| (runtime) | Admin-tunable gameplay values are persisted to `runtime.toml` and overlaid on `[tmsrv.game]` at boot. |
+| (runtime) | Admin-tunable gameplay values are persisted to `tmsrv.runtime.toml` and overlaid on `[tmsrv.game]` at boot. |
 
 Convert a legacy `DBSRV/Run/Mac.txt` before removing the file:
 
@@ -936,7 +952,7 @@ client/DB/billing links, flush and close the log files, then
 exit with status `0`. A boot failure (missing/invalid `settings.toml`, an
 address not in `[server_list]`, listener bind failure, both DB connect attempts
 failed) logs a diagnostic and exits non-zero. Admin-tunable gameplay changes
-are persisted to `runtime.toml` when they happen; `settings.toml` is never
+are persisted to `tmsrv.runtime.toml` when they happen; `settings.toml` is never
 rewritten. A requested `reboot` instead runs the legacy countdown and
 shuts down through the second-tick handler once every user has been saved.
 
@@ -998,7 +1014,7 @@ rejects Win32 or MSVC-only headers/functions outside `Code/platform/`.
 
 ## Connection diagnostics
 
-Every log line is flushed as it is written, so the dated file under `Log/`
+Every log line is flushed as it is written, so today's file under `<root>/logs/`
 shows what the running process is doing. A client connection produces:
 
 | Log line | Meaning |

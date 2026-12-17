@@ -15,18 +15,36 @@ set -u
 
 EXE_DIR=""
 SOURCE_DIR=""
+ROOT=""
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--exe-dir) EXE_DIR="$2"; shift 2 ;;
 		--source-dir) SOURCE_DIR="$2"; shift 2 ;;
+		--root) ROOT="$2"; shift 2 ;;
 		*) echo "unknown argument: $1" >&2; exit 2 ;;
 	esac
 done
 
 if [ -z "$EXE_DIR" ] || [ -z "$SOURCE_DIR" ]; then
-	echo "usage: $0 --exe-dir <dir> --source-dir <repo>" >&2
+	echo "usage: $0 --exe-dir <dir> --source-dir <repo> [--root <dir>]" >&2
 	exit 2
+fi
+
+# The script changes directory into the runtime root, so make every input path
+# absolute before that happens.
+EXE_DIR="$(CDPATH='' cd -- "$EXE_DIR" && pwd)" || {
+	echo "invalid --exe-dir: $EXE_DIR" >&2
+	exit 2
+}
+SOURCE_DIR="$(CDPATH='' cd -- "$SOURCE_DIR" && pwd)" || {
+	echo "invalid --source-dir: $SOURCE_DIR" >&2
+	exit 2
+}
+
+if [ -n "$ROOT" ]; then
+	mkdir -p "$ROOT" || exit 2
+	ROOT="$(CDPATH='' cd -- "$ROOT" && pwd)" || exit 2
 fi
 
 for required in dbsrv dbimport tmsrv content-pack; do
@@ -44,9 +62,12 @@ if [ -z "${W2PP_PG_HOST:-}" ]; then
 	exit 77
 fi
 
-ROOT="$(mktemp -d "${TMPDIR:-/tmp}/w2pp-smoke.XXXXXX")" || exit 2
-RUN_DIR="$ROOT/work/run"
-COMMON_DIR="$ROOT/Common"
+if [ -z "$ROOT" ]; then
+	ROOT="$(mktemp -d "${TMPDIR:-/tmp}/w2pp-smoke.XXXXXX")" || exit 2
+fi
+BIN_DIR="$ROOT/bin"
+DATA_DIR="$ROOT/data"
+LOG_DIR="$ROOT/logs"
 CONSOLE_FIFO="$ROOT/console"
 DBSRV_PID=""
 TMSRV_PID=""
@@ -94,48 +115,38 @@ pass() {
 	echo "ok - $*"
 }
 
-mkdir -p "$RUN_DIR/BaseMob" "$RUN_DIR/Log" \
-	"$COMMON_DIR/Settings"
+mkdir -p "$BIN_DIR" "$DATA_DIR" "$LOG_DIR"
 
-cp "$EXE_DIR/dbsrv" "$EXE_DIR/tmsrv" "$RUN_DIR/"
-
-for name in TK FM BM HT; do
-	head -c 816 /dev/zero > "$RUN_DIR/BaseMob/$name"
-done
-
-head -c 1048576 /dev/zero > "$RUN_DIR/AttributeMap.dat"
-head -c 16 /dev/zero > "$RUN_DIR/heightmap.dat"
+cp "$EXE_DIR/dbsrv" "$EXE_DIR/tmsrv" "$BIN_DIR/"
 
 printf 'config_version = 1\n\n[[server_list.groups]]\naddress = "127.0.0.1"\ngame_servers = ["127.0.0.1"]\n\n[dbsrv]\nhost = "%s"\nport = %s\ndatabase = "%s"\nuser = "%s"\nsslmode = "%s"\nadmin_ips = ["127.0.0.1"]\n\n[tmsrv]\nlocal_ip = "127.0.0.1"\n' \
 	"$W2PP_PG_HOST" "${W2PP_PG_PORT:-5432}" "${W2PP_PG_DATABASE:-w2pp}" \
-	"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" > "$RUN_DIR/settings.toml"
+	"${W2PP_PG_USER:-w2pp}" "${W2PP_PG_SSLMODE:-prefer}" > "$ROOT/settings.toml"
 
 # Generate the content pack before any content check: the servers load the
-# migrated packs from ../../Common/content and do not fall back to the legacy
-# files. The helper adds the 16 MiB heightmap and 1 MiB attribute map the
-# repository does not keep, because the game server requires the maps pack.
+# migrated packs from <root>/data and do not fall back to the legacy files. The
+# helper adds the 16 MiB heightmap and 1 MiB attribute map the repository does
+# not keep, because the game server requires the maps pack.
 MIGRATE_SOURCE="$ROOT/migrate-source"
 bash "$SOURCE_DIR/tests/fixtures/content/prepare_legacy_source.sh" "$MIGRATE_SOURCE" > /dev/null ||
 	fail "tests/fixtures/content/prepare_legacy_source.sh failed"
 "$EXE_DIR/content-pack" migrate \
 	--source "$MIGRATE_SOURCE" \
-	--output "$COMMON_DIR/content" > "$ROOT/content-migrate.log" 2>&1 ||
+	--output "$DATA_DIR" > "$ROOT/content-migrate.log" 2>&1 ||
 	fail "content-pack migrate failed (see $ROOT/content-migrate.log)"
 
-: > "$RUN_DIR/NPCGener.txt"
-
 "$EXE_DIR/content-pack" build --client \
-	--content "$COMMON_DIR/content" \
-	--output "$COMMON_DIR/client" > "$ROOT/content-build.log" 2>&1 ||
+	--content "$DATA_DIR" \
+	--output "$DATA_DIR/client" > "$ROOT/content-build.log" 2>&1 ||
 	fail "content-pack build --client failed (see $ROOT/content-build.log)"
 
-# The servers chdir to their own executable's directory, so run the copies in
-# RUN_DIR to make them read the settings.toml written above.
-"$RUN_DIR/dbsrv" --check-settings > "$ROOT/dbsrv-check.log" 2>&1 ||
+# The copies run from <root>/bin, so they resolve <root> from their own
+# location and read the settings.toml written above.
+"$BIN_DIR/dbsrv" --root "$ROOT" --check-settings > "$ROOT/dbsrv-check.log" 2>&1 ||
 	fail "dbsrv --check-settings failed (see $ROOT/dbsrv-check.log)"
-"$RUN_DIR/tmsrv" --check-settings > "$ROOT/tmsrv-check.log" 2>&1 ||
+"$BIN_DIR/tmsrv" --root "$ROOT" --check-settings > "$ROOT/tmsrv-check.log" 2>&1 ||
 	fail "tmsrv --check-settings failed (see $ROOT/tmsrv-check.log)"
-"$RUN_DIR/tmsrv" --check-content > "$ROOT/tmsrv-content-check.log" 2>&1 ||
+"$BIN_DIR/tmsrv" --root "$ROOT" --check-content > "$ROOT/tmsrv-content-check.log" 2>&1 ||
 	fail "tmsrv --check-content failed (see $ROOT/tmsrv-content-check.log)"
 
 wait_for_port() {
@@ -197,10 +208,10 @@ send_oversized_frame() {
 
 # Mark the throwaway database as an intentionally empty store so DBSrv's
 # import_state check passes. The credentials come from the environment.
-(cd "$RUN_DIR" && "$EXE_DIR/dbimport" --empty --settings "$RUN_DIR/settings.toml") > "$ROOT/dbimport.log" 2>&1 ||
+(cd "$ROOT" && "$EXE_DIR/dbimport" --root "$ROOT" --empty) > "$ROOT/dbimport.log" 2>&1 ||
 	fail "dbimport --empty failed (see $ROOT/dbimport.log)"
 
-"$RUN_DIR/dbsrv" > "$ROOT/dbsrv.log" 2>&1 &
+"$BIN_DIR/dbsrv" --root "$ROOT" > "$ROOT/dbsrv.log" 2>&1 &
 DBSRV_PID=$!
 
 wait_for_port 7514 15 || fail "DBSrv did not listen on 7514 (pid $DBSRV_PID)"
@@ -218,7 +229,7 @@ mkfifo "$CONSOLE_FIFO" || fail "mkfifo"
 # Open the FIFO for reading in the child first (it blocks there), then open the
 # single write end in the parent. Opening read-write in the parent would leave a
 # writer behind and the console thread would never see EOF after "quit".
-W2PP_FORCE_CONSOLE=1 "$RUN_DIR/tmsrv" <"$CONSOLE_FIFO" > "$ROOT/tmsrv.log" 2>&1 &
+W2PP_FORCE_CONSOLE=1 "$BIN_DIR/tmsrv" --root "$ROOT" <"$CONSOLE_FIFO" > "$ROOT/tmsrv.log" 2>&1 &
 TMSRV_PID=$!
 
 exec 3>"$CONSOLE_FIFO"
@@ -263,7 +274,7 @@ check_signal_shutdown() {
 
 	# Force-console mirrors the log to stdout (a non-TTY run keeps it only in
 	# Log/), so the assertions below can read the same trace on every host.
-	W2PP_FORCE_CONSOLE=1 "$RUN_DIR/tmsrv" > "$log" 2>&1 < /dev/null &
+	W2PP_FORCE_CONSOLE=1 "$BIN_DIR/tmsrv" --root "$ROOT" > "$log" 2>&1 < /dev/null &
 	TMSRV_PID=$!
 
 	wait_for_port 8281 20 || fail "the SIG$signal probe did not listen on 8281"

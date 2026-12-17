@@ -2,8 +2,9 @@
  * Legacy -> consolidated settings migration.
  *
  * Reads a legacy runtime tree (Config.txt, serverlist.txt, localip.txt,
- * biserver.txt, redirect.txt, gameconfig.txt) and writes settings.toml plus
- * runtime.toml. Legacy files are only read, never modified or deleted.
+ * biserver.txt, redirect.txt, gameconfig.txt) and writes settings.toml plus one
+ * runtime overrides document per process. Legacy files are only read, never
+ * modified or deleted.
  */
 
 #ifndef W2PP_CONFIG_LEGACY_MIGRATION_H
@@ -46,7 +47,8 @@ struct MigrationResult
 {
 	bool success = false;
 	bool wrote_settings = false;
-	bool wrote_runtime = false;
+	bool wrote_db_runtime = false;
+	bool wrote_tm_runtime = false;
 	std::vector<MigrationEntry> entries;
 	std::string error;
 
@@ -58,8 +60,8 @@ struct MigrationResult
 
 /*
  * Converts a legacy tree. Refuses to overwrite an existing settings.toml or
- * runtime.toml, fails on any rejected legacy value and fails when redirect is
- * enabled without W2PP_REDIRECT_PASSWORD in `env`.
+ * runtime overrides document, fails on any rejected legacy value and fails
+ * when redirect is enabled without W2PP_REDIRECT_PASSWORD in `env`.
  */
 MigrationResult MigrateLegacy(const MigrationOptions &options,
 	const Environment &env);

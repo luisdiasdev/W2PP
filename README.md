@@ -70,7 +70,7 @@ Third-party dependencies (`asio`, `catch2`, `libpq`, `tomlplusplus`) are declare
 
 Layout-sensitive records use fixed-width integer fields instead of the platform width of `long`, so `Code/AbiGuards.h` pins the historical Win32 x86 header and record sizes and the layout-sensitive field offsets at compile time on both targets, and a field that grew under LLP64/LP64 fails the build. `tomlplusplus` is compiled from its headers with the project's flags (`TOML_HEADER_ONLY=1`) as a standing invariant; do not replace this with `target_link_libraries(... tomlplusplus::tomlplusplus)`.
 
-No preset copies into a release tree by default: the build tree is the normal run location and nothing outside the workspace is written. Pass an explicit `-DW2PP_RELEASE_ROOT=<path>` to copy `tmsrv` and `dbsrv` into `<path>/TMSRV/run` and `<path>/DBSRV/run`, for example to refresh an existing runtime tree; Debug builds also copy the companion `.pdb` so a debugger can resolve symbols for the deployed binary. `-DW2PP_RELEASE_ROOT=` keeps the copy disabled.
+No preset copies into a release tree: the build tree is the normal run location and nothing outside the workspace is written. `cmake --install <build-dir> --prefix <root>` is the only way to produce a runnable tree, and it lays the payload out as `<root>/bin`, `<root>/data` and `<root>/logs` with the settings document and the per-server runtime overrides at `<root>`; see [docs/deployment-linux.md](docs/deployment-linux.md).
 
 ### Database integration tests
 
@@ -133,26 +133,25 @@ The Linux jobs install `ninja-build` and use the runner's native compiler, and t
 
 ## Running the servers
 
-Both executables are console applications. They open no window, need no desktop session, and change their working directory to the executable's folder, preserving the legacy layout (`../../Common`, `./account`, `./char`, `./Log`). The full runtime trees and startup requirements are documented in [docs/operations.md](docs/operations.md).
+Both executables are console applications. They open no window, need no desktop session, and resolve one runtime root: `--root <dir>`, then `W2PP_ROOT`, then the parent of the executable's directory (the installed layout puts the binaries in `<root>/bin`). They change their working directory to that root, so `settings.toml`, `data/`, `logs/` and the runtime overrides files are root-relative. The full runtime tree and startup requirements are documented in [docs/operations.md](docs/operations.md).
 
-No preset deploys into a release tree by default; the builds run from `build/windows-x64-<config>/<Config>` and `build/linux-x64-<config>` unless the build is configured with an explicit `-DW2PP_RELEASE_ROOT=<path>`.
+No preset deploys into a release tree; the builds run from `build/windows-x64-<config>/<Config>` and `build/linux-x64-<config>`, and a runtime tree comes from `cmake --install --prefix <root>`.
 
 Every binary answers `--version` with the project version, and the Linux x86_64 Release configuration also produces a versioned deploy archive (`w2pp-<version>-linux-x64.tar.gz`): configure with `cmake --preset linux-x64-release`, build, then run `cpack` in the build directory. Release archives are published on `v<version>` tags. See [docs/deployment-linux.md](docs/deployment-linux.md) for installing it as systemd services, including the service units, log retention and upgrade/rollback procedure.
 
-Both servers read one `settings.toml` from the executable directory. Start from the repository template `settings.sample.toml`, copy it there as `settings.toml`, and validate it with `dbsrv --check-settings` / `tmsrv --check-settings`.
+Both servers read one `<root>/settings.toml`, so one document configures the pair. Start from the repository template `settings.sample.toml`, copy it to the root as `settings.toml`, and validate it with `dbsrv --check-settings` / `tmsrv --check-settings`.
 
 Ports are unchanged: TMSrv listens on game port `8281`, DBSrv on game-server `7514` and NP admin `8895`, the TMSrv -> DBSrv link uses `7514`, and the optional billing link uses `[tmsrv.billing]` in `settings.toml`.
 
 ```powershell
-Set-Location <exe dir>
-.\tmsrv.exe
-.\dbsrv.exe
+.\<root>\bin\tmsrv.exe --root <root>
+.\<root>\bin\dbsrv.exe --root <root>
 ```
 
 ```bash
-cd <exe dir>
-./tmsrv
-./dbsrv
+cd <root>
+./bin/tmsrv
+./bin/dbsrv
 ```
 
 Boot failures (missing base set, missing/invalid `settings.toml`, an address not in `[server_list]`, listener bind failure, both DB connect attempts failed) are written to the log and standard error, and the process exits non-zero. No modal dialog is shown.
@@ -170,16 +169,14 @@ On a deployed host, see [docs/deployment-linux.md](docs/deployment-linux.md#cons
 
 ## Debugging with VS Code
 
-`.vscode/` ships launch configurations for both servers. They run the copies in a release tree, which a build refreshes together with the matching PDB when it is configured with an explicit `W2PP_RELEASE_ROOT`:
+`.vscode/` ships launch configurations for both servers. They run a build-tree binary against a runtime root and pass `--root` explicitly:
 
 1. Build with `Ctrl+Shift+B` (`cmake: build (windows-x64-debug)`).
-2. To debug the release-tree copies, configure once with an explicit root, for example `cmake --preset windows-x64-debug -DW2PP_RELEASE_ROOT=../release`.
-3. Pick `DBSrv (release tree)`, `TMSrv (release tree)`, or the `Servers: DBSrv + TMSrv` compound in Run and Debug, then press `F5`. Start DBSrv before TMSrv: if both DB connect attempts fail during boot, TMSrv exits.
-4. `Attach to DBSrv` / `Attach to TMSrv` attach to an instance you started yourself from the release tree.
+2. Install a tree once with `cmake --install build/windows-x64-debug --config Debug --prefix build/windows-x64-debug/Debug/root` (or point `--root` at any prepared tree).
+3. Pick `DBSrv`, `TMSrv`, or the `Servers: DBSrv + TMSrv` compound in Run and Debug, then press `F5`. Start DBSrv before TMSrv: if both DB connect attempts fail during boot, TMSrv exits.
+4. `Attach to DBSrv` / `Attach to TMSrv` attach to an instance you started yourself.
 
-The launch configurations use the integrated terminal, so the console commands (`status`, `quit`, ...) keep working while debugging. If `W2PP_RELEASE_ROOT` points somewhere else, update the `program`/`cwd` paths in `.vscode/launch.json` accordingly.
-
-Without a release root the x64 binaries stay in `build/windows-x64-<config>/<Config>`; to debug that build, point `program`/`cwd` at those directories (their `../../Common` resolves to `build/Common`).
+The launch configurations use the integrated terminal, so the console commands (`status`, `quit`, ...) keep working while debugging. Change the `args`/`cwd` entries in `.vscode/launch.json` if your root lives elsewhere.
 
 ## Behavior differences from the legacy Win32 servers
 

@@ -1908,15 +1908,6 @@ void ProcessMinTimer()
 	time(&rawtime);
 	timeinfo = localtime(&rawtime);
 
-	if (timeinfo->tm_mday != LastLogDay)
-		StartLog();
-
-	if (timeinfo->tm_mday != LastChatLogDay)
-		StartChatLog();
-
-	if (timeinfo->tm_mday != LastItemLogDay)
-		StartItemLog();
-
 	if ((MinCounter % 2) == 0)
 	{
 		int NewbieServerID = (timeinfo->tm_mday - 1) % NumServerInGroup;

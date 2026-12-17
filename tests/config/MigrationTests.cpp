@@ -164,10 +164,12 @@ TEST_CASE("legacy tree migration reproduces the legacy semantics",
 	INFO(result.error);
 	REQUIRE(result.success);
 	REQUIRE(result.wrote_settings);
-	REQUIRE(result.wrote_runtime);
+	REQUIRE(result.wrote_db_runtime);
+	REQUIRE(result.wrote_tm_runtime);
 	REQUIRE(result.Rejected() == 0);
 	REQUIRE(tree.Exists("settings.toml"));
-	REQUIRE(tree.Exists("runtime.toml"));
+	REQUIRE(tree.Exists("dbsrv.runtime.toml"));
+	REQUIRE(tree.Exists("tmsrv.runtime.toml"));
 
 	config::LoadResult loaded = config::Load(
 		(tree.root / "settings.toml").string(), RedirectEnvironment(),
@@ -177,14 +179,27 @@ TEST_CASE("legacy tree migration reproduces the legacy semantics",
 	REQUIRE(loaded.ok);
 
 	config::RuntimeLoadResult runtime =
-		config::LoadRuntime((tree.root / "runtime.toml").string());
+		config::LoadRuntime((tree.root / "tmsrv.runtime.toml").string());
 
 	INFO(runtime.error);
 	REQUIRE(runtime.ok);
 	REQUIRE(runtime.present);
-	REQUIRE(runtime.overrides.has_sapphire);
-	REQUIRE(runtime.overrides.sapphire == 16);
 	REQUIRE(runtime.overrides.has_game);
+
+	// Each process owns one document: the sapphire value belongs to DBSrv and
+	// the gameplay values to TMSrv, so neither file carries the other section.
+	{
+		const config::RuntimeLoadResult dbRuntime = config::LoadRuntime(
+			(tree.root / "dbsrv.runtime.toml").string());
+
+		REQUIRE(dbRuntime.ok);
+		REQUIRE(dbRuntime.present);
+		REQUIRE(dbRuntime.overrides.has_sapphire);
+		REQUIRE(dbRuntime.overrides.sapphire == 16);
+		REQUIRE_FALSE(dbRuntime.overrides.has_game);
+	}
+
+	REQUIRE_FALSE(runtime.overrides.has_sapphire);
 
 	config::ApplyRuntimeGame(runtime.overrides, &loaded.settings);
 
@@ -247,7 +262,8 @@ TEST_CASE("migration refuses to overwrite an existing document",
 		RedirectEnvironment()).success);
 
 	const std::string settingsBefore = tree.Read("settings.toml");
-	const std::string runtimeBefore = tree.Read("runtime.toml");
+	const std::string dbRuntimeBefore = tree.Read("dbsrv.runtime.toml");
+	const std::string tmRuntimeBefore = tree.Read("tmsrv.runtime.toml");
 
 	const config::MigrationResult second = config::MigrateLegacy(
 		{ tree.root.string(), "", false }, RedirectEnvironment());
@@ -256,7 +272,8 @@ TEST_CASE("migration refuses to overwrite an existing document",
 	REQUIRE(second.Rejected() > 0);
 	REQUIRE(second.error.find("refusing to overwrite") != std::string::npos);
 	REQUIRE(tree.Read("settings.toml") == settingsBefore);
-	REQUIRE(tree.Read("runtime.toml") == runtimeBefore);
+	REQUIRE(tree.Read("dbsrv.runtime.toml") == dbRuntimeBefore);
+	REQUIRE(tree.Read("tmsrv.runtime.toml") == tmRuntimeBefore);
 }
 
 TEST_CASE("migration rejects an out-of-range legacy value",
@@ -277,7 +294,8 @@ TEST_CASE("migration rejects an out-of-range legacy value",
 	REQUIRE_FALSE(result.success);
 	REQUIRE(result.Rejected() > 0);
 	REQUIRE_FALSE(tree.Exists("settings.toml"));
-	REQUIRE_FALSE(tree.Exists("runtime.toml"));
+	REQUIRE_FALSE(tree.Exists("dbsrv.runtime.toml"));
+	REQUIRE_FALSE(tree.Exists("tmsrv.runtime.toml"));
 
 	bool named = false;
 
@@ -325,7 +343,9 @@ TEST_CASE("migration dry-run reports without writing", "[migration][settings]")
 
 	REQUIRE(result.success);
 	REQUIRE_FALSE(result.wrote_settings);
-	REQUIRE_FALSE(result.wrote_runtime);
+	REQUIRE_FALSE(result.wrote_db_runtime);
+	REQUIRE_FALSE(result.wrote_tm_runtime);
 	REQUIRE_FALSE(tree.Exists("settings.toml"));
-	REQUIRE_FALSE(tree.Exists("runtime.toml"));
+	REQUIRE_FALSE(tree.Exists("dbsrv.runtime.toml"));
+	REQUIRE_FALSE(tree.Exists("tmsrv.runtime.toml"));
 }

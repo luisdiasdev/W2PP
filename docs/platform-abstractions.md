@@ -125,20 +125,31 @@ Covered by `platform directory iterator matches a wildcard scan` and
 
 Covered by `platform clock provides wrap-safe monotonic and local time`.
 
-## `platform::ExecutablePath`, `platform::ExecutableDirectory`, `platform::SetWorkingDirectoryToExecutable`
+## `platform::ExecutablePath`, `platform::ExecutableDirectory`, `platform::ResolveRoot`, `platform::SetWorkingDirectoryTo`
 
 The legacy host changed the working directory to the executable's directory so
-paths such as `../../Common`, `./account` and `./char` resolved. The wrappers
-preserve that:
+paths such as `../../Common`, `./account` and `./char` resolved. The runtime root
+replaces that rule: each process resolves one root and treats every relative data
+path as root-relative.
 
 - `ExecutablePath()` returns the running executable's absolute path, or an
   empty string if it cannot be determined. Windows x64 reads `_pgmptr`; Linux
   x86_64 reads the `/proc/self/exe` link, growing the buffer when the link is
   truncated. It never depends on `argv[0]` or on the pointer width.
-- `SetWorkingDirectoryToExecutable()` returns `false` when the directory is
-  unavailable instead of silently using an unexpected directory.
+- `ResolveRoot(option)` returns the root and its source: the `--root` value,
+  then the `W2PP_ROOT` environment variable, then the parent of the executable's
+  directory, because the installed layout puts the binaries in `<root>/bin`. It
+  returns an absolute, normalized path or a diagnostic instead.
+- `SetWorkingDirectoryTo(root)` returns an empty string on success and a
+  diagnostic naming the directory otherwise, so an unusable root fails startup
+  instead of silently running in the wrong tree.
+- `SetCurrentRoot`/`RootPath` remember the resolved root once and join file
+  names onto it, so a settings document, a runtime-overrides file and a log file
+  are all formed the same way and a diagnostic can name the path it read.
 
-Covered by `platform path resolves siblings from a foreign working directory`.
+Covered by `runtime root resolves from the option, the environment and the
+executable location`, `runtime root rejects a directory the process cannot
+enter` and `root-relative paths join the current runtime root`.
 
 ## Paths, case and encoding
 

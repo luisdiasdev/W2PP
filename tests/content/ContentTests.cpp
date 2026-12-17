@@ -415,8 +415,8 @@ local_ip = "127.0.0.1"
 		config::Environment(), config::ProcessKind::GameServer);
 
 	REQUIRE(defaults.ok);
-	REQUIRE(defaults.settings.content.root == "../../Common");
-	REQUIRE(defaults.settings.content.manifest == "content/manifest.toml");
+	REQUIRE(defaults.settings.content.root == "data");
+	REQUIRE(defaults.settings.content.manifest == "manifest.toml");
 	REQUIRE_FALSE(defaults.settings.content.verify_hashes);
 }
 

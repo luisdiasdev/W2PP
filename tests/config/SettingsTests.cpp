@@ -8,11 +8,13 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "config/RuntimeSettings.h"
 #include "config/Settings.h"
+#include "platform/Path.h"
 
 namespace
 {
@@ -28,6 +30,14 @@ host = "127.0.0.1"
 [tmsrv]
 local_ip = "127.0.0.1"
 )";
+
+std::string ReadFile(const std::filesystem::path &path)
+{
+	std::ifstream stream(path, std::ios::binary);
+	std::ostringstream buffer;
+	buffer << stream.rdbuf();
+	return buffer.str();
+}
 
 config::LoadResult LoadAs(const std::string &text, config::ProcessKind kind,
 	const config::Environment &env = config::Environment())
@@ -102,6 +112,9 @@ std::vector<std::string> DocumentedKeys()
 		"content.root",
 		"content.manifest",
 		"content.verify_hashes",
+		"logs",
+		"logs.keep_days",
+		"logs.max_file_mb",
 		"dbsrv",
 		"dbsrv.host",
 		"dbsrv.port",
@@ -962,5 +975,137 @@ TEST_CASE("saving one runtime section keeps the other", "[settings][runtime]")
 	REQUIRE(loaded.overrides.has_game);
 	REQUIRE(loaded.overrides.game.party_bonus == 130);
 
+	fs::remove_all(directory, code);
+}
+
+TEST_CASE("settings defaults the log policy", "[settings][logs]")
+{
+	const config::LoadResult result = LoadAs(kValidDocument,
+		config::ProcessKind::GameServer);
+
+	REQUIRE(result.ok);
+	REQUIRE(result.settings.logs.keep_days == 14);
+	REQUIRE(result.settings.logs.max_file_mb == 64);
+}
+
+TEST_CASE("settings rejects an out-of-range log policy", "[settings][logs]")
+{
+	{
+		std::string text = kValidDocument;
+		text += "\n[logs]\nkeep_days = 0\n";
+
+		const config::LoadResult result = LoadAs(text,
+			config::ProcessKind::GameServer);
+
+		REQUIRE_FALSE(result.ok);
+		INFO(result.error);
+		REQUIRE(result.error.find("logs.keep_days") != std::string::npos);
+		REQUIRE(result.error.find("1-3650") != std::string::npos);
+	}
+
+	{
+		std::string text = kValidDocument;
+		text += "\n[logs]\nmax_file_mb = 2048\n";
+
+		const config::LoadResult result = LoadAs(text,
+			config::ProcessKind::GameServer);
+
+		REQUIRE_FALSE(result.ok);
+		INFO(result.error);
+		REQUIRE(result.error.find("logs.max_file_mb") != std::string::npos);
+		REQUIRE(result.error.find("1-1024") != std::string::npos);
+	}
+}
+
+TEST_CASE("settings rejects an unknown key inside the log policy",
+	"[settings][logs]")
+{
+	std::string text = kValidDocument;
+	text += "\n[logs]\nretain_months = 3\n";
+
+	const config::LoadResult result = LoadAs(text,
+		config::ProcessKind::GameServer);
+
+	REQUIRE_FALSE(result.ok);
+	INFO(result.error);
+	REQUIRE(result.error.find("logs.retain_months") != std::string::npos);
+}
+
+TEST_CASE("the shipped sample document loads for both processes",
+	"[settings][sample]")
+{
+	const std::string path =
+		std::string(W2PP_SOURCE_DIR) + "/settings.sample.toml";
+
+	const config::LoadResult db = config::Load(path, config::Environment(),
+		config::ProcessKind::DbServer);
+	INFO(db.error);
+	REQUIRE(db.ok);
+
+	const config::LoadResult game = config::Load(path, config::Environment(),
+		config::ProcessKind::GameServer);
+	INFO(game.error);
+	REQUIRE(game.ok);
+
+	REQUIRE(db.settings.logs.keep_days == 14);
+	REQUIRE(db.settings.content.root == "data");
+	REQUIRE(db.settings.content.manifest == "manifest.toml");
+}
+
+TEST_CASE("each process writes only its own runtime overrides file",
+	"[settings][runtime]")
+{
+	namespace fs = std::filesystem;
+
+	const fs::path directory = fs::temp_directory_path()
+		/ "w2pp_runtime_split";
+	std::error_code code;
+	fs::remove_all(directory, code);
+	fs::create_directories(directory, code);
+
+	const fs::path settingsPath = directory / "settings.toml";
+	{
+		std::ofstream stream(settingsPath, std::ios::binary);
+		stream << kValidDocument;
+	}
+
+	const std::string settingsBefore = ReadFile(settingsPath);
+
+	platform::SetCurrentRoot(directory.string());
+
+	std::string error;
+	config::GameSettings game;
+	game.party_bonus = 130;
+
+	REQUIRE(config::SaveRuntimeGame(platform::RootPath(
+		config::RuntimeFileName(config::ProcessKind::GameServer)), game,
+		&error));
+	REQUIRE(config::SaveRuntimeSapphire(platform::RootPath(
+		config::RuntimeFileName(config::ProcessKind::DbServer)), 32, &error));
+
+	const fs::path dbPath = directory
+		/ config::RuntimeFileName(config::ProcessKind::DbServer);
+	const fs::path tmPath = directory
+		/ config::RuntimeFileName(config::ProcessKind::GameServer);
+
+	REQUIRE(fs::exists(dbPath));
+	REQUIRE(fs::exists(tmPath));
+	REQUIRE_FALSE(fs::exists(directory / "runtime.toml"));
+
+	const config::RuntimeLoadResult db = config::LoadRuntime(dbPath.string());
+	REQUIRE(db.ok);
+	REQUIRE(db.overrides.has_sapphire);
+	REQUIRE(db.overrides.sapphire == 32);
+	REQUIRE_FALSE(db.overrides.has_game);
+
+	const config::RuntimeLoadResult tm = config::LoadRuntime(tmPath.string());
+	REQUIRE(tm.ok);
+	REQUIRE(tm.overrides.has_game);
+	REQUIRE(tm.overrides.game.party_bonus == 130);
+	REQUIRE_FALSE(tm.overrides.has_sapphire);
+
+	REQUIRE(ReadFile(settingsPath) == settingsBefore);
+
+	platform::SetCurrentRoot("");
 	fs::remove_all(directory, code);
 }

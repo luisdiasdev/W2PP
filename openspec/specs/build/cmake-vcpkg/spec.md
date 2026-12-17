@@ -254,8 +254,8 @@ test.
 
 The build SHALL provide Windows x64 configure, build and test presets using the
 Visual Studio 2022 x64 generator and the vcpkg `x64-windows` triplet. A Windows
-x64 build SHALL NOT write outside its build tree unless the operator explicitly
-sets `W2PP_RELEASE_ROOT`.
+x64 build SHALL NOT write outside its build tree; producing a runnable tree is a
+separate, explicit install step.
 
 #### Scenario: Clean Windows x64 configure
 
@@ -275,9 +275,9 @@ sets `W2PP_RELEASE_ROOT`.
 
 #### Scenario: No default release copy
 
-- **GIVEN** an existing `../release` tree populated by earlier builds
-- **WHEN** a developer builds the Windows x64 preset without setting `W2PP_RELEASE_ROOT`
-- **THEN** the release tree is left untouched and the x64 binaries stay in the build tree
+- **GIVEN** an existing runtime tree outside the build directory
+- **WHEN** any preset is configured and built
+- **THEN** that tree is left untouched, the x64 binaries stay in the build tree, and no post-build copy step is registered
 
 ### Requirement: Platform-explicit preset names
 
@@ -307,40 +307,25 @@ be provided.
 - **WHEN** the Windows x64 or Linux x86_64 preset is configured
 - **THEN** the build tree is `build/windows-x64-<config>` or `build/linux-x64-<config>` respectively
 
-### Requirement: Opt-in legacy release tree copy
-
-No preset SHALL copy build output into a release tree by default: the cache
-variable `W2PP_RELEASE_ROOT` SHALL default to empty on every target. When an
-operator configures an explicit path, the built server executables, and the
-Debug PDB when the configuration emits one, SHALL be copied to
-`<root>/TMSRV/run` and `<root>/DBSRV/run`.
-
-#### Scenario: Explicit release root
-
-- **WHEN** a developer configures a preset with `-DW2PP_RELEASE_ROOT=<path>`
-- **THEN** `tmsrv` and `dbsrv` are copied to `<path>/TMSRV/run` and `<path>/DBSRV/run`, together with their PDBs when the configuration emits them
-
-#### Scenario: Copy disabled explicitly
-
-- **WHEN** a developer configures with `-DW2PP_RELEASE_ROOT=`
-- **THEN** no post-build copy step is registered
-
-#### Scenario: Default build
-
-- **WHEN** a developer configures and builds any preset without setting `W2PP_RELEASE_ROOT`
-- **THEN** the executables stay in the build directory and no release tree is written
-
 ### Requirement: Install rules for the runtime payload
 
 The project SHALL provide install rules that place every executable, the sample
-settings document and the service definitions into a prefix with the on-disk
-layout the servers expect, so a single install command produces a runnable
-payload without the build tree.
+settings document and the service definitions into a prefix with the runtime
+layout the servers expect — servers and operator CLIs under `<prefix>/bin`, the
+sample settings document and version file under `<prefix>/share`, service
+definitions under `<prefix>/systemd` — so a single install command produces a
+runnable payload without the build tree. The install rules SHALL NOT create or
+install operator-owned state.
 
 #### Scenario: Installing a Release build
 
 - **WHEN** a Linux x86_64 Release build is installed to a prefix
-- **THEN** `tmsrv` and `dbsrv` are installed under `<prefix>/TMSRV/run` and `<prefix>/DBSRV/run`, the operator CLIs are installed into a directory on the payload, and the sample settings document and service definitions are included
+- **THEN** `tmsrv`, `dbsrv` and the operator CLIs are installed under `<prefix>/bin`, and the sample settings document, the version file, the service definitions and the installer script are included
+
+#### Scenario: No operator-owned state is installed
+
+- **WHEN** the installed payload is inspected
+- **THEN** it contains no `settings.toml`, runtime-overrides file, database dump, credential, content pack or log file, and no directory under the prefix is created to hold them
 
 #### Scenario: Install from the build tree
 
@@ -350,7 +335,7 @@ payload without the build tree.
 #### Scenario: Windows build unchanged
 
 - **WHEN** a Windows x64 preset is configured and built
-- **THEN** the existing opt-in `W2PP_RELEASE_ROOT` copy behavior is unchanged and no Linux-only packaging step runs
+- **THEN** no Linux-only packaging step runs, the build writes only inside its build tree, and an installed payload produced with `cmake --install` uses the same `bin`/`share` layout
 
 ### Requirement: Versioned Linux release archive
 

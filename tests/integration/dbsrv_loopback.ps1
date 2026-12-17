@@ -1,15 +1,20 @@
-param(
-    [string]$ExeDir = "",
-    [string]$CommonDir = ""
+﻿param(
+    [string]$BinDir = "",
+    [string]$Root = ""
 )
 
 $ErrorActionPreference = "Stop"
 
-if ($ExeDir -eq "") { $ExeDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
-if ($CommonDir -eq "") { $CommonDir = Join-Path $PSScriptRoot "..\..\build\Common" }
+if ($BinDir -eq "") { $BinDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
 
-$ExeDir = (Resolve-Path $ExeDir).Path
-$CommonDir = [System.IO.Path]::GetFullPath($CommonDir)
+$BinDir = (Resolve-Path $BinDir).Path
+if ($Root -eq "") { $Root = Join-Path $PSScriptRoot "..\..\build\testroot" }
+if (-not (Test-Path $Root)) { New-Item -ItemType Directory -Path $Root -Force | Out-Null }
+$Root = [System.IO.Path]::GetFullPath($Root)
+$DataDir = Join-Path $Root "data"
+$LogDir = Join-Path $Root "logs"
+New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
 # DBSrv now needs PostgreSQL and a completed import. CTest skips this test when
 # no database is provisioned; run it through tests/db/run_db_tests.ps1 locally.
@@ -18,12 +23,12 @@ if (-not $env:W2PP_PG_HOST) {
     exit 77
 }
 
-$exe = Join-Path $ExeDir "dbsrv.exe"
+$exe = Join-Path $BinDir "dbsrv.exe"
 if (-not (Test-Path $exe)) { throw "dbsrv.exe not found at $exe" }
 
 New-Item -ItemType Directory -Force -Path `
-    (Join-Path $ExeDir "Log"), `
-    $CommonDir | Out-Null
+    ($LogDir), `
+    $DataDir | Out-Null
 
 $pgPort = if ($env:W2PP_PG_PORT) { $env:W2PP_PG_PORT } else { "5432" }
 $pgDatabase = if ($env:W2PP_PG_DATABASE) { $env:W2PP_PG_DATABASE } else { "w2pp" }
@@ -56,7 +61,7 @@ client_id = "test"
 local_ip = "127.0.0.1"
 "@
 
-    Set-Content -Path (Join-Path $ExeDir "settings.toml") -Value $text -Encoding ascii
+    Set-Content -Path (Join-Path $Root "settings.toml") -Value $text -Encoding ascii
 }
 
 $redirectListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -67,20 +72,20 @@ $redirectAccept = $redirectListener.AcceptTcpClientAsync()
 Write-DbSettings 'admin_ips = ["127.0.0.1"]'
 $env:W2PP_REDIRECT_PASSWORD = "test"
 
-$check = Start-Process -FilePath $exe -ArgumentList "--check-settings" `
-    -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden -Wait
+$check = Start-Process -FilePath $exe -ArgumentList @("--root", $Root, "--check-settings") `
+    -WorkingDirectory $Root -PassThru -WindowStyle Hidden -Wait
 $results = @()
 $results += [pscustomobject]@{ Test = "check-settings"; Passed = ($check.ExitCode -eq 0);
     Detail = "exit=$($check.ExitCode)" }
 if ($check.ExitCode -ne 0) { throw "dbsrv --check-settings failed" }
 
-$dbimport = Join-Path $ExeDir "dbimport.exe"
+$dbimport = Join-Path $BinDir "dbimport.exe"
 if (-not (Test-Path $dbimport)) { throw "dbimport.exe not found at $dbimport" }
 
-& $dbimport --empty --settings (Join-Path $ExeDir "settings.toml") | Out-Null
+& $dbimport --empty --settings (Join-Path $Root "settings.toml") | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "dbimport --empty failed with exit code $LASTEXITCODE" }
 
-$packRoot = Join-Path $CommonDir "content"
+$packRoot = $DataDir
 Remove-Item $packRoot -Recurse -Force -ErrorAction SilentlyContinue
 # content-pack migrate needs the legacy map sidecars to emit the maps pack the
 # game server requires. The repository does not keep the 16 MiB and 1 MiB
@@ -90,7 +95,7 @@ $migrateSource = Join-Path $tempRoot ("w2pp-content-" + [guid]::NewGuid().ToStri
 try {
     $preparer = Join-Path $PSScriptRoot "..\fixtures\content\prepare_legacy_source.ps1"
     & $preparer -Destination $migrateSource | Out-Null
-    $packer = Join-Path $ExeDir "content-pack.exe"
+    $packer = Join-Path $BinDir "content-pack.exe"
     & $packer migrate --source $migrateSource --output $packRoot | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
 }
@@ -98,15 +103,14 @@ finally {
     Remove-Item $migrateSource -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-& (Join-Path $ExeDir "content-pack.exe") build --client `
-    --content $packRoot --output (Join-Path $CommonDir "client") | Out-Null
+& (Join-Path $BinDir "content-pack.exe") build --client `
+    --content $packRoot --output (Join-Path $DataDir "client") | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "content-pack build --client failed" }
 
-[System.IO.File]::WriteAllBytes((Join-Path $ExeDir "AttributeMap.dat"), (New-Object byte[] (1024 * 1024)))
 
 function Count-ListenLines {
     $count = 0
-    $logs = @(Get-ChildItem (Join-Path $ExeDir "Log") -Filter "*.txt" -File -ErrorAction SilentlyContinue)
+    $logs = @(Get-ChildItem ($LogDir) -Filter "*.log" -File -ErrorAction SilentlyContinue)
     foreach ($log in $logs) {
         $text = Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue
         if ($text) { $count += ([regex]::Matches($text, "db server listening")).Count }
@@ -115,7 +119,7 @@ function Count-ListenLines {
 }
 
 $listenBefore = Count-ListenLines
-$server = Start-Process -FilePath $exe -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
+$server = Start-Process -FilePath $exe -ArgumentList @("--root", $Root) -WorkingDirectory $Root -PassThru -WindowStyle Hidden
 
 $deadline = [DateTime]::UtcNow.AddSeconds(20)
 while ([DateTime]::UtcNow -lt $deadline) {
@@ -234,7 +238,8 @@ try {
 
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = $exe
-    $psi.WorkingDirectory = $ExeDir
+    $psi.Arguments = "--root `"$Root`""
+    $psi.WorkingDirectory = $Root
     $psi.UseShellExecute = $false
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
@@ -276,7 +281,7 @@ try {
         $results += [pscustomobject]@{ Test = "reloadsecurity adds an address"; Passed = ($addedRead -gt 0); Detail = "$addedRead bytes" }
 
         Write-DbSettings 'admin_ips = ["127.0.0.256"]'
-        $invalidBefore = (Get-FileHash (Join-Path $ExeDir "settings.toml") -Algorithm SHA256).Hash
+        $invalidBefore = (Get-FileHash (Join-Path $Root "settings.toml") -Algorithm SHA256).Hash
         $consoleServer.StandardInput.WriteLine("reloadsecurity")
         $consoleServer.StandardInput.Flush()
         Start-Sleep -Milliseconds 800
@@ -289,7 +294,7 @@ try {
             $keptRead = Read-WithTimeout $kept 1500
             $kept.Close()
         }
-        $invalidAfter = (Get-FileHash (Join-Path $ExeDir "settings.toml") -Algorithm SHA256).Hash
+        $invalidAfter = (Get-FileHash (Join-Path $Root "settings.toml") -Algorithm SHA256).Hash
         $results += [pscustomobject]@{ Test = "invalid reload keeps the old list"; Passed = ($keptRead -gt 0); Detail = "$keptRead bytes" }
         $results += [pscustomobject]@{ Test = "reloadsecurity does not rewrite settings"; Passed = ($invalidBefore -eq $invalidAfter); Detail = "settingsStable=$($invalidBefore -eq $invalidAfter)" }
 

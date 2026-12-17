@@ -78,30 +78,30 @@ echo "payload: $payload"
 echo "runtime root: $root"
 echo "service account: $user"
 
-if [ ! -d "$payload/TMSRV/run" ] || [ ! -d "$payload/DBSRV/run" ]; then
+if [ ! -d "$payload/bin" ]; then
 	echo "install.sh: '$payload' does not look like a W2PP payload" >&2
 	exit 2
 fi
 
 # --- runtime tree -----------------------------------------------------------
 
-run mkdir -p "$root/bin" "$root/share" "$root/Common"
+# The servers resolve <root> as the parent of their own directory, so the
+# binaries live in <root>/bin and the operator-owned state sits beside it. The
+# log directory is created here and is also created by the servers when missing.
+run mkdir -p "$root/bin" "$root/share" "$root/data" "$root/logs"
 
-for srv in TMSRV DBSRV; do
-	# The servers open their dated log files with a plain fopen and never
-	# create the directories, so a missing ./Log silently discards every log
-	# line. Create the legacy four here, for both servers.
-	run mkdir -p "$root/$srv/run/Log" "$root/$srv/run/DayLog" \
-		"$root/$srv/run/chat_log" "$root/$srv/run/item_log"
-
-	binary=$(printf '%s' "$srv" | tr '[:upper:]' '[:lower:]')
-	copy_previous "$root/$srv/run/$binary"
-	run install -m 0755 "$payload/$srv/run/$binary" "$root/$srv/run/$binary"
+for binary in tmsrv dbsrv; do
+	[ -f "$payload/bin/$binary" ] || continue
+	copy_previous "$root/bin/$binary"
+	run install -m 0755 "$payload/bin/$binary" "$root/bin/$binary"
 done
 
 if [ -d "$payload/bin" ]; then
 	for tool in "$payload"/bin/*; do
 		[ -f "$tool" ] || continue
+		case "$(basename -- "$tool")" in
+			tmsrv | dbsrv) continue ;;
+		esac
 		run install -m 0755 "$tool" "$root/bin/$(basename -- "$tool")"
 	done
 fi
@@ -123,7 +123,7 @@ if [ ! -d "$unit_dir" ]; then
 	exit 2
 fi
 
-for unit in "$payload"/systemd/*.service "$payload"/systemd/*.timer; do
+for unit in "$payload"/systemd/*.service; do
 	[ -f "$unit" ] || continue
 	name=$(basename -- "$unit")
 	rendered=$(mktemp)
@@ -148,7 +148,7 @@ fi
 # --- ownership --------------------------------------------------------------
 
 if [ "$dry_run" = no ] && [ "$(id -u)" = 0 ] && id "$user" >/dev/null 2>&1; then
-	chown -R "$user:$user" "$root/TMSRV/run" "$root/DBSRV/run"
+	chown -R "$user:$user" "$root/bin" "$root/logs" "$root/data"
 fi
 
 if [ "$dry_run" = no ] && command -v systemctl >/dev/null 2>&1; then
@@ -160,11 +160,10 @@ cat <<EOF
 Installed $(cat "$payload/share/w2pp-version.txt" 2>/dev/null || echo 'w2pp') into $root.
 
 Next steps:
-  1. Put the shared content root in $root/Common (manifest at $root/Common/content/manifest.toml).
-  2. Create $root/DBSRV/run/settings.toml and $root/TMSRV/run/settings.toml from
-     $root/share/settings.sample.toml, with this host's address in [server_list]
-     and tmsrv.local_ip.
+  1. Put the content packs in $root/data (manifest at $root/data/manifest.toml).
+  2. Create $root/settings.toml from $root/share/settings.sample.toml, with this
+     host's address in [server_list] and tmsrv.local_ip.
   3. Write /etc/w2pp/dbsrv.env with W2PP_PG_PASSWORD and set mode 0600.
-  4. Verify: $root/DBSRV/run/dbsrv --check-settings && $root/TMSRV/run/tmsrv --check-settings
-  5. systemctl enable --now dbsrv.service tmsrv@0-0.service w2pp-logretention.timer
+  4. Verify: $root/bin/dbsrv --check-settings && $root/bin/tmsrv --check-settings
+  5. systemctl enable --now dbsrv.service tmsrv@0-0.service
 EOF

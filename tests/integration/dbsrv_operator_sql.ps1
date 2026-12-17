@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     Runs the raw-SQL operator examples from docs/operations.md against the
@@ -13,14 +13,22 @@
     Exit 0 on success, 77 when PostgreSQL is not configured.
 #>
 param(
-    [string]$ExeDir = ""
+    [string]$BinDir = "",
+    [string]$Root = ""
 )
 
 $ErrorActionPreference = "Stop"
 
-if ($ExeDir -eq "") { $ExeDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
+if ($BinDir -eq "") { $BinDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
 
-$ExeDir = (Resolve-Path $ExeDir).Path
+$BinDir = (Resolve-Path $BinDir).Path
+if ($Root -eq "") { $Root = Join-Path $PSScriptRoot "..\..\build\testroot" }
+if (-not (Test-Path $Root)) { New-Item -ItemType Directory -Path $Root -Force | Out-Null }
+$Root = [System.IO.Path]::GetFullPath($Root)
+$DataDir = Join-Path $Root "data"
+$LogDir = Join-Path $Root "logs"
+New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
 if (-not $env:W2PP_PG_HOST) {
     Write-Host "skip: PostgreSQL is not configured (run through tests/db/run_db_tests.ps1)"
@@ -97,10 +105,10 @@ admin_ips = ["127.0.0.1"]
 local_ip = "127.0.0.1"
 "@
 
-    $settingsPath = Join-Path $ExeDir "settings-operator-sql.toml"
+    $settingsPath = Join-Path $Root "settings-operator-sql.toml"
     Set-Content -Path $settingsPath -Value $settings -Encoding ascii
 
-    $dbimport = Join-Path $ExeDir "dbimport.exe"
+    $dbimport = Join-Path $BinDir "dbimport.exe"
     if (-not (Test-Path $dbimport)) { throw "dbimport.exe not found at $dbimport" }
 
     & $dbimport --empty --settings $settingsPath | Out-Null
@@ -249,7 +257,7 @@ TO STDOUT WITH (FORMAT csv, HEADER true);
 
     Remove-Item $settingsPath -Force -ErrorAction SilentlyContinue
 } finally {
-    Remove-Item (Join-Path $ExeDir "settings-operator-sql.toml") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $Root "settings-operator-sql.toml") -Force -ErrorAction SilentlyContinue
 }
 
 exit 0

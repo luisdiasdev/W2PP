@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     Protocol-level DBSrv path verification (repository-backed admin paths).
@@ -22,19 +22,24 @@
     Exit 0 on success, 77 when PostgreSQL is not configured.
 #>
 param(
-    [string]$ExeDir = "",
-    [string]$CommonDir = ""
+    [string]$BinDir = "",
+    [string]$Root = ""
 )
 
 $ErrorActionPreference = "Stop"
 
-if ($ExeDir -eq "") { $ExeDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
-if ($CommonDir -eq "") { $CommonDir = Join-Path $PSScriptRoot "..\..\build\Common" }
+if ($BinDir -eq "") { $BinDir = Join-Path $PSScriptRoot "..\..\build\windows-x64-debug\Debug" }
 
-$ExeDir = (Resolve-Path $ExeDir).Path
-$CommonDir = [System.IO.Path]::GetFullPath($CommonDir)
+$BinDir = (Resolve-Path $BinDir).Path
+if ($Root -eq "") { $Root = Join-Path $PSScriptRoot "..\..\build\testroot" }
+if (-not (Test-Path $Root)) { New-Item -ItemType Directory -Path $Root -Force | Out-Null }
+$Root = [System.IO.Path]::GetFullPath($Root)
+$DataDir = Join-Path $Root "data"
+$LogDir = Join-Path $Root "logs"
+New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
-$packRoot = Join-Path $CommonDir "content"
+$packRoot = $DataDir
 $manifest = Join-Path $packRoot "manifest.toml"
 
 # The game server requires the maps pack, so a cached manifest that predates it
@@ -53,7 +58,7 @@ if ($needsMigrate) {
     try {
         $preparer = Join-Path $PSScriptRoot "..\fixtures\content\prepare_legacy_source.ps1"
         & $preparer -Destination $migrateSource | Out-Null
-        $packer = Join-Path $ExeDir "content-pack.exe"
+        $packer = Join-Path $BinDir "content-pack.exe"
         & $packer migrate --source $migrateSource --output $packRoot | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "content-pack migrate failed" }
     }
@@ -78,18 +83,18 @@ $grantErr = Join-Path $env:TEMP "w2pp_paths_grant_$PID.err"
 $grantProcess = $null
 
 $legacyPaths = @(
-    (Join-Path $CommonDir "ImportItem"),
-    (Join-Path $CommonDir "ImportDonate"),
-    (Join-Path $CommonDir "ImportUser"),
-    (Join-Path $CommonDir "ImportDonateError"),
-    (Join-Path $CommonDir "Error"),
-    (Join-Path $CommonDir "Ranking.txt"),
-    (Join-Path $CommonDir "data00.csv"),
-    (Join-Path $CommonDir "record0"),
-    (Join-Path $CommonDir "serv00\update"),
-    (Join-Path $ExeDir "Import\Item"),
-    (Join-Path $ExeDir "Import\User"),
-    (Join-Path $ExeDir "Import\Donate"),
+    (Join-Path $DataDir "ImportItem"),
+    (Join-Path $DataDir "ImportDonate"),
+    (Join-Path $DataDir "ImportUser"),
+    (Join-Path $DataDir "ImportDonateError"),
+    (Join-Path $DataDir "Error"),
+    (Join-Path $DataDir "Ranking.txt"),
+    (Join-Path $DataDir "data00.csv"),
+    (Join-Path $DataDir "record0"),
+    (Join-Path $DataDir "serv00\update"),
+    (Join-Path $Root "Import\Item"),
+    (Join-Path $Root "Import\User"),
+    (Join-Path $Root "Import\Donate"),
     "C:\wamp\www\serv00.htm",
     "S:\export"
 )
@@ -128,7 +133,7 @@ function Assert-Contains([string]$Text, [string]$Needle, [string]$Label) {
 function Count-ListenLines {
     $count = 0
 
-    $logs = @(Get-ChildItem (Join-Path $ExeDir "Log") -Filter "*.txt" -File -ErrorAction SilentlyContinue)
+    $logs = @(Get-ChildItem ($LogDir) -Filter "*.log" -File -ErrorAction SilentlyContinue)
 
     foreach ($log in $logs) {
         $text = Get-Content $log.FullName -Raw -ErrorAction SilentlyContinue
@@ -141,8 +146,8 @@ function Count-ListenLines {
 function Start-DbServer {
     $before = Count-ListenLines
 
-    $script:server = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
-        -WorkingDirectory $ExeDir -PassThru -WindowStyle Hidden
+    $script:server = Start-Process -FilePath (Join-Path $BinDir "dbsrv.exe") `
+        -ArgumentList @("--root", $Root) -WorkingDirectory $Root -PassThru -WindowStyle Hidden
 
     # Wait for the startup log line rather than opening a probe connection: an
     # early connect/close occupies the only game slot for a moment and makes the
@@ -175,7 +180,7 @@ function Stop-DbServer {
 }
 
 function Invoke-Probe([string]$Action, [string[]]$Arguments) {
-    return Invoke-Tool (Join-Path $ExeDir "db_path_probe.exe") (@($Action) + $Arguments)
+    return Invoke-Tool (Join-Path $BinDir "db_path_probe.exe") (@($Action) + $Arguments)
 }
 
 function Wait-Login([string]$Account, [string]$Password, [int]$Seconds) {
@@ -261,22 +266,22 @@ client_id = "dbclient"
 local_ip = "127.0.0.1"
 "@
 
-    $settingsPath = Join-Path $ExeDir "settings.toml"
+    $settingsPath = Join-Path $Root "settings.toml"
     Set-Content -Path $settingsPath -Value $settings -Encoding ascii
     $env:W2PP_REDIRECT_PASSWORD = "dbpass"
 
-    $check = Start-Process -FilePath (Join-Path $ExeDir "dbsrv.exe") `
-        -ArgumentList "--check-settings" -WorkingDirectory $ExeDir `
+    $check = Start-Process -FilePath (Join-Path $BinDir "dbsrv.exe") `
+        -ArgumentList @("--root", $Root, "--check-settings") -WorkingDirectory $Root `
         -PassThru -WindowStyle Hidden -Wait
     if ($check.ExitCode -ne 0) { throw "dbsrv --check-settings failed" }
 
-    $logDir = Join-Path $ExeDir "Log"
+    $logDir = $LogDir
     if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
     Remove-Item "$logDir\*" -Force -ErrorAction SilentlyContinue
 
     if (Test-Path $fixtureRoot) { Remove-Item $fixtureRoot -Recurse -Force }
 
-    $fixture = Join-Path $ExeDir "legacy_fixture.exe"
+    $fixture = Join-Path $BinDir "legacy_fixture.exe"
     $disPassword = "#discred"
     $blkPassword = "@blkcred"
 
@@ -289,11 +294,11 @@ local_ip = "127.0.0.1"
     Assert-Exit (Invoke-Tool $fixture @($fixtureRoot, "PTHFULL", "hunter2", "PTHFULLCHAR", "20")) 0 "fixture PTHFULL"
 
     $importReport = Join-Path $fixtureRoot "import.txt"
-    Assert-Exit (Invoke-Tool (Join-Path $ExeDir "dbimport.exe") @("--source", $fixtureRoot, "--settings", $settingsPath, "--report", $importReport)) 0 "dbimport"
+    Assert-Exit (Invoke-Tool (Join-Path $BinDir "dbimport.exe") @("--source", $fixtureRoot, "--settings", $settingsPath, "--report", $importReport)) 0 "dbimport"
 
     # The transfer path needs the redirect (admin-client) link, so stand it up
     # before DBSrv connects.
-    $redirect = Start-Process -FilePath (Join-Path $ExeDir "db_path_probe.exe") `
+    $redirect = Start-Process -FilePath (Join-Path $BinDir "db_path_probe.exe") `
         -ArgumentList @("redirect", "$redirectPort") -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $redirectLog -RedirectStandardError $redirectErr
 
@@ -342,7 +347,7 @@ SELECT count(*) FROM (
     # ----------------------------------------------- capsule paths
     Assert-Exit (Invoke-Probe "putin" ($login + @("0"))) 0 "capsule put-in"
 
-    $importItem = Join-Path $CommonDir "ImportItem"
+    $importItem = Join-Path $DataDir "ImportItem"
     if (-not $legacyBefore[$importItem] -and (Test-Path $importItem)) {
         throw "capsule put-in created Common/ImportItem"
     }
@@ -420,7 +425,7 @@ WHERE a.name_key = convert_to('PTH', 'UTF8') AND c.item_index = 3443
     Assert-Contains $afterRestart.Output "donate=15" "donation survives a DBSrv restart"
 
     # --------------------------------------------------- online grant
-    $grantProcess = Start-Process -FilePath (Join-Path $ExeDir "db_path_probe.exe") `
+    $grantProcess = Start-Process -FilePath (Join-Path $BinDir "db_path_probe.exe") `
         -ArgumentList @("hold-online", "127.0.0.1", "7514", "PTH", "hunter2", "0") `
         -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $grantLog -RedirectStandardError $grantErr
@@ -532,7 +537,7 @@ WHERE a.name_key = convert_to('PTHFULL', 'UTF8') AND c.item_index = 600
 
     $logText = ""
     if (Test-Path $logDir) {
-        $logText = (@(Get-ChildItem $logDir -Filter "*.txt" -File) |
+        $logText = (@(Get-ChildItem $logDir -Filter "*.log" -File) |
             ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
     }
 
@@ -543,8 +548,8 @@ WHERE a.name_key = convert_to('PTHFULL', 'UTF8') AND c.item_index = 600
     $secretValues = @("hunter2", "delcred", "discred", "blkcred")
     $sources = @()
 
-    if (Test-Path (Join-Path $ExeDir "Log")) {
-        $sources += @(Get-ChildItem (Join-Path $ExeDir "Log") -File |
+    if (Test-Path ($LogDir)) {
+        $sources += @(Get-ChildItem ($LogDir) -File |
             Where-Object { $_.Extension -eq ".txt" })
     }
 

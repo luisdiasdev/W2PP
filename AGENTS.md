@@ -91,10 +91,11 @@ ctest --preset linux-x64-debug --output-on-failure
   behavior.
 - Binaries land in `build/windows-x64-<config>/<Config>/` (`.exe` on Windows)
   and in `build/linux-x64-<config>/`.
-- No preset copies into a release tree by default: the build tree is the run
-  location. The post-build copy into `<root>/TMSRV/run` and
-  `<root>/DBSRV/run` (with the Debug PDBs) runs only when the build is
-  configured with an explicit `-DW2PP_RELEASE_ROOT=<path>`.
+- No preset copies into a release tree: the build tree is the run location and
+  nothing outside it is written. A runnable tree comes from
+  `cmake --install <build-dir> --prefix <root>`, which produces
+  `<root>/bin`, `<root>/data` and `<root>/logs` with `settings.toml` and the
+  two runtime overrides documents at the root.
 - Reproduce CI with `ctest --preset <preset> -LE integration
   --output-on-failure`.
 
@@ -164,11 +165,10 @@ wsl -d Ubuntu-24.04 -- bash -lc 'export VCPKG_ROOT="$HOME/.vcpkg" && cd ~/dev/gi
   linux-x64-debug -L db` works there too; it uses the same host port `55432` as
   on Windows, so do not run it at the same time. Without Docker, configure with
   `-DW2PP_DB_TESTS=OFF`.
-- Reproduce the Linux CI job exactly: keep `-LE integration` for the fast loop
-  (no release tree is populated unless `-DW2PP_RELEASE_ROOT` is set).
+- Reproduce the Linux CI job exactly: keep `-LE integration` for the fast loop.
 - Servers read commands from a terminal only; under WSL use
   `W2PP_FORCE_CONSOLE=1` when piping input (`settings.sample.toml` copied to
-  `settings.toml` next to the binary as usual).
+  `<root>/settings.toml` as usual).
 - Do not create commits in the WSL clone that you then have to hand-carry back —
   treat it as a throwaway validation mirror and re-sync from `origin`. A dirty
   tree there will also block `git checkout <branch>`.
@@ -177,8 +177,9 @@ wsl -d Ubuntu-24.04 -- bash -lc 'export VCPKG_ROOT="$HOME/.vcpkg" && cd ~/dev/gi
 
 ## Run locally
 
-Copy `settings.sample.toml` next to the executable as `settings.toml`, then
-validate it with `tmsrv --check-settings` / `dbsrv --check-settings`. Start
+Copy `settings.sample.toml` to the runtime root as `settings.toml`, then
+validate it with `tmsrv --root <root> --check-settings` /
+`dbsrv --root <root> --check-settings`. Start
 DBSrv before TMSrv; if both DB connect attempts fail during boot, TMSrv exits.
 
 Ports are fixed: TMSrv `8281`; DBSrv `7514` (game-server link) and `8895` (NP

@@ -984,7 +984,8 @@ MigrationResult MigrateLegacy(const MigrationOptions &options,
 	}
 
 	const fs::path settingsPath = output / "settings.toml";
-	const fs::path runtimePath = output / "runtime.toml";
+	const fs::path dbRuntimePath = output / RuntimeFileName(ProcessKind::DbServer);
+	const fs::path tmRuntimePath = output / RuntimeFileName(ProcessKind::GameServer);
 
 	Reporter report;
 
@@ -994,7 +995,8 @@ MigrationResult MigrateLegacy(const MigrationOptions &options,
 
 	bool outputExists = false;
 
-	if (fs::exists(settingsPath, code) || fs::exists(runtimePath, code))
+	if (fs::exists(settingsPath, code) || fs::exists(dbRuntimePath, code)
+		|| fs::exists(tmRuntimePath, code))
 	{
 		outputExists = true;
 		report.Reject("settings.toml", "", settingsPath.string(),
@@ -1055,13 +1057,31 @@ MigrationResult MigrateLegacy(const MigrationOptions &options,
 
 	std::string error;
 
-	if (!SaveRuntime(runtime, runtimePath.string(), &error))
+	// Each process owns its own overrides document, so the sapphire value and
+	// the gameplay values land in separate files.
+	RuntimeOverrides dbRuntime;
+	dbRuntime.has_sapphire = runtime.has_sapphire;
+	dbRuntime.sapphire = runtime.sapphire;
+
+	RuntimeOverrides tmRuntime;
+	tmRuntime.has_game = runtime.has_game;
+	tmRuntime.game = runtime.game;
+
+	if (!SaveRuntime(dbRuntime, dbRuntimePath.string(), &error))
 	{
 		result.error = "migration: " + error;
 		return result;
 	}
 
-	result.wrote_runtime = true;
+	result.wrote_db_runtime = true;
+
+	if (!SaveRuntime(tmRuntime, tmRuntimePath.string(), &error))
+	{
+		result.error = "migration: " + error;
+		return result;
+	}
+
+	result.wrote_tm_runtime = true;
 
 	if (!Save(settings, settingsPath.string(), &error))
 	{

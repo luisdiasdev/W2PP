@@ -38,6 +38,7 @@ namespace config
 struct Settings;
 struct GameSettings;
 struct SecuritySettings;
+struct LogSettings;
 }
 
 
@@ -129,6 +130,8 @@ void  SetCastleDoor(int state);
 void  DecideWinner();
 void  GuildProcess(); 
 void  StartLog();
+void  ApplyLogSettings(const config::LogSettings &policy);
+void  CloseLogs();
 void  CrackLog(int conn, char *str);
 void  Log(char *str1, char *str2, unsigned int ip);
 int   GetEmptyUser();
@@ -219,10 +222,6 @@ extern net::Connection BillServerSocket;
 extern char   BillServerAddress[32];
 extern int	   BillServerPort;
 
-extern FILE *fLogFile;
-extern FILE *fChatLogFile;
-extern FILE *fItemLogFile;
-
 extern net::Connection DBServerSocket;
 
 extern CNPCGenerator mNPCGen;
@@ -245,9 +244,6 @@ extern int BillCounter;
 extern int	g_Week;
 extern int	g_Hour;
 
-extern int LastLogDay;
-extern int LastChatLogDay;
-extern int LastItemLogDay;
 extern int maxNightmare;
 
 extern int ConfigReady;

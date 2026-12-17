@@ -7,6 +7,7 @@
 #include "../../Code/platform/Path.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -19,6 +20,26 @@ namespace fs = std::filesystem;
 
 namespace
 {
+
+std::string EnvironmentValue(const char *name)
+{
+	const char *value = std::getenv(name);
+	return value == nullptr ? std::string() : std::string(value);
+}
+
+// Sets a process environment variable, or clears it when `value` is empty, so
+// the root-resolution tests can drive the documented precedence.
+void SetEnvironmentValue(const char *name, const std::string &value)
+{
+#if defined(_WIN32)
+	_putenv_s(name, value.c_str());
+#else
+	if (value.empty())
+		unsetenv(name);
+	else
+		setenv(name, value.c_str(), 1);
+#endif
+}
 
 struct TempDir
 {
@@ -277,6 +298,103 @@ TEST_CASE("platform path resolves siblings from a foreign working directory",
 	std::error_code ec;
 	fs::current_path(original, ec);
 	REQUIRE_FALSE(ec);
+}
+
+TEST_CASE("runtime root resolves from the option, the environment and the executable location",
+          "[platform]")
+{
+	TempDir optionRoot;
+	TempDir environmentRoot;
+
+	const std::string previous = EnvironmentValue(platform::kRootEnvironmentVariable);
+
+	// The option is authoritative on its own.
+	{
+		const platform::RootResult resolved =
+			platform::ResolveRoot(optionRoot.path.string());
+
+		REQUIRE(resolved.error.empty());
+		REQUIRE(resolved.source == "option");
+		REQUIRE(resolved.root == optionRoot.path.lexically_normal().string());
+	}
+
+	// The environment supplies the root when no option is given.
+	{
+		SetEnvironmentValue(platform::kRootEnvironmentVariable,
+			environmentRoot.path.string());
+
+		const platform::RootResult resolved = platform::ResolveRoot("");
+
+		REQUIRE(resolved.error.empty());
+		REQUIRE(resolved.source == "environment");
+		REQUIRE(resolved.root == environmentRoot.path.lexically_normal().string());
+	}
+
+	// The option wins over the environment.
+	{
+		const platform::RootResult resolved =
+			platform::ResolveRoot(optionRoot.path.string());
+
+		REQUIRE(resolved.source == "option");
+		REQUIRE(resolved.root == optionRoot.path.lexically_normal().string());
+	}
+
+	// With neither, the root is the parent of the executable's directory.
+	{
+		SetEnvironmentValue(platform::kRootEnvironmentVariable, "");
+
+		const platform::RootResult resolved = platform::ResolveRoot("");
+		const fs::path expected =
+			fs::path(platform::ExecutableDirectory()).parent_path();
+
+		REQUIRE(resolved.error.empty());
+		REQUIRE(resolved.source == "derived");
+		REQUIRE(resolved.root == expected.lexically_normal().string());
+	}
+
+	SetEnvironmentValue(platform::kRootEnvironmentVariable, previous);
+}
+
+TEST_CASE("runtime root rejects a directory the process cannot enter",
+          "[platform]")
+{
+	TempDir root;
+	const fs::path missing = root.path / "missing";
+	const std::string missingError =
+		platform::SetWorkingDirectoryTo(missing.string());
+
+	REQUIRE_FALSE(missingError.empty());
+	REQUIRE(missingError.find(missing.lexically_normal().string()) !=
+		std::string::npos);
+	REQUIRE_FALSE(platform::SetWorkingDirectoryTo("").empty());
+
+	const fs::path original = fs::current_path();
+
+	REQUIRE(platform::SetWorkingDirectoryTo(root.path.string()).empty());
+	REQUIRE(fs::current_path() == root.path.lexically_normal());
+
+	std::error_code ec;
+	fs::current_path(original, ec);
+	REQUIRE_FALSE(ec);
+}
+
+TEST_CASE("root-relative paths join the current runtime root", "[platform]")
+{
+	TempDir root;
+
+	platform::SetCurrentRoot("");
+	REQUIRE(platform::RootPath("settings.toml") == "settings.toml");
+
+	platform::SetCurrentRoot(root.path.string());
+	REQUIRE(platform::RootPath("settings.toml") ==
+		(root.path / "settings.toml").string());
+	REQUIRE(platform::RootPath("logs/tmsrv-server-20260101.log") ==
+		(root.path / "logs/tmsrv-server-20260101.log").string());
+
+	const fs::path absolute = root.path / "absolute.toml";
+	REQUIRE(platform::RootPath(absolute.string()) == absolute.string());
+
+	platform::SetCurrentRoot("");
 }
 
 TEST_CASE("platform diagnostics records status without a window", "[platform]")
